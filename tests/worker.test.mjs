@@ -295,11 +295,17 @@ test("Admin security: role protection in PATCH, CSP/X-Frame-Options, and atomic 
   const memberData = await memberRes.json();
   const memberCookie = extractCookie(memberRes);
 
-  // Admin portal returns security headers
+  // Admin portal returns security headers and upgraded RGB console markup
   const adminPageRes = await handleFetch(makeReq("/admin", { cookie: adminCookie }), env);
   assert.equal(adminPageRes.status, 200);
   assert.equal(adminPageRes.headers.get("X-Frame-Options"), "DENY");
   assert.ok(adminPageRes.headers.get("Content-Security-Policy"));
+  const adminHtml = await adminPageRes.text();
+  assert.ok(adminHtml.includes('id="rgb-toggle"'));
+  assert.ok(adminHtml.includes('id="kpi-pending"'));
+  assert.ok(adminHtml.includes('id="request-search"'));
+  assert.ok(adminHtml.includes('id="user-search"'));
+  assert.ok(!adminHtml.includes("innerHTML"));
 
   // Member blocked from admin portal
   const memberAdminRes = await handleFetch(makeReq("/admin", { cookie: memberCookie }), env);
