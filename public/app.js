@@ -24,11 +24,12 @@
       ".account-admin-link{display:block;margin:0 5px 8px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}" +
       ".account-admin-link:hover{background:#1b1e25}" +
       "@media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}" +
-      ".account-history-row{display:flex;align-items:center;gap:4px;width:100%}" +
-      ".account-history-row .account-history-open{flex:1;min-width:0}" +
-      ".account-history-delete{flex:none;width:28px;height:28px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:14px;cursor:pointer;opacity:.7}" +
-      ".account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}" +
-      "@media(prefers-color-scheme:light){.account-history-delete:hover{background:#dce3d8;color:#b42318}}" +
+      ".account-history-row{display:flex;align-items:center;gap:4px;width:100%;min-width:0}" +
+      ".account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0}" +
+      ".account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75}" +
+      ".account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}" +
+      "@media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}" +
+      ".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}" +
       ".account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}" +
       ".account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}" +
       ".account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}" +
