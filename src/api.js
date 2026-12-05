@@ -1,5 +1,6 @@
 import {
   AppError,
+  decodePathSegment,
   failResponse,
   getClientIp,
   isSameOriginRequest,
@@ -8,7 +9,6 @@ import {
 } from "./http.js";
 import {
   constantTimeEqualBytes,
-  constantTimeEqualStrings,
   createUpgradeChallengeToken,
   deriveDummyLegacySaltBase64,
   fromBase64,
@@ -21,7 +21,9 @@ import {
 } from "./crypto.js";
 import {
   approvePasswordResetRequest,
+  assertAdminCode,
   authenticateUser,
+  buildSessionInsert,
   completePasswordResetWithCode,
   createSession,
   createUserAccount,
@@ -33,8 +35,11 @@ import {
   rejectPasswordResetRequest,
   requireAdminUser,
   requireDb,
+  rotatePasswordAndRevokeState,
   submitPasswordResetRequest,
-  toPublicUser
+  toPublicUser,
+  toSafeMillis,
+  updateMemberStatus
 } from "./db.js";
 import { checkRateLimit } from "./rate-limit.js";
 import { renderUpgradePage } from "./pages.js";
@@ -45,29 +50,30 @@ function enforceRateLimit(bucket, key, limit, windowMs) {
     throw new AppError(
       "rate_limited",
       "操作太頻繁，請稍候再試。",
-      429
+      429,
+      { "Retry-After": String(result.retryAfterSeconds) }
     );
   }
 }
 
 function getUpgradeSecret(env) {
-  return env.CHATDOG_ADMIN_PASSWORD || env.GEMINI_API_KEY || "chatdog-upgrade-fallback-secret";
-}
-
-function toSafeMillis(value, fallback = Date.now()) {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0 && value < 8.64e15) {
-    return Math.trunc(value);
+  const secret = env?.CHATDOG_ADMIN_PASSWORD || env?.GEMINI_API_KEY;
+  if (!secret) {
+    throw new AppError("service_not_configured", "系統安全驗證金鑰尚未設定，請稍後再試。", 503);
   }
-  const parsed = Date.parse(String(value || ""));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return secret;
 }
 
-export async function handleApiRequest(request, env) {
+export async function handleApiRequest(request, env, ctx = null) {
   const url = new URL(request.url);
   const path = url.pathname;
 
-  if (path === "/api/auth/upgrade" && request.method === "GET") {
-    return renderUpgradePage();
+  if (path === "/api/auth/upgrade" && (request.method === "GET" || request.method === "HEAD")) {
+    const page = renderUpgradePage();
+    if (request.method === "HEAD") {
+      return new Response(null, { status: page.status, headers: page.headers });
+    }
+    return page;
   }
 
   const isMutating = request.method !== "GET" && request.method !== "HEAD";
@@ -93,7 +99,7 @@ export async function handleApiRequest(request, env) {
       enforceRateLimit("register-ip", ip, 10, 10 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
       const user = await createUserAccount(env, body.username, body.password, body.adminCode);
-      const session = await createSession(request, db, user.id);
+      const session = await createSession(request, db, user.id, ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 201, { "Set-Cookie": session.cookie });
     }
 
@@ -101,12 +107,12 @@ export async function handleApiRequest(request, env) {
     if (path === "/api/auth/login" && request.method === "POST") {
       enforceRateLimit("login-ip", ip, 20, 5 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
-      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      const normalizedUser = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
       if (normalizedUser) {
         enforceRateLimit("login-user", `${ip}:${normalizedUser}`, 12, 5 * 60 * 1000);
       }
       const user = await authenticateUser(env, body.username, body.password, body.adminCode);
-      const session = await createSession(request, db, user.id);
+      const session = await createSession(request, db, user.id, ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -120,7 +126,7 @@ export async function handleApiRequest(request, env) {
     if (path === "/api/auth/reset-requests" && request.method === "POST") {
       enforceRateLimit("reset-req-ip", ip, 5, 15 * 60 * 1000);
       const body = await readJsonBody(request, 16 * 1024);
-      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      const normalizedUser = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
       if (normalizedUser) {
         enforceRateLimit("reset-req-user", `${ip}:${normalizedUser}`, 3, 30 * 60 * 1000);
       }
@@ -135,7 +141,7 @@ export async function handleApiRequest(request, env) {
     if (path === "/api/auth/reset-password" && request.method === "POST") {
       enforceRateLimit("reset-pw-ip", ip, 8, 10 * 60 * 1000);
       const body = await readJsonBody(request, 32 * 1024);
-      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      const normalizedUser = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
       if (normalizedUser) {
         enforceRateLimit("reset-pw-user", `${ip}:${normalizedUser}`, 8, 10 * 60 * 1000);
       }
@@ -145,7 +151,8 @@ export async function handleApiRequest(request, env) {
         body.username,
         body.resetCode,
         body.newPassword,
-        body.confirmPassword
+        body.confirmPassword,
+        ctx
       );
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
@@ -163,12 +170,18 @@ export async function handleApiRequest(request, env) {
         .first();
       if (!stored) return failResponse("not_signed_in", "請重新登入。", 401);
 
-      const currentPassword = String(body.currentPassword ?? "");
-      if (currentPassword.length > 1024) {
+      if (typeof body.currentPassword !== "string" || !body.currentPassword || body.currentPassword.length > 1024) {
         return failResponse("invalid_current_password", "舊密碼不正確。", 401);
       }
-      const candidateHash = await hashPasswordV2(currentPassword, fromBase64(stored.password_salt));
-      const savedHash = fromBase64(stored.password_hash);
+      let saltBytes;
+      let savedHash;
+      try {
+        saltBytes = fromBase64(stored.password_salt);
+        savedHash = fromBase64(stored.password_hash);
+      } catch {
+        return failResponse("server_error", "帳戶資料格式異常，請聯絡管理員。", 500);
+      }
+      const candidateHash = await hashPasswordV2(body.currentPassword, saltBytes);
       if (!constantTimeEqualBytes(candidateHash, savedHash)) {
         return failResponse("invalid_current_password", "舊密碼不正確。", 401);
       }
@@ -177,20 +190,11 @@ export async function handleApiRequest(request, env) {
         body.newPassword,
         "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
       );
-      const confirmPassword = String(body.confirmPassword ?? "");
-      if (newPassword !== confirmPassword) {
+      if (typeof body.confirmPassword !== "string" || newPassword !== body.confirmPassword) {
         return failResponse("password_mismatch", "新密碼與確認不一致。", 400);
       }
 
-      const salt = crypto.getRandomValues(new Uint8Array(32));
-      const hash = await hashPasswordV2(newPassword, salt);
-      const now = Date.now();
-      await db
-        .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?")
-        .bind(toBase64(salt), toBase64(hash), now, user.id)
-        .run();
-      await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
-      const session = await createSession(request, db, user.id);
+      const session = await rotatePasswordAndRevokeState(request, db, user.id, newPassword, Date.now(), ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -198,10 +202,11 @@ export async function handleApiRequest(request, env) {
     if (path === "/api/auth/upgrade/challenge" && request.method === "POST") {
       enforceRateLimit("upgrade-challenge", ip, 10, 5 * 60 * 1000);
       const body = await readJsonBody(request, 16 * 1024);
-      const username = String(body.username || "").trim();
+      const username = typeof body.username === "string" ? body.username.trim() : "";
       if (!username || username.length > 64) {
         return failResponse("invalid_username", "請輸入有效的帳戶名稱。", 400);
       }
+      enforceRateLimit("upgrade-challenge-user", `${ip}:${username.toLowerCase()}`, 6, 5 * 60 * 1000);
 
       const secret = getUpgradeSecret(env);
       const row = await db
@@ -228,7 +233,12 @@ export async function handleApiRequest(request, env) {
     if (path === "/api/auth/upgrade" && request.method === "POST") {
       enforceRateLimit("upgrade-submit", ip, 8, 5 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
-      const username = String(body.username || "").trim();
+      const username = typeof body.username === "string" ? body.username.trim() : "";
+      if (!username || username.length > 64) {
+        return failResponse("invalid_username", "請輸入有效的帳戶名稱。", 400);
+      }
+      enforceRateLimit("upgrade-submit-user", `${ip}:${username.toLowerCase()}`, 6, 5 * 60 * 1000);
+
       const newPassword = validatePassword(
         body.newPassword,
         "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
@@ -269,6 +279,7 @@ export async function handleApiRequest(request, env) {
       }
 
       const matchedLegacy = legacyCandidates.some(candidate => {
+        if (typeof candidate !== "string") return false;
         try {
           return constantTimeEqualBytes(fromBase64(candidate), storedHashBytes);
         } catch {
@@ -280,31 +291,38 @@ export async function handleApiRequest(request, env) {
       }
 
       if (row.role === "admin") {
-        if (!env.CHATDOG_ADMIN_PASSWORD) {
-          return failResponse("admin_setup_required", "管理員確認密碼尚未設定。", 503);
-        }
-        if (!constantTimeEqualStrings(body.adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-          return failResponse("admin_verification_failed", "管理員確認密碼不正確。", 401);
-        }
+        await assertAdminCode(env, body.adminCode, { invalidStatus: 401 });
       }
 
       // Always generate salt server-side (never trust client-supplied salt)
+      const now = Date.now();
       const newSalt = crypto.getRandomValues(new Uint8Array(32));
       const newHash = await hashPasswordV2(newPassword, newSalt);
+      const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, row.id, now);
+
       const update = await db
         .prepare(
           "UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? " +
-            "WHERE id = ? AND password_salt = ? AND password_hash = ?"
+            "WHERE id = ? AND status = 'active' AND password_salt = ? AND password_hash = ?"
         )
-        .bind(toBase64(newSalt), toBase64(newHash), Date.now(), row.id, row.password_salt, row.password_hash)
+        .bind(toBase64(newSalt), toBase64(newHash), now, row.id, row.password_salt, row.password_hash)
         .run();
 
       if (!update?.meta || update.meta.changes !== 1) {
         return failResponse("upgrade_conflict", "帳戶資料已更新，請重新載入後再試。", 409);
       }
 
-      await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id).run();
-      const session = await createSession(request, db, row.id);
+      await db.batch([
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id),
+        db
+          .prepare(
+            "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+              "WHERE user_id = ? AND status IN ('pending', 'approved')"
+          )
+          .bind(now, row.id),
+        db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+        insertSessionStmt
+      ]);
       return jsonResponse({ ok: true, user: toPublicUser(row) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -313,8 +331,15 @@ export async function handleApiRequest(request, env) {
       enforceRateLimit("import-local", ip, 5, 10 * 60 * 1000);
       const body = await readJsonBody(request, 900 * 1024);
       const user = await createUserAccount(env, body.username, body.password, body.adminCode);
-      const imported = await importLegacyHistoryForUser(db, user.id, body.legacyData);
-      const session = await createSession(request, db, user.id);
+      let imported = 0;
+      let session;
+      try {
+        imported = await importLegacyHistoryForUser(db, user.id, body.legacyData);
+        session = await createSession(request, db, user.id, ctx);
+      } catch (err) {
+        await db.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run().catch(() => {});
+        throw err;
+      }
       return jsonResponse(
         { ok: true, user: toPublicUser(user), imported },
         201,
@@ -385,10 +410,11 @@ export async function handleApiRequest(request, env) {
       }
 
       const now = Date.now();
+      const maxFutureMs = now + 5 * 60 * 1000;
       const messages = body.messages.map(item => ({
         role: item?.role,
-        content: item?.content,
-        at: toSafeMillis(item?.at, now)
+        content: typeof item?.content === "string" ? item.content.trim() : item?.content,
+        at: Math.min(toSafeMillis(item?.at, now), maxFutureMs)
       }));
 
       if (
@@ -396,7 +422,7 @@ export async function handleApiRequest(request, env) {
           item =>
             !["user", "assistant"].includes(item.role) ||
             typeof item.content !== "string" ||
-            !item.content.trim() ||
+            !item.content ||
             item.content.length > 50000
         )
       ) {
@@ -409,13 +435,20 @@ export async function handleApiRequest(request, env) {
       }
 
       const firstUser = messages.find(item => item.role === "user")?.content || "對話記錄";
-      const id = String(body.id || crypto.randomUUID()).trim().slice(0, 100);
+      if ("id" in body && body.id !== undefined && body.id !== null && typeof body.id !== "string") {
+        return failResponse("invalid_conversation", "對話 ID 無效。", 400);
+      }
+      if ("title" in body && body.title !== undefined && body.title !== null && typeof body.title !== "string") {
+        return failResponse("invalid_conversation", "對話標題格式無效。", 400);
+      }
+      const id = (typeof body.id === "string" && body.id.trim() ? body.id.trim() : crypto.randomUUID()).slice(0, 100);
       if (!id) {
         return failResponse("invalid_conversation", "對話 ID 無效。", 400);
       }
-      const title = String(body.title || firstUser).trim().slice(0, 120) || "對話記錄";
-      const createdAt = toSafeMillis(body.createdAt, now);
-      const updatedAt = toSafeMillis(body.updatedAt, now);
+      const rawTitle = typeof body.title === "string" ? body.title.trim() : "";
+      const title = (rawTitle || firstUser).slice(0, 120) || "對話記錄";
+      const createdAt = Math.min(toSafeMillis(body.createdAt, now), maxFutureMs);
+      const updatedAt = Math.max(createdAt, Math.min(toSafeMillis(body.updatedAt, now), maxFutureMs));
 
       const result = await db
         .prepare(
@@ -437,7 +470,7 @@ export async function handleApiRequest(request, env) {
     if (path.startsWith("/api/conversations/") && request.method === "DELETE") {
       const user = await getSessionUser(request, env);
       if (!user) return failResponse("not_signed_in", "請先登入。", 401);
-      const id = decodeURIComponent(path.slice("/api/conversations/".length)).trim();
+      const id = decodePathSegment(path.slice("/api/conversations/".length));
       if (!id) return failResponse("not_found", "找不到該段對話。", 404);
 
       const res = await db
@@ -470,9 +503,9 @@ export async function handleApiRequest(request, env) {
     if (path.startsWith("/api/admin/reset-requests/") && path.endsWith("/approve") && request.method === "POST") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
-      const id = decodeURIComponent(
+      const id = decodePathSegment(
         path.slice("/api/admin/reset-requests/".length, -"/approve".length)
-      ).trim();
+      );
       if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
       const issued = await approvePasswordResetRequest(db, admin, id);
       return jsonResponse({ ok: true, ...issued });
@@ -482,9 +515,9 @@ export async function handleApiRequest(request, env) {
     if (path.startsWith("/api/admin/reset-requests/") && path.endsWith("/reject") && request.method === "POST") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
-      const id = decodeURIComponent(
+      const id = decodePathSegment(
         path.slice("/api/admin/reset-requests/".length, -"/reject".length)
-      ).trim();
+      );
       if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
       await rejectPasswordResetRequest(db, admin, id);
       return jsonResponse({ ok: true, id });
@@ -494,9 +527,9 @@ export async function handleApiRequest(request, env) {
     if (path.startsWith("/api/admin/users/") && path.endsWith("/reset-code") && request.method === "POST") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
-      const userId = decodeURIComponent(
+      const userId = decodePathSegment(
         path.slice("/api/admin/users/".length, -"/reset-code".length)
-      ).trim();
+      );
       if (!userId || userId === admin.id) {
         return failResponse("invalid_target", "無法為呢個帳戶產生重設碼。", 400);
       }
@@ -504,12 +537,12 @@ export async function handleApiRequest(request, env) {
       return jsonResponse({ ok: true, ...issued });
     }
 
-    // --- Admin: Enable / Disable Member (Fixed: selects `role`!) ---
+    // --- Admin: Enable / Disable Member (atomic session & reset-code revocation) ---
     if (path.startsWith("/api/admin/users/") && request.method === "PATCH") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-patch", admin.id, 60, 60 * 1000);
 
-      const id = decodeURIComponent(path.slice("/api/admin/users/".length)).trim();
+      const id = decodePathSegment(path.slice("/api/admin/users/".length));
       if (!id || id === admin.id) {
         return failResponse("invalid_target", "無法修改呢個帳戶。", 400);
       }
@@ -519,32 +552,16 @@ export async function handleApiRequest(request, env) {
         return failResponse("invalid_status", "帳戶狀態無效。", 400);
       }
 
-      const target = await db
-        .prepare("SELECT id, username, role, status FROM users WHERE id = ? LIMIT 1")
-        .bind(id)
-        .first();
-      if (!target || target.role === "admin") {
-        return failResponse("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
-      }
-
-      await db
-        .prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ?")
-        .bind(body.status, Date.now(), id)
-        .run();
-      if (body.status === "disabled") {
-        await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
-      }
+      await updateMemberStatus(db, id, body.status, Date.now());
       return jsonResponse({ ok: true });
     }
 
-    // --- Admin: Batch Import (Fixed 3-arg failResponse, session check, atomic batch, role validation) ---
+    // --- Admin: Batch Import (collision-free IDs, role preservation, atomic batch) ---
     if (path === "/api/admin/import-local-batch" && request.method === "POST") {
       enforceRateLimit("admin-import", ip, 5, 10 * 60 * 1000);
       const body = await readJsonBody(request, 900 * 1024);
 
-      if (!env.CHATDOG_ADMIN_PASSWORD || !constantTimeEqualStrings(body.adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-        return failResponse("admin_verification_failed", "管理員確認密碼不正確。", 403);
-      }
+      await assertAdminCode(env, body.adminCode);
 
       // Require active admin session unless no admin account exists yet (bootstrap case)
       const adminCountRow = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
@@ -559,13 +576,14 @@ export async function handleApiRequest(request, env) {
       const accountMap = new Map();
       for (const source of body.accounts) {
         const username = validateUsername(source?.username);
-        const salt = String(source?.salt || "");
-        const hash = String(source?.hash || "");
+        const salt = typeof source?.salt === "string" ? source.salt : "";
+        const hash = typeof source?.hash === "string" ? source.hash : "";
         if (!salt || !hash) {
           return failResponse("invalid_account_record", "帳戶雜湊資料不完整。", 400);
         }
         try {
-          if (fromBase64(salt).length < 16 || fromBase64(hash).length !== 32) {
+          const saltLen = fromBase64(salt).length;
+          if ((saltLen !== 16 && saltLen !== 32) || fromBase64(hash).length !== 32) {
             return failResponse("invalid_account_record", "帳戶雜湊格式無效。", 400);
           }
         } catch {
@@ -575,33 +593,55 @@ export async function handleApiRequest(request, env) {
         if (accountMap.has(normalized)) {
           return failResponse("duplicate_account_record", "匯入清單內有重複用戶名。", 400);
         }
-        const existing = await db
-          .prepare("SELECT id, password_salt, password_hash, status FROM users WHERE username = ? COLLATE NOCASE LIMIT 1")
-          .bind(username)
-          .first();
-        if (existing && (existing.password_salt !== salt || existing.password_hash !== hash)) {
-          return failResponse("account_conflict", "現有帳戶與匯入資料衝突。", 409);
-        }
         accountMap.set(normalized, {
-          id: existing?.id || crypto.randomUUID(),
           username: normalized === "hayden" ? "Hayden" : username,
           salt,
           hash,
-          createdAt: toSafeMillis(source.createdAt),
-          role: normalized === "hayden" ? "admin" : "member",
-          status: existing?.status || "active",
-          existed: !!existing
+          createdAt: toSafeMillis(source.createdAt)
         });
       }
 
+      if (accountMap.size) {
+        const existingAccountRows = await db.batch(
+          Array.from(accountMap.values()).map(acc =>
+            db
+              .prepare("SELECT id, username, password_salt, password_hash, role, status FROM users WHERE username = ? COLLATE NOCASE LIMIT 1")
+              .bind(acc.username)
+          )
+        );
+        for (const res of existingAccountRows) {
+          const existing = res?.results?.[0];
+          if (!existing) continue;
+          const acc = accountMap.get(existing.username.toLowerCase());
+          if (!acc) continue;
+          if (existing.password_salt !== acc.salt || existing.password_hash !== acc.hash) {
+            return failResponse("account_conflict", "現有帳戶與匯入資料衝突。", 409);
+          }
+          acc.id = existing.id;
+          acc.role = existing.role === "admin" || existing.username.toLowerCase() === "hayden" ? "admin" : "member";
+          acc.status = existing.status || "active";
+          acc.existed = true;
+        }
+      }
+
+      for (const acc of accountMap.values()) {
+        if (!acc.id) {
+          acc.id = crypto.randomUUID();
+          acc.role = acc.username.toLowerCase() === "hayden" ? "admin" : "member";
+          acc.status = "active";
+          acc.existed = false;
+        }
+      }
+
       const pendingConversations = [];
+      const seenConvIds = new Set();
       for (const group of body.histories) {
         const owner = accountMap.get(String(group?.username || "").trim().toLowerCase());
         if (!owner || !Array.isArray(group.entries)) {
           return failResponse("invalid_history_group", "對話歷史分組無效。", 400);
         }
         for (const entry of group.entries) {
-          const entryKey = String(entry?.key || "");
+          const entryKey = typeof entry?.key === "string" ? entry.key : "";
           const value = entry?.value;
           const values = Array.isArray(value)
             ? value
@@ -640,17 +680,32 @@ export async function handleApiRequest(request, env) {
               if (!item || typeof item !== "object") {
                 return failResponse("invalid_history_message", "對話訊息格式無效。", 400);
               }
-              const role = item.role === "assistant" ? "assistant" : "user";
+              const role = item.role === "assistant" ? "assistant" : item.role === "user" ? "user" : null;
+              const rawContent = item.content ?? item.text;
+              const content = typeof rawContent === "string" ? rawContent.trim() : "";
+              if (!role || !content || content.length > 50000) {
+                return failResponse("invalid_history_message", "對話訊息格式無效。", 400);
+              }
               messages.push({
                 role,
-                content: String(item.content ?? item.text ?? ""),
+                content,
                 at: item.at == null ? createdAt : toSafeMillis(item.at, createdAt)
               });
             }
             const firstUser = messages.find(item => item.role === "user")?.content || "對話記錄";
-            const title = String(raw.title || raw.prompt || firstUser).slice(0, 120);
+            const rawTitle = typeof raw.title === "string" ? raw.title.trim() : typeof raw.prompt === "string" ? raw.prompt.trim() : "";
+            const title = (rawTitle || firstUser).slice(0, 120) || "對話記錄";
             const suffix = raw.id ? String(raw.id) : String(index);
-            const id = `local-${owner.id}-${encodeURIComponent(entryKey)}-${encodeURIComponent(suffix)}`.slice(0, 100);
+            const digest = (await sha256Base64(`${owner.id}\u0000${entryKey}\u0000${suffix}`))
+              .replace(/\+/g, "-")
+              .replace(/\//g, "_")
+              .replace(/=+$/g, "")
+              .slice(0, 22);
+            const id = `loc-${owner.id.slice(0, 18)}-${digest}`;
+            if (seenConvIds.has(id)) {
+              return failResponse("duplicate_history_record", "匯入對話紀錄內有重複識別碼。", 400);
+            }
+            seenConvIds.add(id);
             const messagesJson = JSON.stringify(messages);
             if (messagesJson.length > 450000) {
               return failResponse("history_record_too_large", "對話紀錄太大。", 413);
@@ -676,15 +731,23 @@ export async function handleApiRequest(request, env) {
           return failResponse("invalid_archive_record", "封存項目無效或重複。", 400);
         }
         seenKeys.add(key);
-        const sha256 = await sha256Base64(value);
-        const existing = await db
-          .prepare("SELECT sha256 FROM chatdog_local_archive WHERE storage_key = ? LIMIT 1")
-          .bind(key)
-          .first();
-        if (existing && existing.sha256 !== sha256) {
-          return failResponse("archive_conflict", "封存紀錄與資料庫內容衝突。", 409);
+        archive.push({ key, value, sha256: await sha256Base64(value) });
+      }
+
+      if (archive.length) {
+        const existingArchiveRows = await db.batch(
+          archive.map(item =>
+            db.prepare("SELECT storage_key, sha256 FROM chatdog_local_archive WHERE storage_key = ? LIMIT 1").bind(item.key)
+          )
+        );
+        for (const res of existingArchiveRows) {
+          const existing = res?.results?.[0];
+          if (!existing) continue;
+          const item = archive.find(a => a.key === existing.storage_key);
+          if (item && existing.sha256 !== item.sha256) {
+            return failResponse("archive_conflict", "封存紀錄與資料庫內容衝突。", 409);
+          }
         }
-        archive.push({ key, value, sha256 });
       }
 
       const statements = [];
@@ -716,6 +779,7 @@ export async function handleApiRequest(request, env) {
           );
         }
       }
+      const archiveStartIdx = statements.length;
       for (const item of archive) {
         statements.push(
           db
@@ -726,6 +790,7 @@ export async function handleApiRequest(request, env) {
             .bind(item.key, item.value, item.sha256, now)
         );
       }
+      const convStartIdx = statements.length;
       for (const item of pendingConversations) {
         statements.push(
           db
@@ -737,20 +802,35 @@ export async function handleApiRequest(request, env) {
         );
       }
 
+      let batchResults = [];
       if (statements.length) {
-        await db.batch(statements);
+        batchResults = await db.batch(statements);
       }
 
-      const usersTotal = await db.prepare("SELECT COUNT(*) AS n FROM users").first();
-      const conversationsTotal = await db.prepare("SELECT COUNT(*) AS n FROM conversations").first();
-      const archiveTotal = await db.prepare("SELECT COUNT(*) AS n FROM chatdog_local_archive").first();
+      let importedArchiveCount = 0;
+      for (let i = archiveStartIdx; i < convStartIdx; i += 1) {
+        importedArchiveCount += Number(batchResults[i]?.meta?.changes || 0);
+      }
+      let importedConvCount = 0;
+      for (let i = convStartIdx; i < statements.length; i += 1) {
+        importedConvCount += Number(batchResults[i]?.meta?.changes || 0);
+      }
+
+      const [usersTotalRes, conversationsTotalRes, archiveTotalRes] = await db.batch([
+        db.prepare("SELECT COUNT(*) AS n FROM users"),
+        db.prepare("SELECT COUNT(*) AS n FROM conversations"),
+        db.prepare("SELECT COUNT(*) AS n FROM chatdog_local_archive")
+      ]);
+      const usersTotal = usersTotalRes?.results?.[0];
+      const conversationsTotal = conversationsTotalRes?.results?.[0];
+      const archiveTotal = archiveTotalRes?.results?.[0];
 
       return jsonResponse({
         ok: true,
         imported: {
           accounts: accountMap.size,
-          conversations: pendingConversations.length,
-          archiveRecords: archive.length
+          conversations: importedConvCount,
+          archiveRecords: importedArchiveCount
         },
         verified: {
           users: Number(usersTotal?.n || 0),
@@ -763,8 +843,17 @@ export async function handleApiRequest(request, env) {
     return failResponse("not_found", "找不到呢個 API 路徑。", 404);
   } catch (error) {
     if (error instanceof AppError) {
-      return failResponse(error.code, error.message, error.status);
+      return failResponse(error.code, error.message, error.status, error.headers || {});
     }
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "api_unhandled_error",
+        method: request.method,
+        path,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    );
     return failResponse("server_error", "Cloudflare 暫時未能處理，請稍後再試。", 500);
   }
 }

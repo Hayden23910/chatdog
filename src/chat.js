@@ -17,6 +17,7 @@ export const MODELS = [
 
 const RETRY_DELAYS_MS = [800];
 const UPSTREAM_TIMEOUT_MS = 18000;
+const TOTAL_CHAT_BUDGET_MS = 50000;
 export const MAX_CHAT_BODY_BYTES = 64 * 1024;
 export const MAX_MESSAGES = 20;
 export const MAX_USER_MESSAGE_CHARS = 800;
@@ -38,12 +39,18 @@ const BLOCKED_REASONS = new Set([
   "SPII"
 ]);
 
-async function requestModel(model, payload, apiKey, fetchImpl = fetch) {
+async function requestModel(model, payload, apiKey, fetchImpl = fetch, deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS) {
   let lastFailure = null;
 
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 150) {
+      return lastFailure || { model, error: Object.assign(new Error("Upstream budget exhausted"), { name: "AbortError" }) };
+    }
+
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const timeoutMs = Math.min(UPSTREAM_TIMEOUT_MS, remainingMs);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetchImpl(
@@ -58,41 +65,49 @@ async function requestModel(model, payload, apiKey, fetchImpl = fetch) {
           signal: controller.signal
         }
       );
-      const data = await response.json().catch(() => null);
 
       if (response.ok) {
+        const data = await response.json().catch(() => null);
         return { model, response, data };
       }
 
-      lastFailure = { model, response, data };
+      response.body?.cancel?.().catch(() => {});
+      lastFailure = { model, response, data: null };
       if (![503, 504].includes(response.status) || attempt === RETRY_DELAYS_MS.length) {
         break;
       }
     } catch (error) {
       lastFailure = { model, error };
-      if (error?.name !== "AbortError" || attempt === RETRY_DELAYS_MS.length) {
+      // Fail over directly to the next fallback model on timeout, but retry transient network glitches
+      if (error?.name === "AbortError" || attempt === RETRY_DELAYS_MS.length) {
         break;
       }
     } finally {
       clearTimeout(timeout);
     }
 
-    await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    const delayMs = Math.min(RETRY_DELAYS_MS[attempt], Math.max(0, deadlineAt - Date.now()));
+    if (delayMs <= 0) break;
+    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 
   return lastFailure;
 }
 
-function extractCandidateText(candidate) {
-  return (
-    candidate?.content?.parts
-      ?.filter(part => typeof part.text === "string" && !part.thought)
-      .map(part => part.text)
-      .join("") || ""
+function getVisibleCandidateParts(candidate) {
+  return (candidate?.content?.parts || []).filter(
+    part => part && typeof part.text === "string" && !part.thought
   );
 }
 
-async function requestCompleteReply(model, systemInstruction, originalContents, apiKey, fetchImpl = fetch) {
+async function requestCompleteReply(
+  model,
+  systemInstruction,
+  originalContents,
+  apiKey,
+  fetchImpl = fetch,
+  deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS
+) {
   let contents = originalContents;
   let reply = "";
   let lastResult = null;
@@ -108,7 +123,7 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
       }
     });
 
-    const result = await requestModel(model, payload, apiKey, fetchImpl);
+    const result = await requestModel(model, payload, apiKey, fetchImpl, deadlineAt);
     lastResult = result;
     if (!result?.response?.ok) {
       if (reply.trim()) {
@@ -122,12 +137,11 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
     const finishReason = candidate?.finishReason;
 
     if (blockReason || BLOCKED_REASONS.has(finishReason)) {
-      return reply.trim()
-        ? { ...result, completeReply: reply.trim(), truncated: true }
-        : { ...result, contentFiltered: true };
+      return { ...result, contentFiltered: true };
     }
 
-    const chunk = extractCandidateText(candidate);
+    const visibleParts = getVisibleCandidateParts(candidate);
+    const chunk = visibleParts.map(part => part.text).join("");
     reply += chunk;
 
     if (finishReason !== "MAX_TOKENS") {
@@ -136,7 +150,7 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
         : { ...result, emptyReply: true };
     }
 
-    if (!chunk || continuation === MAX_CONTINUATIONS || !candidate?.content?.parts?.length) {
+    if (!chunk.trim() || continuation === MAX_CONTINUATIONS || !visibleParts.length) {
       return reply.trim()
         ? { ...result, completeReply: reply.trim(), truncated: true }
         : { ...result, incompleteReply: true };
@@ -144,7 +158,7 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
 
     contents = [
       ...contents,
-      { role: "model", parts: candidate.content.parts },
+      { role: "model", parts: visibleParts },
       {
         role: "user",
         parts: [
@@ -161,7 +175,8 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
     : { ...lastResult, incompleteReply: true };
 }
 
-export async function handleChatRequest(request, env, fetchImpl = fetch) {
+export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = null) {
+  void ctx;
   const url = new URL(request.url);
   if (url.pathname !== "/api/chat") {
     return failResponse("not_found", "找不到呢個 API 路徑。", 404);
@@ -256,6 +271,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch) {
     return failResponse("service_not_configured", "AI 服務尚未設定好，請稍後再試。", 503);
   }
 
+  const deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS;
   let lastFailure = null;
   let sawRateLimit = false;
 
@@ -265,7 +281,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch) {
       SYSTEM_INSTRUCTIONS[body.mode],
       geminiMessages,
       env.GEMINI_API_KEY,
-      fetchImpl
+      fetchImpl,
+      deadlineAt
     );
 
     if (result?.completeReply) {
@@ -286,6 +303,17 @@ export async function handleChatRequest(request, env, fetchImpl = fetch) {
     }
 
     const upstreamStatus = result?.response?.status;
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "chat_upstream_attempt_failed",
+        model,
+        status: upstreamStatus || null,
+        errorName: result?.error?.name || null,
+        emptyReply: Boolean(result?.emptyReply),
+        incompleteReply: Boolean(result?.incompleteReply)
+      })
+    );
     if (upstreamStatus === 401 || upstreamStatus === 403) {
       return failResponse(
         "api_key_rejected",
@@ -308,7 +336,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch) {
   }
 
   const status = lastFailure?.response?.status;
-  if (sawRateLimit || status === 429) {
+  if (status === 429) {
     return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
   }
   if (status === 503) {
@@ -316,6 +344,9 @@ export async function handleChatRequest(request, env, fetchImpl = fetch) {
   }
   if (status === 504 || lastFailure?.error?.name === "AbortError") {
     return failResponse("upstream_timeout", "AI 回覆等候太耐，請陣間再試吓。", 504);
+  }
+  if (sawRateLimit) {
+    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
   }
   if (lastFailure?.emptyReply) {
     return failResponse("empty_reply", "Gemini 暫時未有回覆，請稍後再試。", 502);

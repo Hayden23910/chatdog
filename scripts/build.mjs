@@ -24,10 +24,12 @@ function stripModuleDirectives(source, filename) {
   // Keep `export default` only for src/worker.js; strip `export ` keyword from declarations
   out = out.replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, "");
   if (filename === "src/worker.js") {
-    out = out.replace(
-      "const EMBEDDED_APP_JS = null;",
-      `const EMBEDDED_APP_JS = ${JSON.stringify(appJsSource)};`
-    );
+    const marker = "const EMBEDDED_APP_JS = null;";
+    if (!out.includes(marker)) {
+      throw new Error(`Build marker not found in ${filename}`);
+    }
+    // Function replacer prevents String.prototype.replace from interpreting `$&`, `$$`, or `$1` in app.js
+    out = out.replace(marker, () => `const EMBEDDED_APP_JS = ${JSON.stringify(appJsSource)};`);
   }
   return `// === ${filename} ===\n${out.trim()}\n`;
 }

@@ -1,7 +1,7 @@
 import { AppError } from "./http.js";
 import {
   constantTimeEqualBytes,
-  constantTimeEqualStrings,
+  constantTimeEqualSecrets,
   fromBase64,
   generateResetCode,
   hashPasswordV2,
@@ -17,6 +17,39 @@ import {
 export const SESSION_COOKIE_NAME = "chatdog_session";
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+const MAX_SAFE_MILLIS = 8.64e15;
+
+export function toSafeMillis(value, fallback = Date.now()) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 && value < MAX_SAFE_MILLIS ? Math.trunc(value) : fallback;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    if (/^\d{1,16}$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      return Number.isFinite(numeric) && numeric > 0 && numeric < MAX_SAFE_MILLIS
+        ? Math.trunc(numeric)
+        : fallback;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 && parsed < MAX_SAFE_MILLIS ? Math.trunc(parsed) : fallback;
+  }
+  return fallback;
+}
+
+export async function assertAdminCode(
+  env,
+  adminCode,
+  { invalidStatus = 403, invalidMessage = "管理員確認密碼不正確。" } = {}
+) {
+  if (!env?.CHATDOG_ADMIN_PASSWORD) {
+    throw new AppError("admin_setup_required", "管理員確認密碼尚未設定，請稍後再試。", 503);
+  }
+  if (!(await constantTimeEqualSecrets(adminCode, env.CHATDOG_ADMIN_PASSWORD))) {
+    throw new AppError("admin_verification_failed", invalidMessage, invalidStatus);
+  }
+}
 
 export function requireDb(env) {
   if (!env?.DB) {
@@ -63,26 +96,51 @@ export function buildSessionCookieHeader(request, token, maxAgeSeconds = SESSION
   return attributes.join("; ");
 }
 
-export async function createSession(request, db, userId) {
+export async function createSession(request, db, userId, ctx = null) {
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
   const token = randomToken(32);
   const tokenHash = await sha256Base64(token);
 
-  await db
+  const cleanupPromise = db
     .prepare("DELETE FROM sessions WHERE expires_at <= ?")
     .bind(now)
     .run()
     .catch(() => {});
 
-  await db
-    .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
-    .bind(tokenHash, userId, expiresAt, now)
-    .run();
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(cleanupPromise);
+    await db
+      .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+      .bind(tokenHash, userId, expiresAt, now)
+      .run();
+  } else {
+    await db.batch([
+      db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+      db
+        .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+        .bind(tokenHash, userId, expiresAt, now)
+    ]);
+  }
 
   return {
     token,
     cookie: buildSessionCookieHeader(request, token, SESSION_MAX_AGE_SECONDS)
+  };
+}
+
+export async function buildSessionInsert(request, db, userId, now = Date.now()) {
+  const expiresAt = now + SESSION_TTL_MS;
+  const token = randomToken(32);
+  const tokenHash = await sha256Base64(token);
+  return {
+    statement: db
+      .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+      .bind(tokenHash, userId, expiresAt, now),
+    session: {
+      token,
+      cookie: buildSessionCookieHeader(request, token, SESSION_MAX_AGE_SECONDS)
+    }
   };
 }
 
@@ -129,12 +187,7 @@ export async function createUserAccount(env, rawUsername, rawPassword, adminCode
 
   const isHayden = cleanUsername.toLowerCase() === "hayden";
   if (isHayden) {
-    if (!env.CHATDOG_ADMIN_PASSWORD) {
-      throw new AppError("admin_setup_required", "管理員確認密碼尚未設定，請稍後再試。", 503);
-    }
-    if (!constantTimeEqualStrings(adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-      throw new AppError("admin_verification_failed", "管理員確認密碼不正確。", 403);
-    }
+    await assertAdminCode(env, adminCode);
   }
 
   const existing = await db
@@ -187,11 +240,11 @@ export async function createUserAccount(env, rawUsername, rawPassword, adminCode
 
 export async function authenticateUser(env, rawUsername, rawPassword, adminCode) {
   const db = requireDb(env);
-  const cleanUsername = String(rawUsername ?? "").trim();
-  if (!cleanUsername || typeof rawPassword !== "string" || !rawPassword) {
+  if (typeof rawUsername !== "string" || typeof rawPassword !== "string") {
     throw new AppError("invalid_credentials", "用戶名或密碼不正確。", 401);
   }
-  if (rawPassword.length > 1024) {
+  const cleanUsername = rawUsername.trim();
+  if (!cleanUsername || cleanUsername.length > 64 || !rawPassword || rawPassword.length > 1024) {
     throw new AppError("invalid_credentials", "用戶名或密碼不正確。", 401);
   }
 
@@ -206,12 +259,20 @@ export async function authenticateUser(env, rawUsername, rawPassword, adminCode)
   if (!row) {
     throw new AppError("account_not_found", "搵唔到呢個帳戶，請先建立帳戶。", 404);
   }
-  if (row.status !== "active") {
-    throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+
+  let saltBytes;
+  let savedHash;
+  try {
+    saltBytes = fromBase64(row.password_salt);
+    savedHash = fromBase64(row.password_hash);
+  } catch {
+    throw new AppError("server_error", "帳戶資料格式異常，請聯絡管理員。", 500);
   }
 
-  const saltBytes = fromBase64(row.password_salt);
   if (saltBytes.length === 16) {
+    if (row.status !== "active") {
+      throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+    }
     throw new AppError(
       "password_upgrade_required",
       "此帳戶需先升級密碼，請開啟 /api/auth/upgrade。",
@@ -219,29 +280,57 @@ export async function authenticateUser(env, rawUsername, rawPassword, adminCode)
     );
   }
 
-  if (row.role === "admin") {
-    if (!env.CHATDOG_ADMIN_PASSWORD) {
-      throw new AppError("admin_setup_required", "管理員確認密碼尚未設定，請稍後再試。", 503);
-    }
-    if (!constantTimeEqualStrings(adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-      throw new AppError("admin_verification_failed", "管理員確認密碼不正確。", 403);
-    }
-  }
-
+  // Always verify account password before checking admin secret or account status
   const candidateHash = await hashPasswordV2(rawPassword, saltBytes);
-  const savedHash = fromBase64(row.password_hash);
   if (!constantTimeEqualBytes(candidateHash, savedHash)) {
     throw new AppError("invalid_credentials", "用戶名或密碼不正確。", 401);
+  }
+
+  if (row.status !== "active") {
+    throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+  }
+
+  if (row.role === "admin") {
+    await assertAdminCode(env, adminCode);
   }
 
   return row;
 }
 
+export async function rotatePasswordAndRevokeState(request, db, userId, newPassword, now = Date.now(), ctx = null) {
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const hash = await hashPasswordV2(newPassword, salt);
+  const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, userId, now);
+
+  const results = await db.batch([
+    db
+      .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ? AND status = 'active'")
+      .bind(toBase64(salt), toBase64(hash), now, userId),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND status IN ('pending', 'approved')"
+      )
+      .bind(now, userId),
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    insertSessionStmt
+  ]);
+
+  if (!results?.[0]?.meta?.changes) {
+    throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+  }
+  void ctx;
+  return session;
+}
+
 export function normalizeLegacyConversations(entries) {
   const found = new Map();
   const safeEntries = Array.isArray(entries) ? entries.slice(0, 100) : [];
+  const defaultNow = Date.now();
 
   for (const entry of safeEntries) {
+    if (found.size >= 100) break;
     const modeFromKey = String(entry?.key || "").toLowerCase().includes("task") ? "task" : "chat";
     const values = Array.isArray(entry?.value)
       ? entry.value
@@ -252,53 +341,63 @@ export function normalizeLegacyConversations(entries) {
           : [];
 
     for (const raw of values) {
+      if (found.size >= 100) break;
       if (!raw || typeof raw !== "object") continue;
       const mode = raw.mode === "task" || raw.mode === "chat" ? raw.mode : modeFromKey;
-      let messages = [];
+      const messages = [];
 
       if (Array.isArray(raw.messages)) {
-        messages = raw.messages
-          .filter(
-            item =>
-              item &&
-              ["user", "assistant"].includes(item.role) &&
-              typeof item.content === "string" &&
-              item.content.trim()
-          )
-          .map(item => ({
+        for (const item of raw.messages.slice(0, 500)) {
+          if (!item || !["user", "assistant"].includes(item.role) || typeof item.content !== "string") continue;
+          const cleanContent = item.content.trim();
+          if (!cleanContent || cleanContent.length > 50000) continue;
+          messages.push({
             role: item.role,
-            content: item.content,
-            at: Number(item.at) || Date.now()
-          }));
+            content: cleanContent,
+            at: toSafeMillis(item.at, defaultNow)
+          });
+        }
       } else if (Array.isArray(raw.items)) {
-        for (const item of raw.items) {
-          if (item && typeof item.prompt === "string" && item.prompt.trim()) {
-            messages.push({ role: "user", content: item.prompt, at: Number(item.at) || Date.now() });
+        for (const item of raw.items.slice(0, 500)) {
+          if (!item || typeof item !== "object") continue;
+          const itemAt = toSafeMillis(item.at, defaultNow);
+          if (typeof item.prompt === "string" && item.prompt.trim() && item.prompt.trim().length <= 50000) {
+            messages.push({ role: "user", content: item.prompt.trim(), at: itemAt });
           }
-          if (item && typeof item.reply === "string" && item.reply.trim()) {
-            messages.push({ role: "assistant", content: item.reply, at: Number(item.at) || Date.now() });
+          if (typeof item.reply === "string" && item.reply.trim() && item.reply.trim().length <= 50000) {
+            messages.push({ role: "assistant", content: item.reply.trim(), at: itemAt });
           }
-          if (item && ["user", "assistant"].includes(item.role) && typeof item.content === "string" && item.content.trim()) {
-            messages.push({ role: item.role, content: item.content, at: Number(item.at) || Date.now() });
+          if (
+            ["user", "assistant"].includes(item.role) &&
+            typeof item.content === "string" &&
+            item.content.trim() &&
+            item.content.trim().length <= 50000
+          ) {
+            messages.push({ role: item.role, content: item.content.trim(), at: itemAt });
           }
         }
       } else if (typeof raw.prompt === "string" && typeof raw.reply === "string") {
-        messages = [
-          { role: "user", content: raw.prompt, at: Number(raw.at) || Date.now() },
-          { role: "assistant", content: raw.reply, at: Number(raw.at) || Date.now() }
-        ];
+        const prompt = raw.prompt.trim();
+        const reply = raw.reply.trim();
+        const itemAt = toSafeMillis(raw.at, defaultNow);
+        if (prompt && prompt.length <= 50000) messages.push({ role: "user", content: prompt, at: itemAt });
+        if (reply && reply.length <= 50000) messages.push({ role: "assistant", content: reply, at: itemAt });
       }
 
       if (!messages.length) continue;
       const firstUser = messages.find(item => item.role === "user")?.content || "對話記錄";
-      const id = String(raw.id || crypto.randomUUID()).slice(0, 100);
+      const rawId = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : crypto.randomUUID();
+      const id = rawId.slice(0, 100);
+      const rawTitle = typeof raw.title === "string" ? raw.title.trim() : "";
+      const createdAt = toSafeMillis(raw.createdAt ?? raw.at, defaultNow);
+      const updatedAt = toSafeMillis(raw.updatedAt ?? raw.at ?? createdAt, createdAt);
       found.set(id, {
         id,
         mode,
-        title: String(raw.title || firstUser).slice(0, 120),
-        messages,
-        createdAt: Number(raw.createdAt || raw.at) || Date.now(),
-        updatedAt: Number(raw.updatedAt || raw.at) || Date.now()
+        title: (rawTitle || firstUser).slice(0, 120) || "對話記錄",
+        messages: messages.slice(0, 500),
+        createdAt,
+        updatedAt
       });
     }
   }
@@ -308,18 +407,28 @@ export function normalizeLegacyConversations(entries) {
 
 export async function importLegacyHistoryForUser(db, userId, entries) {
   const conversations = normalizeLegacyConversations(entries);
-  let importedCount = 0;
+  const statements = [];
   for (const item of conversations) {
     const payload = JSON.stringify(item.messages);
     if (payload.length > 450000) continue;
-    const res = await db
-      .prepare(
-        "INSERT OR IGNORE INTO conversations (id, user_id, mode, title, messages_json, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?)"
-      )
-      .bind(item.id, userId, item.mode, item.title, payload, item.createdAt, item.updatedAt)
-      .run();
-    if (res?.meta?.changes) importedCount += 1;
+    statements.push(
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO conversations (id, user_id, mode, title, messages_json, created_at, updated_at) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(item.id, userId, item.mode, item.title, payload, item.createdAt, item.updatedAt)
+    );
+  }
+  if (!statements.length) return 0;
+
+  let importedCount = 0;
+  for (let i = 0; i < statements.length; i += 45) {
+    const chunk = statements.slice(i, i + 45);
+    const results = await db.batch(chunk);
+    for (const res of results || []) {
+      if (res?.meta?.changes) importedCount += Number(res.meta.changes);
+    }
   }
   return importedCount;
 }
@@ -330,7 +439,7 @@ export const MAX_RESET_ATTEMPTS = 5;
 export async function expireStaleResetRequests(db, now = Date.now()) {
   await db
     .prepare(
-      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
+      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
         "WHERE status = 'approved' AND code_expires_at IS NOT NULL AND code_expires_at <= ?"
     )
     .bind(now, now)
@@ -341,7 +450,7 @@ export async function expireStaleResetRequests(db, now = Date.now()) {
 export async function submitPasswordResetRequest(env, rawUsername, rawNote = "") {
   const db = requireDb(env);
   const cleanUsername = validateUsername(rawUsername);
-  const note = String(rawNote ?? "").trim().slice(0, 200);
+  const note = typeof rawNote === "string" ? rawNote.trim().slice(0, 200) : "";
   const now = Date.now();
 
   const user = await db
@@ -363,7 +472,7 @@ export async function submitPasswordResetRequest(env, rawUsername, rawNote = "")
 
   if (existingPending) {
     await db
-      .prepare("UPDATE password_reset_requests SET note = ?, updated_at = ? WHERE id = ?")
+      .prepare("UPDATE password_reset_requests SET note = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
       .bind(note, now, existingPending.id)
       .run();
     return { recorded: true, id: existingPending.id };
@@ -381,20 +490,8 @@ export async function submitPasswordResetRequest(env, rawUsername, rawNote = "")
   return { recorded: true, id };
 }
 
-export async function listPasswordResetRequests(db) {
-  const now = Date.now();
-  await expireStaleResetRequests(db, now);
-
-  const res = await db
-    .prepare(
-      "SELECT id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at " +
-        "FROM password_reset_requests " +
-        "ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, created_at DESC " +
-        "LIMIT 100"
-    )
-    .all();
-
-  return (res.results || []).map(row => ({
+function mapResetRequestRow(row) {
+  return {
     id: row.id,
     userId: row.user_id,
     username: row.username,
@@ -406,7 +503,36 @@ export async function listPasswordResetRequests(db) {
     updatedAt: Number(row.updated_at) || 0,
     resolvedBy: row.resolved_by || null,
     usedAt: row.used_at ? Number(row.used_at) : null
-  }));
+  };
+}
+
+export async function listPasswordResetRequests(db) {
+  const now = Date.now();
+  await expireStaleResetRequests(db, now);
+
+  const cols =
+    "id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at";
+  const [pendingRes, approvedRes, completedRes, rejectedRes, expiredRes] = await db.batch([
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'approved' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'completed' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'expired' ORDER BY created_at DESC LIMIT 50`)
+  ]);
+
+  const archive = [
+    ...(completedRes?.results || []),
+    ...(rejectedRes?.results || []),
+    ...(expiredRes?.results || [])
+  ].sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+
+  const combined = [
+    ...(pendingRes?.results || []),
+    ...(approvedRes?.results || []),
+    ...archive
+  ].slice(0, 100);
+
+  return combined.map(mapResetRequestRow);
 }
 
 export async function approvePasswordResetRequest(db, adminUser, requestId) {
@@ -431,27 +557,29 @@ export async function approvePasswordResetRequest(db, adminUser, requestId) {
     throw new AppError("invalid_target", "此會員帳戶目前無法重設密碼。", 400);
   }
 
-  // Expire any other approved codes for the same member
-  await db
-    .prepare(
-      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
-        "WHERE user_id = ? AND status = 'approved' AND id != ?"
-    )
-    .bind(now, targetUser.id, reqRow.id)
-    .run();
-
   const resetCode = generateResetCode();
   const codeHash = await hashResetCode(resetCode, reqRow.id);
   const expiresAt = now + RESET_CODE_TTL_MS;
 
-  await db
-    .prepare(
-      "UPDATE password_reset_requests " +
-        "SET status = 'approved', code_hash = ?, code_expires_at = ?, attempts = 0, resolved_by = ?, updated_at = ? " +
-        "WHERE id = ?"
-    )
-    .bind(codeHash, expiresAt, adminUser.username, now, reqRow.id)
-    .run();
+  const batchResults = await db.batch([
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND status = 'approved' AND id != ?"
+      )
+      .bind(now, targetUser.id, reqRow.id),
+    db
+      .prepare(
+        "UPDATE password_reset_requests " +
+          "SET status = 'approved', code_hash = ?, code_expires_at = ?, attempts = 0, resolved_by = ?, updated_at = ? " +
+          "WHERE id = ? AND status IN ('pending', 'approved')"
+      )
+      .bind(codeHash, expiresAt, adminUser.username, now, reqRow.id)
+  ]);
+
+  if (!batchResults?.[1]?.meta?.changes) {
+    throw new AppError("not_found", "呢宗申請已被處理或撤銷，請重新整理。", 409);
+  }
 
   return {
     id: reqRow.id,
@@ -477,28 +605,26 @@ export async function issueDirectResetCodeForMember(db, adminUser, targetUserId)
     throw new AppError("account_disabled", "呢個會員帳戶已停用，請先重新啟用再產生重設碼。", 400);
   }
 
-  // Expire any earlier pending/approved requests for this member
-  await db
-    .prepare(
-      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
-        "WHERE user_id = ? AND status IN ('pending', 'approved')"
-    )
-    .bind(now, targetUser.id)
-    .run();
-
   const id = crypto.randomUUID();
   const resetCode = generateResetCode();
   const codeHash = await hashResetCode(resetCode, id);
   const expiresAt = now + RESET_CODE_TTL_MS;
 
-  await db
-    .prepare(
-      "INSERT INTO password_reset_requests " +
-        "(id, user_id, username, note, status, code_hash, code_expires_at, attempts, created_at, updated_at, resolved_by) " +
-        "VALUES (?, ?, ?, ?, 'approved', ?, ?, 0, ?, ?, ?)"
-    )
-    .bind(id, targetUser.id, targetUser.username, "管理員直接發放重設碼", codeHash, expiresAt, now, now, adminUser.username)
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND status IN ('pending', 'approved')"
+      )
+      .bind(now, targetUser.id),
+    db
+      .prepare(
+        "INSERT INTO password_reset_requests " +
+          "(id, user_id, username, note, status, code_hash, code_expires_at, attempts, created_at, updated_at, resolved_by) " +
+          "VALUES (?, ?, ?, ?, 'approved', ?, ?, 0, ?, ?, ?)"
+      )
+      .bind(id, targetUser.id, targetUser.username, "管理員直接發放重設碼", codeHash, expiresAt, now, now, adminUser.username)
+  ]);
 
   return {
     id,
@@ -512,7 +638,8 @@ export async function rejectPasswordResetRequest(db, adminUser, requestId) {
   const now = Date.now();
   const res = await db
     .prepare(
-      "UPDATE password_reset_requests SET status = 'rejected', code_hash = NULL, resolved_by = ?, updated_at = ? " +
+      "UPDATE password_reset_requests " +
+        "SET status = 'rejected', code_hash = NULL, code_expires_at = NULL, resolved_by = ?, updated_at = ? " +
         "WHERE id = ? AND status IN ('pending', 'approved')"
     )
     .bind(adminUser.username, now, requestId)
@@ -524,18 +651,33 @@ export async function rejectPasswordResetRequest(db, adminUser, requestId) {
   return { id: requestId };
 }
 
-export async function completePasswordResetWithCode(request, env, rawUsername, rawCode, rawNewPassword, rawConfirmPassword) {
+export async function completePasswordResetWithCode(
+  request,
+  env,
+  rawUsername,
+  rawCode,
+  rawNewPassword,
+  rawConfirmPassword,
+  ctx = null
+) {
   const db = requireDb(env);
-  const cleanUsername = String(rawUsername ?? "").trim();
+  if (
+    typeof rawUsername !== "string" ||
+    typeof rawCode !== "string" ||
+    typeof rawConfirmPassword !== "string"
+  ) {
+    throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
+  }
+  const cleanUsername = rawUsername.trim();
   const normalizedCode = normalizeResetCode(rawCode);
   const newPassword = validatePassword(
     rawNewPassword,
     "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
   );
-  if (newPassword !== String(rawConfirmPassword ?? "")) {
+  if (newPassword !== rawConfirmPassword) {
     throw new AppError("password_mismatch", "新密碼與確認不一致。", 400);
   }
-  if (!cleanUsername || normalizedCode.length !== 12) {
+  if (!cleanUsername || cleanUsername.length > 64 || normalizedCode.length !== 12) {
     throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
   }
 
@@ -555,10 +697,10 @@ export async function completePasswordResetWithCode(request, env, rawUsername, r
     .prepare(
       "SELECT id, code_hash, code_expires_at, attempts " +
         "FROM password_reset_requests " +
-        "WHERE user_id = ? AND status = 'approved' AND code_hash IS NOT NULL AND code_expires_at > ? " +
+        "WHERE user_id = ? AND status = 'approved' AND code_hash IS NOT NULL AND code_expires_at > ? AND attempts < ? " +
         "ORDER BY updated_at DESC LIMIT 1"
     )
-    .bind(user.id, now)
+    .bind(user.id, now, MAX_RESET_ATTEMPTS)
     .first();
 
   if (!reqRow) {
@@ -566,48 +708,82 @@ export async function completePasswordResetWithCode(request, env, rawUsername, r
   }
 
   const candidateHash = await hashResetCode(normalizedCode, reqRow.id);
-  if (!constantTimeEqualStrings(candidateHash, reqRow.code_hash)) {
-    const nextAttempts = Number(reqRow.attempts || 0) + 1;
-    if (nextAttempts >= MAX_RESET_ATTEMPTS) {
-      await db
-        .prepare(
-          "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, attempts = ?, updated_at = ? WHERE id = ?"
-        )
-        .bind(nextAttempts, now, reqRow.id)
-        .run();
-    } else {
-      await db
-        .prepare("UPDATE password_reset_requests SET attempts = ?, updated_at = ? WHERE id = ?")
-        .bind(nextAttempts, now, reqRow.id)
-        .run();
-    }
+  if (!(await constantTimeEqualSecrets(candidateHash, reqRow.code_hash))) {
+    // Atomic increment prevents concurrent wrong attempts from bypassing MAX_RESET_ATTEMPTS
+    await db
+      .prepare(
+        "UPDATE password_reset_requests " +
+          "SET attempts = attempts + 1, " +
+          "    status = CASE WHEN attempts + 1 >= ? THEN 'expired' ELSE status END, " +
+          "    code_hash = CASE WHEN attempts + 1 >= ? THEN NULL ELSE code_hash END, " +
+          "    code_expires_at = CASE WHEN attempts + 1 >= ? THEN NULL ELSE code_expires_at END, " +
+          "    updated_at = ? " +
+          "WHERE id = ? AND status = 'approved' AND code_hash = ?"
+      )
+      .bind(MAX_RESET_ATTEMPTS, MAX_RESET_ATTEMPTS, MAX_RESET_ATTEMPTS, now, reqRow.id, reqRow.code_hash)
+      .run();
     throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
   }
 
-  // Atomically consume the single-use reset code first
+  // Compute new password hash before consuming the reset code so a hash error never burns it
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const hash = await hashPasswordV2(newPassword, salt);
+  const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, user.id, now);
+
+  // Atomically consume the single-use reset code with expiry and attempt guards
   const consume = await db
     .prepare(
-      "UPDATE password_reset_requests SET status = 'completed', code_hash = NULL, used_at = ?, updated_at = ? " +
-        "WHERE id = ? AND status = 'approved' AND code_hash = ?"
+      "UPDATE password_reset_requests " +
+        "SET status = 'completed', code_hash = NULL, code_expires_at = NULL, used_at = ?, updated_at = ? " +
+        "WHERE id = ? AND status = 'approved' AND code_hash = ? AND code_expires_at > ? AND attempts < ?"
     )
-    .bind(now, now, reqRow.id, reqRow.code_hash)
+    .bind(now, now, reqRow.id, reqRow.code_hash, now, MAX_RESET_ATTEMPTS)
     .run();
 
   if (!consume?.meta || consume.meta.changes !== 1) {
     throw new AppError("invalid_reset_code", "呢組重設碼已被使用或失效，請重新申請。", 409);
   }
 
-  const salt = crypto.getRandomValues(new Uint8Array(32));
-  const hash = await hashPasswordV2(newPassword, salt);
-  await db
-    .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?")
-    .bind(toBase64(salt), toBase64(hash), now, user.id)
-    .run();
+  // Atomically swap password, expire any other open requests, revoke old sessions, and log in
+  await db.batch([
+    db
+      .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ? AND status = 'active'")
+      .bind(toBase64(salt), toBase64(hash), now, user.id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND id != ? AND status IN ('pending', 'approved')"
+      )
+      .bind(now, user.id, reqRow.id),
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    insertSessionStmt
+  ]);
 
-  // Revoke all old sessions across all devices and create a fresh session
-  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
-  const session = await createSession(request, db, user.id);
-
+  void ctx;
   return { user, session };
+}
+
+export async function updateMemberStatus(db, userId, nextStatus, now = Date.now()) {
+  const statements = [
+    db
+      .prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND role != 'admin'")
+      .bind(nextStatus, now, userId)
+  ];
+  if (nextStatus === "disabled") {
+    statements.push(db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId));
+    statements.push(
+      db
+        .prepare(
+          "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+            "WHERE user_id = ? AND status IN ('pending', 'approved')"
+        )
+        .bind(now, userId)
+    );
+  }
+  const results = await db.batch(statements);
+  if (!results?.[0]?.meta?.changes) {
+    throw new AppError("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
+  }
 }
 

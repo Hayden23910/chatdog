@@ -42,16 +42,15 @@
 3. 打開 `https://chatdog.6jvwnt4vjn.workers.dev/api/app/` 即可即時生效（Worker 會自動剝離舊靜態檔嘅衝突本機腳本，並注入全新無 Bug 嘅 `app.js`）。
 
 ### 方式 B：Wrangler CLI 完整部署（推薦，統一 `/`、`/api/app/` 及 `/admin`）
-1. 喺 Cloudflare Dashboard → Workers & Pages → `chatdog` → Settings → Bindings 記下你嘅 D1 `database_id`。
-2. 打開 `wrangler.jsonc`，取消 `d1_databases` 註解並填入 `database_id`。
-3. 喺終端機執行：
+1. 確認 `wrangler.jsonc` 入面嘅 D1 `database_id` 同 Cloudflare Dashboard → Workers & Pages → `chatdog` → Settings → Bindings 相符。
+2. 喺終端機執行：
    ```bash
    npm test
    npm run build
    npx wrangler login
    npx wrangler deploy
    ```
-   > 若係全新 D1 資料庫，請先執行：`npx wrangler d1 execute chatdog --remote --file=migrations/0001_schema.sql`。
+   > 若係全新或需套用資料表遷移嘅 D1 資料庫，請執行：`npx wrangler d1 migrations apply chatdog-users --remote`。
    > Cloudflare Secrets（`GEMINI_API_KEY`、`CHATDOG_ADMIN_PASSWORD`）唔需要寫入程式碼，部署時會保留原設定。
 
 ## 本機驗證指令

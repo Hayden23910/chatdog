@@ -39,10 +39,38 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   const usersSection = document.getElementById("users-section");
 
   let lastIssuedCode = "";
+  let lastIssuedRequestId = "";
+  let lastIssuedUser = "";
   let cachedRequests = [];
   let cachedUsers = [];
   let reqFilter = "all";
   let userFilter = "all";
+  let resetReqSeq = 0;
+  let usersReqSeq = 0;
+
+  const prefersReducedMotion = () =>
+    Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  function smoothScrollTo(el, block) {
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block });
+  }
+
+  function disableRowButtons(btnGroup, disabled) {
+    if (!btnGroup) return;
+    Array.from(btnGroup.querySelectorAll("button")).forEach(b => {
+      b.disabled = disabled;
+    });
+  }
+
+  function clearIssuedCodeBox() {
+    if (!codeBox) return;
+    codeBox.hidden = true;
+    lastIssuedCode = "";
+    lastIssuedRequestId = "";
+    lastIssuedUser = "";
+    if (codeValue) codeValue.textContent = "";
+  }
 
   const RGB_STORAGE_KEY = "chatdog_admin_rgb";
 
@@ -78,8 +106,20 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     });
   }
 
-  function setStatus(text, tone = "info") {
-    message.textContent = text || "";
+  function setStatus(text, tone = "info", actionLinkHref = "", actionLinkLabel = "") {
+    message.replaceChildren();
+    if (text) {
+      message.append(document.createTextNode(text));
+    }
+    if (actionLinkHref && actionLinkLabel) {
+      const a = document.createElement("a");
+      a.href = actionLinkHref;
+      a.textContent = actionLinkLabel;
+      a.style.marginLeft = "8px";
+      a.style.color = "var(--cyan)";
+      a.style.textDecoration = "underline";
+      message.append(a);
+    }
     if (messageWrap) {
       messageWrap.setAttribute("data-tone", text ? tone : "idle");
     }
@@ -96,7 +136,9 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data?.error?.message || "Cloudflare 暫時未能處理，請稍後再試。");
+      const err = new Error(data?.error?.message || "Cloudflare 暫時未能處理，請稍後再試。");
+      err.status = response.status;
+      throw err;
     }
     return data;
   }
@@ -136,32 +178,49 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     return td;
   }
 
-  function showIssuedCode(username, code, expiresAt) {
+  function showIssuedCode(username, code, expiresAt, requestId = "") {
     lastIssuedCode = code;
+    lastIssuedUser = username || "";
+    lastIssuedRequestId = requestId || "";
     codeUser.textContent = username;
     codeValue.textContent = code;
     codeExpiry.textContent = "有效至：" + formatDate(expiresAt) + "（30 分鐘內單次有效，請核實身份後私下交給會員）";
     codeBox.hidden = false;
     copyCodeBtn.textContent = "複製重設碼";
-    codeBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    smoothScrollTo(codeBox, "nearest");
   }
 
   copyCodeBtn.addEventListener("click", async () => {
     if (!lastIssuedCode) return;
-    try {
-      await navigator.clipboard.writeText(lastIssuedCode);
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(lastIssuedCode);
+        copied = true;
+      } catch {}
+    }
+    if (!copied && codeValue) {
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(codeValue);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        copied = typeof document.execCommand === "function" && document.execCommand("copy");
+      } catch {}
+    }
+    if (copied) {
       copyCodeBtn.textContent = "已複製 ✓";
       setStatus("已複製 " + (codeUser.textContent || "") + " 的重設碼到剪貼簿。", "ok");
-    } catch {
-      copyCodeBtn.textContent = "請手動選取複製";
+    } else {
+      copyCodeBtn.textContent = "請按 Ctrl/Cmd+C 複製";
+      setStatus("請按 Ctrl/Cmd+C 複製已選取的重設碼。", "info");
     }
   });
 
-  closeCodeBtn.addEventListener("click", () => {
-    codeBox.hidden = true;
-    lastIssuedCode = "";
-    codeValue.textContent = "";
-  });
+  closeCodeBtn.addEventListener("click", clearIssuedCodeBox);
 
   const STATUS_META = {
     pending: { label: "待處理", cls: "badge badge-pending" },
@@ -233,25 +292,25 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   if (kpiPendingCard) {
     kpiPendingCard.addEventListener("click", () => {
       setReqFilter("pending");
-      if (reqSection) reqSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      smoothScrollTo(reqSection, "start");
     });
   }
   if (kpiApprovedCard) {
     kpiApprovedCard.addEventListener("click", () => {
       setReqFilter("approved");
-      if (reqSection) reqSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      smoothScrollTo(reqSection, "start");
     });
   }
   if (kpiUsersCard) {
     kpiUsersCard.addEventListener("click", () => {
       setUserFilter("all");
-      if (usersSection) usersSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      smoothScrollTo(usersSection, "start");
     });
   }
   if (kpiAdminsCard) {
     kpiAdminsCard.addEventListener("click", () => {
-      setUserFilter("disabled");
-      if (usersSection) usersSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      setUserFilter("admin");
+      smoothScrollTo(usersSection, "start");
     });
   }
 
@@ -322,19 +381,21 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
         approveBtn.className = "btn-primary";
         approveBtn.textContent = item.status === "pending" ? "批核並發碼" : "重發新碼";
         approveBtn.addEventListener("click", async () => {
-          approveBtn.disabled = true;
+          disableRowButtons(btnGroup, true);
+          let res;
           try {
-            const res = await api("/api/admin/reset-requests/" + encodeURIComponent(item.id) + "/approve", {
+            res = await api("/api/admin/reset-requests/" + encodeURIComponent(item.id) + "/approve", {
               method: "POST",
               body: "{}"
             });
-            showIssuedCode(res.username, res.resetCode, res.expiresAt);
-            setStatus("已為 " + res.username + " 產生一次性重設碼。", "ok");
-            await loadResetRequests();
           } catch (error) {
-            setStatus(error.message, "error");
-            approveBtn.disabled = false;
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+            return;
           }
+          showIssuedCode(res.username, res.resetCode, res.expiresAt, res.id || item.id);
+          setStatus("已為 " + res.username + " 產生一次性重設碼。", "ok");
+          loadResetRequests().catch(handleApiError);
         });
 
         const rejectBtn = document.createElement("button");
@@ -342,18 +403,22 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
         rejectBtn.className = "btn-danger-ghost";
         rejectBtn.textContent = item.status === "pending" ? "拒絕" : "撤銷";
         rejectBtn.addEventListener("click", async () => {
-          rejectBtn.disabled = true;
+          disableRowButtons(btnGroup, true);
           try {
             await api("/api/admin/reset-requests/" + encodeURIComponent(item.id) + "/reject", {
               method: "POST",
               body: "{}"
             });
-            setStatus("已更新申請狀態。", "info");
-            await loadResetRequests();
           } catch (error) {
-            setStatus(error.message, "error");
-            rejectBtn.disabled = false;
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+            return;
           }
+          if (lastIssuedRequestId && lastIssuedRequestId === item.id) {
+            clearIssuedCodeBox();
+          }
+          setStatus("已更新申請狀態。", "info");
+          loadResetRequests().catch(handleApiError);
         });
 
         btnGroup.append(approveBtn, rejectBtn);
@@ -423,20 +488,22 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
           resetBtn.className = "btn-primary";
           resetBtn.textContent = "產生重設碼";
           resetBtn.addEventListener("click", async () => {
-            resetBtn.disabled = true;
+            disableRowButtons(btnGroup, true);
+            let res;
             try {
-              const res = await api("/api/admin/users/" + encodeURIComponent(user.id) + "/reset-code", {
+              res = await api("/api/admin/users/" + encodeURIComponent(user.id) + "/reset-code", {
                 method: "POST",
                 body: "{}"
               });
-              showIssuedCode(res.username, res.resetCode, res.expiresAt);
-              setStatus("已為 " + res.username + " 直接產生一次性重設碼。", "ok");
-              await loadResetRequests();
             } catch (error) {
-              setStatus(error.message, "error");
-            } finally {
-              resetBtn.disabled = false;
+              handleApiError(error);
+              disableRowButtons(btnGroup, false);
+              return;
             }
+            showIssuedCode(res.username, res.resetCode, res.expiresAt, res.id || "");
+            setStatus("已為 " + res.username + " 直接產生一次性重設碼。", "ok");
+            loadResetRequests().catch(handleApiError);
+            disableRowButtons(btnGroup, false);
           });
           btnGroup.append(resetBtn);
         }
@@ -446,19 +513,24 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
         toggleBtn.className = user.status === "active" ? "btn-danger-ghost" : "btn-secondary";
         toggleBtn.textContent = user.status === "active" ? "停用帳戶" : "重新啟用";
         toggleBtn.addEventListener("click", async () => {
-          toggleBtn.disabled = true;
+          disableRowButtons(btnGroup, true);
+          const nextStatus = user.status === "active" ? "disabled" : "active";
           try {
-            const nextStatus = user.status === "active" ? "disabled" : "active";
             await api("/api/admin/users/" + encodeURIComponent(user.id), {
               method: "PATCH",
               body: JSON.stringify({ status: nextStatus })
             });
-            await loadAll();
-            setStatus("帳戶狀態已更新。", "ok");
           } catch (error) {
-            setStatus(error.message, "error");
-            toggleBtn.disabled = false;
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+            return;
           }
+          if (nextStatus === "disabled" && lastIssuedUser && lastIssuedUser === user.username) {
+            clearIssuedCodeBox();
+          }
+          setStatus("帳戶狀態已更新。", "ok");
+          const ok = await loadAll();
+          if (!ok) disableRowButtons(btnGroup, false);
         });
         btnGroup.append(toggleBtn);
         actionTd.append(btnGroup);
@@ -472,8 +544,20 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     }
   }
 
+  function handleApiError(err) {
+    if (syncMeta) syncMeta.textContent = "連線異常";
+    if (err && (err.status === 401 || err.status === 403)) {
+      const loginHref = location.pathname.startsWith("/api/") ? "/api/app/#account" : "/#account";
+      setStatus(err.message || "管理員登入已失效，請重新登入。", "error", loginHref, "前往重新登入 →");
+      return;
+    }
+    setStatus(err?.message || "操作失敗，請稍後再試。", "error");
+  }
+
   async function loadResetRequests() {
+    const seq = ++resetReqSeq;
     const data = await api("/api/admin/reset-requests");
+    if (seq !== resetReqSeq) return;
     cachedRequests = data.requests || [];
     updateKpis();
     renderResetRequests();
@@ -481,7 +565,9 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   }
 
   async function loadUsers() {
+    const seq = ++usersReqSeq;
     const data = await api("/api/admin/users");
+    if (seq !== usersReqSeq) return;
     cachedUsers = data.users || [];
     updateKpis();
     renderUsers();
@@ -492,8 +578,10 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     refreshBtn.disabled = true;
     try {
       await Promise.all([loadResetRequests(), loadUsers()]);
+      return true;
     } catch (err) {
-      setStatus(err.message, "error");
+      handleApiError(err);
+      return false;
     } finally {
       refreshBtn.disabled = false;
     }
@@ -501,8 +589,8 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
   refreshBtn.addEventListener("click", async () => {
     setStatus("正在同步 D1 雲端資料…", "info");
-    await loadAll();
-    if (message.textContent === "正在同步 D1 雲端資料…") {
+    const ok = await loadAll();
+    if (ok && message.textContent === "正在同步 D1 雲端資料…") {
       setStatus("資料已更新。", "ok");
     }
   });
@@ -529,6 +617,7 @@ export function renderAdminPage(backHref = "/") {
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
   <style>
     :root{
+      color-scheme:dark;
       --bg:#05070d;
       --surface:#0b0f1a;
       --surface-2:#111728;
@@ -1179,7 +1268,14 @@ export function renderAdminPage(backHref = "/") {
       .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
       .kpi-card{padding:13px 14px}
       .kpi-value{font-size:23px}
-      .search-input{width:100%}
+      .search-input{width:100%;font-size:16px}
+    }
+    @media (pointer: coarse){
+      .search-input{font-size:16px}
+    }
+    button:focus-visible,a:focus-visible,input:focus-visible{
+      outline:2px solid var(--cyan);
+      outline-offset:2px;
     }
     @media (prefers-reduced-motion: reduce){
       *,*::before,*::after{animation:none !important;transition-duration:.01ms !important}
@@ -1333,6 +1429,35 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
   const msg = document.getElementById("msg");
   const btn = document.getElementById("b");
 
+  function setMsg(text, tone = "info") {
+    msg.textContent = text || "";
+    msg.setAttribute("data-tone", tone);
+  }
+
+  function resolveBackHref() {
+    try {
+      if (document.referrer) {
+        const refUrl = new URL(document.referrer);
+        if (refUrl.origin === location.origin && refUrl.pathname.startsWith("/api/app")) {
+          return "/api/app/";
+        }
+      }
+    } catch {}
+    return "/";
+  }
+
+  Array.from(document.querySelectorAll("[data-toggle-pw]")).forEach((toggle) => {
+    toggle.addEventListener("click", () => {
+      const targetId = toggle.getAttribute("data-toggle-pw");
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      toggle.textContent = show ? "隱藏" : "顯示";
+      toggle.setAttribute("aria-pressed", String(show));
+    });
+  });
+
   function decodeB64(input) {
     let s = String(input).replace(/-/g, "+").replace(/_/g, "/");
     while (s.length % 4) s += "=";
@@ -1346,6 +1471,9 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
   }
 
   async function deriveLegacyPbkdf2(password, salt, iterations) {
+    if (!crypto?.subtle) {
+      throw new Error("此瀏覽器環境不支援安全加密驗證，請使用 HTTPS 連線。");
+    }
     const key = await crypto.subtle.importKey(
       "raw",
       new TextEncoder().encode(password),
@@ -1363,8 +1491,9 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    msg.textContent = "正在安全處理…";
+    setMsg("正在安全處理…", "info");
     btn.disabled = true;
+    let upgraded = false;
     try {
       const username = form.username.value.trim();
       const currentPassword = form.currentPassword.value;
@@ -1372,8 +1501,14 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
       const confirmPassword = form.confirmPassword.value;
       const adminCode = form.adminCode.value;
 
-      if ([...newPassword].length < 8 || newPassword.length > 1024) {
-        throw new Error("新密碼至少要有 8 個字元，且不可超過 1024 個字元。");
+      if (!username || username.length > 64) {
+        throw new Error("請輸入有效的帳戶名稱。");
+      }
+      if (!currentPassword) {
+        throw new Error("請輸入目前密碼。");
+      }
+      if ([...newPassword].length < 8 || newPassword.length > 1024 || !newPassword.trim()) {
+        throw new Error("新密碼至少要有 8 個字元，不可全為空白，且不可超過 1024 個字元。");
       }
       if (newPassword !== confirmPassword) {
         throw new Error("兩次輸入的新密碼不一致。");
@@ -1414,17 +1549,18 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
         throw new Error(upgradeData?.error?.message || "密碼更新失敗。");
       }
 
+      upgraded = true;
       form.reset();
-      msg.textContent = "密碼更新成功並已自動登入！";
+      setMsg("密碼更新成功並已自動登入！", "ok");
       const link = document.createElement("a");
-      link.href = document.referrer && new URL(document.referrer).pathname.startsWith("/api/app") ? "/api/app/" : "/";
-      link.textContent = "返回 ChatDOG 工作區";
-      link.style.color = "#aebcff";
-      link.style.textDecoration = "underline";
+      link.href = resolveBackHref();
+      link.textContent = "返回 ChatDOG 工作區 →";
+      link.className = "done-link";
       msg.append(document.createTextNode(" "), link);
     } catch (error) {
-      msg.textContent = error?.message || "無法完成，請稍後再試。";
-      btn.disabled = false;
+      setMsg(error?.message || "無法完成，請稍後再試。", "error");
+    } finally {
+      if (!upgraded) btn.disabled = false;
     }
   });
 })();`;
@@ -1435,31 +1571,130 @@ export function renderUpgradePage() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>更新 ChatDOG 密碼</title>
+  <title>更新 ChatDOG 密碼 // 安全升級</title>
   <style>
-    body{margin:0;background:#111319;color:#f5f6fa;font:16px/1.6 system-ui,-apple-system,sans-serif}
-    main{max-width:520px;margin:8vh auto;padding:28px}
-    h1{font-size:28px;margin-top:0}
-    p{color:#aeb4c0}
-    label{display:block;margin:18px 0;font-weight:600}
-    input{box-sizing:border-box;display:block;width:100%;margin-top:8px;padding:13px;border:1px solid #424957;border-radius:12px;background:#171a22;color:#fff;font:inherit}
-    button{padding:13px 18px;border:0;border-radius:12px;background:#2846ae;color:#fff;font:inherit;font-weight:700;cursor:pointer}
-    button:disabled{opacity:.6;cursor:not-allowed}
-    #msg{min-height:1.5em;color:#ffb4a9;margin-top:16px}
+    :root{
+      color-scheme:dark;
+      --bg:#05070d;
+      --text:#f3f6fc;
+      --muted:#94a1ba;
+      --lime:#d9f16c;
+      --cyan:#00f5d4;
+      --violet:#a855f7;
+      --rose:#fda4af;
+      --emerald:#6ee7b7;
+    }
+    *,*::before,*::after{box-sizing:border-box}
+    body{
+      margin:0;
+      min-height:100vh;
+      background:
+        radial-gradient(620px circle at 15% 12%, rgba(0,245,212,.1), transparent 60%),
+        radial-gradient(560px circle at 88% 85%, rgba(168,85,247,.12), transparent 60%),
+        var(--bg);
+      color:var(--text);
+      font:15px/1.6 system-ui,-apple-system,sans-serif;
+      display:grid;
+      place-items:center;
+      padding:24px 14px;
+    }
+    main{
+      position:relative;
+      width:min(540px,100%);
+      padding:28px 26px;
+      border-radius:18px;
+      border:1px solid transparent;
+      background-image:
+        linear-gradient(180deg, rgba(16,22,38,.98), rgba(10,13,24,.99)),
+        linear-gradient(125deg, rgba(0,245,212,.5), rgba(59,130,246,.5), rgba(168,85,247,.55), rgba(217,241,108,.5));
+      background-origin:border-box;
+      background-clip:padding-box,border-box;
+      box-shadow:0 24px 60px rgba(0,0,0,.6);
+      overflow:hidden;
+    }
+    main::before{
+      content:"";
+      position:absolute;
+      top:0;left:0;right:0;
+      height:2.5px;
+      background:linear-gradient(90deg, var(--cyan), #3b82f6, var(--violet), #ff2e93, var(--lime));
+    }
+    .head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .brand img{width:40px;height:40px;border-radius:10px;border:1px solid rgba(0,245,212,.45);object-fit:cover}
+    h1{font-size:22px;margin:0;line-height:1.25}
+    .back{padding:7px 12px;border-radius:9px;border:1px solid rgba(148,163,184,.25);color:#e2e8f5;text-decoration:none;font-size:13px;font-weight:600;background:rgba(24,31,49,.8)}
+    .back:hover{border-color:rgba(0,245,212,.5)}
+    p{color:var(--muted);font-size:13.5px;margin:0 0 18px}
+    label{display:grid;gap:6px;margin:14px 0;font-weight:600;font-size:13.5px;color:#dbe4f7}
+    .pw-wrap{position:relative}
+    input{
+      width:100%;
+      padding:11px 13px;
+      border:1px solid rgba(148,163,184,.24);
+      border-radius:10px;
+      background:#070a12;
+      color:#fff;
+      font:inherit;
+      font-size:16px;
+    }
+    .pw-wrap input{padding-right:58px}
+    input:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 3px rgba(0,245,212,.14)}
+    .pw-toggle{
+      position:absolute;
+      right:8px;
+      top:50%;
+      transform:translateY(-50%);
+      padding:4px 8px;
+      border:1px solid rgba(148,163,184,.22);
+      border-radius:7px;
+      background:#141a2b;
+      color:var(--muted);
+      font-size:12px;
+      font-weight:600;
+      cursor:pointer;
+    }
+    .submit-btn{
+      width:100%;
+      margin-top:8px;
+      padding:12px 18px;
+      border:1px solid rgba(168,85,247,.55);
+      border-radius:10px;
+      background:linear-gradient(135deg, #2563eb 0%, #6d28d9 60%, #9333ea 100%);
+      color:#fff;
+      font:inherit;
+      font-size:14.5px;
+      font-weight:700;
+      cursor:pointer;
+    }
+    .submit-btn:hover:not(:disabled){border-color:rgba(0,245,212,.8)}
+    .submit-btn:disabled{opacity:.55;cursor:not-allowed}
+    #msg{min-height:1.5em;margin:14px 0 0;font-size:13.5px;color:var(--muted)}
+    #msg[data-tone="info"]{color:#93c5fd}
+    #msg[data-tone="ok"]{color:var(--emerald)}
+    #msg[data-tone="error"]{color:var(--rose)}
+    .done-link{color:var(--lime);font-weight:700;text-decoration:underline}
+    button:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   </style>
 </head>
 <body>
   <main>
-    <h1>更新 ChatDOG 密碼</h1>
+    <div class="head">
+      <div class="brand">
+        <img src="/chatdog-mark.png" alt="ChatDOG" width="40" height="40">
+        <h1>更新 ChatDOG 密碼</h1>
+      </div>
+      <a class="back" href="/">← 返回 ChatDOG</a>
+    </div>
     <p>舊密碼只會喺呢個瀏覽器計算驗證資料，新密碼會喺伺服器用全新隨機鹽值加密儲存。新密碼至少 8 個字元；管理員帳戶需填寫管理員確認密碼。</p>
-    <form id="f" method="post">
-      <label>帳戶<input name="username" autocomplete="username" required></label>
-      <label>目前密碼<input name="currentPassword" type="password" autocomplete="current-password" required></label>
-      <label>新密碼<input name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required></label>
-      <label>確認新密碼<input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required></label>
-      <label>管理員確認密碼（會員可留空）<input name="adminCode" type="password" autocomplete="off"></label>
-      <button id="b" type="submit">安全更新並登入</button>
-      <p id="msg" role="status" aria-live="polite"></p>
+    <form id="f" method="post" novalidate>
+      <label>帳戶<input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="64" required></label>
+      <label>目前密碼<span class="pw-wrap"><input id="upg-cur" name="currentPassword" type="password" autocomplete="current-password" maxlength="1024" required><button class="pw-toggle" type="button" data-toggle-pw="upg-cur" aria-pressed="false">顯示</button></span></label>
+      <label>新密碼<span class="pw-wrap"><input id="upg-new" name="newPassword" type="password" autocomplete="new-password" maxlength="1024" required><button class="pw-toggle" type="button" data-toggle-pw="upg-new" aria-pressed="false">顯示</button></span></label>
+      <label>確認新密碼<span class="pw-wrap"><input id="upg-cfm" name="confirmPassword" type="password" autocomplete="new-password" maxlength="1024" required><button class="pw-toggle" type="button" data-toggle-pw="upg-cfm" aria-pressed="false">顯示</button></span></label>
+      <label>管理員確認密碼（會員可留空）<span class="pw-wrap"><input id="upg-adm" name="adminCode" type="password" autocomplete="off" maxlength="1024"><button class="pw-toggle" type="button" data-toggle-pw="upg-adm" aria-pressed="false">顯示</button></span></label>
+      <button id="b" class="submit-btn" type="submit">安全更新並登入</button>
+      <p id="msg" data-tone="idle" role="status" aria-live="polite"></p>
     </form>
   </main>
   <script>${UPGRADE_CLIENT_SCRIPT}</script>

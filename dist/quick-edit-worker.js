@@ -15,15 +15,17 @@ const PAGE_CSP =
   "font-src 'self' https://fonts.gstatic.com data:; " +
   "img-src 'self' data: blob:; " +
   "connect-src 'self'; " +
+  "form-action 'self'; " +
   "frame-ancestors 'none'; " +
   "base-uri 'self'";
 
 class AppError extends Error {
-  constructor(code, message, status = 400) {
+  constructor(code, message, status = 400, headers = null) {
     super(message);
     this.name = "AppError";
     this.code = code;
     this.status = status;
+    this.headers = headers;
   }
 }
 
@@ -72,9 +74,17 @@ function isSameOriginRequest(request, { requireOrigin = false } = {}) {
   return true;
 }
 
+function decodePathSegment(raw) {
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    throw new AppError("invalid_request", "請求路徑參數無效。", 400);
+  }
+}
+
 async function readJsonBody(request, maxBytes = 512 * 1024) {
-  const contentType = request.headers.get("Content-Type") || "";
-  if (!contentType.toLowerCase().startsWith("application/json")) {
+  const mediaType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
     throw new AppError("unsupported_media_type", "請使用 JSON 格式送出請求。", 415);
   }
 
@@ -83,15 +93,38 @@ async function readJsonBody(request, maxBytes = 512 * 1024) {
     throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
   }
 
-  let raw;
-  try {
-    raw = await request.text();
-  } catch {
-    throw new AppError("invalid_json", "請求格式無效，請重新送出。", 400);
-  }
-
-  if (new TextEncoder().encode(raw).byteLength > maxBytes) {
-    throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
+  let raw = "";
+  if (request.body && typeof request.body.getReader === "function") {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
+          }
+          raw += decoder.decode(value, { stream: true });
+        }
+      }
+      raw += decoder.decode();
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError("invalid_json", "請求格式無效，請重新送出。", 400);
+    }
+  } else {
+    try {
+      raw = await request.text();
+    } catch {
+      throw new AppError("invalid_json", "請求格式無效，請重新送出。", 400);
+    }
+    if (new TextEncoder().encode(raw).byteLength > maxBytes) {
+      throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
+    }
   }
 
   try {
@@ -107,16 +140,16 @@ async function readJsonBody(request, maxBytes = 512 * 1024) {
 }
 
 function getClientIp(request) {
-  return (
-    request.headers.get("CF-Connecting-IP") ||
-    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "local"
-  );
+  const cfIp = request.headers.get("CF-Connecting-IP");
+  if (cfIp && cfIp.trim()) return cfIp.trim().slice(0, 64);
+  const xff = request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim();
+  return xff ? xff.slice(0, 64) : "local";
 }
 
 // === src/rate-limit.js ===
 const buckets = new Map();
 const MAX_KEYS_PER_BUCKET = 2000;
+const EVICT_TARGET_SIZE = Math.floor(MAX_KEYS_PER_BUCKET * 0.9);
 
 function checkRateLimit(bucketName, key, limit, windowMs) {
   const now = Date.now();
@@ -126,18 +159,22 @@ function checkRateLimit(bucketName, key, limit, windowMs) {
     buckets.set(bucketName, store);
   }
 
-  if (store.size > MAX_KEYS_PER_BUCKET) {
+  if (store.size >= MAX_KEYS_PER_BUCKET) {
     for (const [k, entry] of store.entries()) {
       if (entry.resetAt <= now) store.delete(k);
     }
-    if (store.size > MAX_KEYS_PER_BUCKET) {
-      const oldestKey = store.keys().next().value;
-      if (oldestKey !== undefined) store.delete(oldestKey);
+    if (store.size >= MAX_KEYS_PER_BUCKET) {
+      for (const k of store.keys()) {
+        store.delete(k);
+        if (store.size <= EVICT_TARGET_SIZE) break;
+      }
     }
   }
 
   const existing = store.get(key);
   if (!existing || existing.resetAt <= now) {
+    // Re-insert so active keys move to the tail of Map iteration order
+    store.delete(key);
     store.set(key, { count: 1, resetAt: now + windowMs });
     return { allowed: true, remaining: limit - 1, retryAfterSeconds: 0 };
   }
@@ -203,6 +240,9 @@ async function sha256Base64(value) {
 
 async function hmacSha256Bytes(secret, message) {
   const keyBytes = typeof secret === "string" ? new TextEncoder().encode(secret) : secret;
+  if (!keyBytes || keyBytes.byteLength === 0) {
+    throw new AppError("server_misconfigured", "內部驗證金鑰未設定。", 503);
+  }
   const msgBytes = typeof message === "string" ? new TextEncoder().encode(message) : message;
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
@@ -218,6 +258,9 @@ async function hmacSha256Bytes(secret, message) {
 function constantTimeEqualBytes(left, right) {
   const a = left instanceof Uint8Array ? left : new Uint8Array(left || []);
   const b = right instanceof Uint8Array ? right : new Uint8Array(right || []);
+  if (a.length === b.length && typeof crypto?.subtle?.timingSafeEqual === "function") {
+    return crypto.subtle.timingSafeEqual(a, b);
+  }
   let diff = a.length ^ b.length;
   const maxLen = Math.max(a.length, b.length);
   for (let i = 0; i < maxLen; i += 1) {
@@ -227,15 +270,27 @@ function constantTimeEqualBytes(left, right) {
 }
 
 function constantTimeEqualStrings(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
   const encoder = new TextEncoder();
-  return constantTimeEqualBytes(
-    encoder.encode(String(left ?? "")),
-    encoder.encode(String(right ?? ""))
-  );
+  return constantTimeEqualBytes(encoder.encode(left), encoder.encode(right));
+}
+
+// Hash both secrets to fixed 32-byte digests first so length differences never leak timing
+async function constantTimeEqualSecrets(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  const [leftDigest, rightDigest] = await Promise.all([sha256Bytes(left), sha256Bytes(right)]);
+  return constantTimeEqualBytes(leftDigest, rightDigest);
 }
 
 function validateUsername(rawUsername) {
-  const clean = String(rawUsername ?? "").trim();
+  if (typeof rawUsername !== "string") {
+    throw new AppError(
+      "invalid_username",
+      "用 3–24 個英文字母、數字、底線或連字號作為用戶名。",
+      400
+    );
+  }
+  const clean = rawUsername.trim();
   if (!USERNAME_REGEX.test(clean)) {
     throw new AppError(
       "invalid_username",
@@ -247,7 +302,7 @@ function validateUsername(rawUsername) {
 }
 
 function validatePassword(rawPassword, fieldMessage = "密碼至少需要 8 個字元，且不可超過 1024 個字元。") {
-  if (typeof rawPassword !== "string") {
+  if (typeof rawPassword !== "string" || !rawPassword.trim()) {
     throw new AppError("invalid_password", fieldMessage, 400);
   }
   const codepointLength = [...rawPassword].length;
@@ -306,8 +361,10 @@ async function createUpgradeChallengeToken(secret, username, now = Date.now()) {
 }
 
 async function verifyUpgradeChallengeToken(secret, username, token, now = Date.now()) {
-  if (typeof token !== "string" || !token.includes(".")) return false;
-  const [expiresRaw, sig] = token.split(".", 2);
+  if (typeof token !== "string") return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [expiresRaw, sig] = parts;
   const expiresAt = Number(expiresRaw);
   if (!Number.isFinite(expiresAt) || expiresAt < now) return false;
   const normalized = String(username || "").trim().toLowerCase();
@@ -350,6 +407,39 @@ async function hashResetCode(rawCode, requestId) {
 const SESSION_COOKIE_NAME = "chatdog_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+const MAX_SAFE_MILLIS = 8.64e15;
+
+function toSafeMillis(value, fallback = Date.now()) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 && value < MAX_SAFE_MILLIS ? Math.trunc(value) : fallback;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return fallback;
+    if (/^\d{1,16}$/.test(trimmed)) {
+      const numeric = Number(trimmed);
+      return Number.isFinite(numeric) && numeric > 0 && numeric < MAX_SAFE_MILLIS
+        ? Math.trunc(numeric)
+        : fallback;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 && parsed < MAX_SAFE_MILLIS ? Math.trunc(parsed) : fallback;
+  }
+  return fallback;
+}
+
+async function assertAdminCode(
+  env,
+  adminCode,
+  { invalidStatus = 403, invalidMessage = "管理員確認密碼不正確。" } = {}
+) {
+  if (!env?.CHATDOG_ADMIN_PASSWORD) {
+    throw new AppError("admin_setup_required", "管理員確認密碼尚未設定，請稍後再試。", 503);
+  }
+  if (!(await constantTimeEqualSecrets(adminCode, env.CHATDOG_ADMIN_PASSWORD))) {
+    throw new AppError("admin_verification_failed", invalidMessage, invalidStatus);
+  }
+}
 
 function requireDb(env) {
   if (!env?.DB) {
@@ -396,26 +486,51 @@ function buildSessionCookieHeader(request, token, maxAgeSeconds = SESSION_MAX_AG
   return attributes.join("; ");
 }
 
-async function createSession(request, db, userId) {
+async function createSession(request, db, userId, ctx = null) {
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
   const token = randomToken(32);
   const tokenHash = await sha256Base64(token);
 
-  await db
+  const cleanupPromise = db
     .prepare("DELETE FROM sessions WHERE expires_at <= ?")
     .bind(now)
     .run()
     .catch(() => {});
 
-  await db
-    .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
-    .bind(tokenHash, userId, expiresAt, now)
-    .run();
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(cleanupPromise);
+    await db
+      .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+      .bind(tokenHash, userId, expiresAt, now)
+      .run();
+  } else {
+    await db.batch([
+      db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+      db
+        .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+        .bind(tokenHash, userId, expiresAt, now)
+    ]);
+  }
 
   return {
     token,
     cookie: buildSessionCookieHeader(request, token, SESSION_MAX_AGE_SECONDS)
+  };
+}
+
+async function buildSessionInsert(request, db, userId, now = Date.now()) {
+  const expiresAt = now + SESSION_TTL_MS;
+  const token = randomToken(32);
+  const tokenHash = await sha256Base64(token);
+  return {
+    statement: db
+      .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+      .bind(tokenHash, userId, expiresAt, now),
+    session: {
+      token,
+      cookie: buildSessionCookieHeader(request, token, SESSION_MAX_AGE_SECONDS)
+    }
   };
 }
 
@@ -462,12 +577,7 @@ async function createUserAccount(env, rawUsername, rawPassword, adminCode) {
 
   const isHayden = cleanUsername.toLowerCase() === "hayden";
   if (isHayden) {
-    if (!env.CHATDOG_ADMIN_PASSWORD) {
-      throw new AppError("admin_setup_required", "管理員確認密碼尚未設定，請稍後再試。", 503);
-    }
-    if (!constantTimeEqualStrings(adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-      throw new AppError("admin_verification_failed", "管理員確認密碼不正確。", 403);
-    }
+    await assertAdminCode(env, adminCode);
   }
 
   const existing = await db
@@ -520,11 +630,11 @@ async function createUserAccount(env, rawUsername, rawPassword, adminCode) {
 
 async function authenticateUser(env, rawUsername, rawPassword, adminCode) {
   const db = requireDb(env);
-  const cleanUsername = String(rawUsername ?? "").trim();
-  if (!cleanUsername || typeof rawPassword !== "string" || !rawPassword) {
+  if (typeof rawUsername !== "string" || typeof rawPassword !== "string") {
     throw new AppError("invalid_credentials", "用戶名或密碼不正確。", 401);
   }
-  if (rawPassword.length > 1024) {
+  const cleanUsername = rawUsername.trim();
+  if (!cleanUsername || cleanUsername.length > 64 || !rawPassword || rawPassword.length > 1024) {
     throw new AppError("invalid_credentials", "用戶名或密碼不正確。", 401);
   }
 
@@ -539,12 +649,20 @@ async function authenticateUser(env, rawUsername, rawPassword, adminCode) {
   if (!row) {
     throw new AppError("account_not_found", "搵唔到呢個帳戶，請先建立帳戶。", 404);
   }
-  if (row.status !== "active") {
-    throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+
+  let saltBytes;
+  let savedHash;
+  try {
+    saltBytes = fromBase64(row.password_salt);
+    savedHash = fromBase64(row.password_hash);
+  } catch {
+    throw new AppError("server_error", "帳戶資料格式異常，請聯絡管理員。", 500);
   }
 
-  const saltBytes = fromBase64(row.password_salt);
   if (saltBytes.length === 16) {
+    if (row.status !== "active") {
+      throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+    }
     throw new AppError(
       "password_upgrade_required",
       "此帳戶需先升級密碼，請開啟 /api/auth/upgrade。",
@@ -552,29 +670,57 @@ async function authenticateUser(env, rawUsername, rawPassword, adminCode) {
     );
   }
 
-  if (row.role === "admin") {
-    if (!env.CHATDOG_ADMIN_PASSWORD) {
-      throw new AppError("admin_setup_required", "管理員確認密碼尚未設定，請稍後再試。", 503);
-    }
-    if (!constantTimeEqualStrings(adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-      throw new AppError("admin_verification_failed", "管理員確認密碼不正確。", 403);
-    }
-  }
-
+  // Always verify account password before checking admin secret or account status
   const candidateHash = await hashPasswordV2(rawPassword, saltBytes);
-  const savedHash = fromBase64(row.password_hash);
   if (!constantTimeEqualBytes(candidateHash, savedHash)) {
     throw new AppError("invalid_credentials", "用戶名或密碼不正確。", 401);
+  }
+
+  if (row.status !== "active") {
+    throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+  }
+
+  if (row.role === "admin") {
+    await assertAdminCode(env, adminCode);
   }
 
   return row;
 }
 
+async function rotatePasswordAndRevokeState(request, db, userId, newPassword, now = Date.now(), ctx = null) {
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const hash = await hashPasswordV2(newPassword, salt);
+  const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, userId, now);
+
+  const results = await db.batch([
+    db
+      .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ? AND status = 'active'")
+      .bind(toBase64(salt), toBase64(hash), now, userId),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND status IN ('pending', 'approved')"
+      )
+      .bind(now, userId),
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    insertSessionStmt
+  ]);
+
+  if (!results?.[0]?.meta?.changes) {
+    throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+  }
+  void ctx;
+  return session;
+}
+
 function normalizeLegacyConversations(entries) {
   const found = new Map();
   const safeEntries = Array.isArray(entries) ? entries.slice(0, 100) : [];
+  const defaultNow = Date.now();
 
   for (const entry of safeEntries) {
+    if (found.size >= 100) break;
     const modeFromKey = String(entry?.key || "").toLowerCase().includes("task") ? "task" : "chat";
     const values = Array.isArray(entry?.value)
       ? entry.value
@@ -585,53 +731,63 @@ function normalizeLegacyConversations(entries) {
           : [];
 
     for (const raw of values) {
+      if (found.size >= 100) break;
       if (!raw || typeof raw !== "object") continue;
       const mode = raw.mode === "task" || raw.mode === "chat" ? raw.mode : modeFromKey;
-      let messages = [];
+      const messages = [];
 
       if (Array.isArray(raw.messages)) {
-        messages = raw.messages
-          .filter(
-            item =>
-              item &&
-              ["user", "assistant"].includes(item.role) &&
-              typeof item.content === "string" &&
-              item.content.trim()
-          )
-          .map(item => ({
+        for (const item of raw.messages.slice(0, 500)) {
+          if (!item || !["user", "assistant"].includes(item.role) || typeof item.content !== "string") continue;
+          const cleanContent = item.content.trim();
+          if (!cleanContent || cleanContent.length > 50000) continue;
+          messages.push({
             role: item.role,
-            content: item.content,
-            at: Number(item.at) || Date.now()
-          }));
+            content: cleanContent,
+            at: toSafeMillis(item.at, defaultNow)
+          });
+        }
       } else if (Array.isArray(raw.items)) {
-        for (const item of raw.items) {
-          if (item && typeof item.prompt === "string" && item.prompt.trim()) {
-            messages.push({ role: "user", content: item.prompt, at: Number(item.at) || Date.now() });
+        for (const item of raw.items.slice(0, 500)) {
+          if (!item || typeof item !== "object") continue;
+          const itemAt = toSafeMillis(item.at, defaultNow);
+          if (typeof item.prompt === "string" && item.prompt.trim() && item.prompt.trim().length <= 50000) {
+            messages.push({ role: "user", content: item.prompt.trim(), at: itemAt });
           }
-          if (item && typeof item.reply === "string" && item.reply.trim()) {
-            messages.push({ role: "assistant", content: item.reply, at: Number(item.at) || Date.now() });
+          if (typeof item.reply === "string" && item.reply.trim() && item.reply.trim().length <= 50000) {
+            messages.push({ role: "assistant", content: item.reply.trim(), at: itemAt });
           }
-          if (item && ["user", "assistant"].includes(item.role) && typeof item.content === "string" && item.content.trim()) {
-            messages.push({ role: item.role, content: item.content, at: Number(item.at) || Date.now() });
+          if (
+            ["user", "assistant"].includes(item.role) &&
+            typeof item.content === "string" &&
+            item.content.trim() &&
+            item.content.trim().length <= 50000
+          ) {
+            messages.push({ role: item.role, content: item.content.trim(), at: itemAt });
           }
         }
       } else if (typeof raw.prompt === "string" && typeof raw.reply === "string") {
-        messages = [
-          { role: "user", content: raw.prompt, at: Number(raw.at) || Date.now() },
-          { role: "assistant", content: raw.reply, at: Number(raw.at) || Date.now() }
-        ];
+        const prompt = raw.prompt.trim();
+        const reply = raw.reply.trim();
+        const itemAt = toSafeMillis(raw.at, defaultNow);
+        if (prompt && prompt.length <= 50000) messages.push({ role: "user", content: prompt, at: itemAt });
+        if (reply && reply.length <= 50000) messages.push({ role: "assistant", content: reply, at: itemAt });
       }
 
       if (!messages.length) continue;
       const firstUser = messages.find(item => item.role === "user")?.content || "對話記錄";
-      const id = String(raw.id || crypto.randomUUID()).slice(0, 100);
+      const rawId = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : crypto.randomUUID();
+      const id = rawId.slice(0, 100);
+      const rawTitle = typeof raw.title === "string" ? raw.title.trim() : "";
+      const createdAt = toSafeMillis(raw.createdAt ?? raw.at, defaultNow);
+      const updatedAt = toSafeMillis(raw.updatedAt ?? raw.at ?? createdAt, createdAt);
       found.set(id, {
         id,
         mode,
-        title: String(raw.title || firstUser).slice(0, 120),
-        messages,
-        createdAt: Number(raw.createdAt || raw.at) || Date.now(),
-        updatedAt: Number(raw.updatedAt || raw.at) || Date.now()
+        title: (rawTitle || firstUser).slice(0, 120) || "對話記錄",
+        messages: messages.slice(0, 500),
+        createdAt,
+        updatedAt
       });
     }
   }
@@ -641,18 +797,28 @@ function normalizeLegacyConversations(entries) {
 
 async function importLegacyHistoryForUser(db, userId, entries) {
   const conversations = normalizeLegacyConversations(entries);
-  let importedCount = 0;
+  const statements = [];
   for (const item of conversations) {
     const payload = JSON.stringify(item.messages);
     if (payload.length > 450000) continue;
-    const res = await db
-      .prepare(
-        "INSERT OR IGNORE INTO conversations (id, user_id, mode, title, messages_json, created_at, updated_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?)"
-      )
-      .bind(item.id, userId, item.mode, item.title, payload, item.createdAt, item.updatedAt)
-      .run();
-    if (res?.meta?.changes) importedCount += 1;
+    statements.push(
+      db
+        .prepare(
+          "INSERT OR IGNORE INTO conversations (id, user_id, mode, title, messages_json, created_at, updated_at) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(item.id, userId, item.mode, item.title, payload, item.createdAt, item.updatedAt)
+    );
+  }
+  if (!statements.length) return 0;
+
+  let importedCount = 0;
+  for (let i = 0; i < statements.length; i += 45) {
+    const chunk = statements.slice(i, i + 45);
+    const results = await db.batch(chunk);
+    for (const res of results || []) {
+      if (res?.meta?.changes) importedCount += Number(res.meta.changes);
+    }
   }
   return importedCount;
 }
@@ -663,7 +829,7 @@ const MAX_RESET_ATTEMPTS = 5;
 async function expireStaleResetRequests(db, now = Date.now()) {
   await db
     .prepare(
-      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
+      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
         "WHERE status = 'approved' AND code_expires_at IS NOT NULL AND code_expires_at <= ?"
     )
     .bind(now, now)
@@ -674,7 +840,7 @@ async function expireStaleResetRequests(db, now = Date.now()) {
 async function submitPasswordResetRequest(env, rawUsername, rawNote = "") {
   const db = requireDb(env);
   const cleanUsername = validateUsername(rawUsername);
-  const note = String(rawNote ?? "").trim().slice(0, 200);
+  const note = typeof rawNote === "string" ? rawNote.trim().slice(0, 200) : "";
   const now = Date.now();
 
   const user = await db
@@ -696,7 +862,7 @@ async function submitPasswordResetRequest(env, rawUsername, rawNote = "") {
 
   if (existingPending) {
     await db
-      .prepare("UPDATE password_reset_requests SET note = ?, updated_at = ? WHERE id = ?")
+      .prepare("UPDATE password_reset_requests SET note = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
       .bind(note, now, existingPending.id)
       .run();
     return { recorded: true, id: existingPending.id };
@@ -714,20 +880,8 @@ async function submitPasswordResetRequest(env, rawUsername, rawNote = "") {
   return { recorded: true, id };
 }
 
-async function listPasswordResetRequests(db) {
-  const now = Date.now();
-  await expireStaleResetRequests(db, now);
-
-  const res = await db
-    .prepare(
-      "SELECT id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at " +
-        "FROM password_reset_requests " +
-        "ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, created_at DESC " +
-        "LIMIT 100"
-    )
-    .all();
-
-  return (res.results || []).map(row => ({
+function mapResetRequestRow(row) {
+  return {
     id: row.id,
     userId: row.user_id,
     username: row.username,
@@ -739,7 +893,36 @@ async function listPasswordResetRequests(db) {
     updatedAt: Number(row.updated_at) || 0,
     resolvedBy: row.resolved_by || null,
     usedAt: row.used_at ? Number(row.used_at) : null
-  }));
+  };
+}
+
+async function listPasswordResetRequests(db) {
+  const now = Date.now();
+  await expireStaleResetRequests(db, now);
+
+  const cols =
+    "id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at";
+  const [pendingRes, approvedRes, completedRes, rejectedRes, expiredRes] = await db.batch([
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'approved' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'completed' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'expired' ORDER BY created_at DESC LIMIT 50`)
+  ]);
+
+  const archive = [
+    ...(completedRes?.results || []),
+    ...(rejectedRes?.results || []),
+    ...(expiredRes?.results || [])
+  ].sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+
+  const combined = [
+    ...(pendingRes?.results || []),
+    ...(approvedRes?.results || []),
+    ...archive
+  ].slice(0, 100);
+
+  return combined.map(mapResetRequestRow);
 }
 
 async function approvePasswordResetRequest(db, adminUser, requestId) {
@@ -764,27 +947,29 @@ async function approvePasswordResetRequest(db, adminUser, requestId) {
     throw new AppError("invalid_target", "此會員帳戶目前無法重設密碼。", 400);
   }
 
-  // Expire any other approved codes for the same member
-  await db
-    .prepare(
-      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
-        "WHERE user_id = ? AND status = 'approved' AND id != ?"
-    )
-    .bind(now, targetUser.id, reqRow.id)
-    .run();
-
   const resetCode = generateResetCode();
   const codeHash = await hashResetCode(resetCode, reqRow.id);
   const expiresAt = now + RESET_CODE_TTL_MS;
 
-  await db
-    .prepare(
-      "UPDATE password_reset_requests " +
-        "SET status = 'approved', code_hash = ?, code_expires_at = ?, attempts = 0, resolved_by = ?, updated_at = ? " +
-        "WHERE id = ?"
-    )
-    .bind(codeHash, expiresAt, adminUser.username, now, reqRow.id)
-    .run();
+  const batchResults = await db.batch([
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND status = 'approved' AND id != ?"
+      )
+      .bind(now, targetUser.id, reqRow.id),
+    db
+      .prepare(
+        "UPDATE password_reset_requests " +
+          "SET status = 'approved', code_hash = ?, code_expires_at = ?, attempts = 0, resolved_by = ?, updated_at = ? " +
+          "WHERE id = ? AND status IN ('pending', 'approved')"
+      )
+      .bind(codeHash, expiresAt, adminUser.username, now, reqRow.id)
+  ]);
+
+  if (!batchResults?.[1]?.meta?.changes) {
+    throw new AppError("not_found", "呢宗申請已被處理或撤銷，請重新整理。", 409);
+  }
 
   return {
     id: reqRow.id,
@@ -810,28 +995,26 @@ async function issueDirectResetCodeForMember(db, adminUser, targetUserId) {
     throw new AppError("account_disabled", "呢個會員帳戶已停用，請先重新啟用再產生重設碼。", 400);
   }
 
-  // Expire any earlier pending/approved requests for this member
-  await db
-    .prepare(
-      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
-        "WHERE user_id = ? AND status IN ('pending', 'approved')"
-    )
-    .bind(now, targetUser.id)
-    .run();
-
   const id = crypto.randomUUID();
   const resetCode = generateResetCode();
   const codeHash = await hashResetCode(resetCode, id);
   const expiresAt = now + RESET_CODE_TTL_MS;
 
-  await db
-    .prepare(
-      "INSERT INTO password_reset_requests " +
-        "(id, user_id, username, note, status, code_hash, code_expires_at, attempts, created_at, updated_at, resolved_by) " +
-        "VALUES (?, ?, ?, ?, 'approved', ?, ?, 0, ?, ?, ?)"
-    )
-    .bind(id, targetUser.id, targetUser.username, "管理員直接發放重設碼", codeHash, expiresAt, now, now, adminUser.username)
-    .run();
+  await db.batch([
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND status IN ('pending', 'approved')"
+      )
+      .bind(now, targetUser.id),
+    db
+      .prepare(
+        "INSERT INTO password_reset_requests " +
+          "(id, user_id, username, note, status, code_hash, code_expires_at, attempts, created_at, updated_at, resolved_by) " +
+          "VALUES (?, ?, ?, ?, 'approved', ?, ?, 0, ?, ?, ?)"
+      )
+      .bind(id, targetUser.id, targetUser.username, "管理員直接發放重設碼", codeHash, expiresAt, now, now, adminUser.username)
+  ]);
 
   return {
     id,
@@ -845,7 +1028,8 @@ async function rejectPasswordResetRequest(db, adminUser, requestId) {
   const now = Date.now();
   const res = await db
     .prepare(
-      "UPDATE password_reset_requests SET status = 'rejected', code_hash = NULL, resolved_by = ?, updated_at = ? " +
+      "UPDATE password_reset_requests " +
+        "SET status = 'rejected', code_hash = NULL, code_expires_at = NULL, resolved_by = ?, updated_at = ? " +
         "WHERE id = ? AND status IN ('pending', 'approved')"
     )
     .bind(adminUser.username, now, requestId)
@@ -857,18 +1041,33 @@ async function rejectPasswordResetRequest(db, adminUser, requestId) {
   return { id: requestId };
 }
 
-async function completePasswordResetWithCode(request, env, rawUsername, rawCode, rawNewPassword, rawConfirmPassword) {
+async function completePasswordResetWithCode(
+  request,
+  env,
+  rawUsername,
+  rawCode,
+  rawNewPassword,
+  rawConfirmPassword,
+  ctx = null
+) {
   const db = requireDb(env);
-  const cleanUsername = String(rawUsername ?? "").trim();
+  if (
+    typeof rawUsername !== "string" ||
+    typeof rawCode !== "string" ||
+    typeof rawConfirmPassword !== "string"
+  ) {
+    throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
+  }
+  const cleanUsername = rawUsername.trim();
   const normalizedCode = normalizeResetCode(rawCode);
   const newPassword = validatePassword(
     rawNewPassword,
     "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
   );
-  if (newPassword !== String(rawConfirmPassword ?? "")) {
+  if (newPassword !== rawConfirmPassword) {
     throw new AppError("password_mismatch", "新密碼與確認不一致。", 400);
   }
-  if (!cleanUsername || normalizedCode.length !== 12) {
+  if (!cleanUsername || cleanUsername.length > 64 || normalizedCode.length !== 12) {
     throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
   }
 
@@ -888,10 +1087,10 @@ async function completePasswordResetWithCode(request, env, rawUsername, rawCode,
     .prepare(
       "SELECT id, code_hash, code_expires_at, attempts " +
         "FROM password_reset_requests " +
-        "WHERE user_id = ? AND status = 'approved' AND code_hash IS NOT NULL AND code_expires_at > ? " +
+        "WHERE user_id = ? AND status = 'approved' AND code_hash IS NOT NULL AND code_expires_at > ? AND attempts < ? " +
         "ORDER BY updated_at DESC LIMIT 1"
     )
-    .bind(user.id, now)
+    .bind(user.id, now, MAX_RESET_ATTEMPTS)
     .first();
 
   if (!reqRow) {
@@ -899,49 +1098,83 @@ async function completePasswordResetWithCode(request, env, rawUsername, rawCode,
   }
 
   const candidateHash = await hashResetCode(normalizedCode, reqRow.id);
-  if (!constantTimeEqualStrings(candidateHash, reqRow.code_hash)) {
-    const nextAttempts = Number(reqRow.attempts || 0) + 1;
-    if (nextAttempts >= MAX_RESET_ATTEMPTS) {
-      await db
-        .prepare(
-          "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, attempts = ?, updated_at = ? WHERE id = ?"
-        )
-        .bind(nextAttempts, now, reqRow.id)
-        .run();
-    } else {
-      await db
-        .prepare("UPDATE password_reset_requests SET attempts = ?, updated_at = ? WHERE id = ?")
-        .bind(nextAttempts, now, reqRow.id)
-        .run();
-    }
+  if (!(await constantTimeEqualSecrets(candidateHash, reqRow.code_hash))) {
+    // Atomic increment prevents concurrent wrong attempts from bypassing MAX_RESET_ATTEMPTS
+    await db
+      .prepare(
+        "UPDATE password_reset_requests " +
+          "SET attempts = attempts + 1, " +
+          "    status = CASE WHEN attempts + 1 >= ? THEN 'expired' ELSE status END, " +
+          "    code_hash = CASE WHEN attempts + 1 >= ? THEN NULL ELSE code_hash END, " +
+          "    code_expires_at = CASE WHEN attempts + 1 >= ? THEN NULL ELSE code_expires_at END, " +
+          "    updated_at = ? " +
+          "WHERE id = ? AND status = 'approved' AND code_hash = ?"
+      )
+      .bind(MAX_RESET_ATTEMPTS, MAX_RESET_ATTEMPTS, MAX_RESET_ATTEMPTS, now, reqRow.id, reqRow.code_hash)
+      .run();
     throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
   }
 
-  // Atomically consume the single-use reset code first
+  // Compute new password hash before consuming the reset code so a hash error never burns it
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const hash = await hashPasswordV2(newPassword, salt);
+  const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, user.id, now);
+
+  // Atomically consume the single-use reset code with expiry and attempt guards
   const consume = await db
     .prepare(
-      "UPDATE password_reset_requests SET status = 'completed', code_hash = NULL, used_at = ?, updated_at = ? " +
-        "WHERE id = ? AND status = 'approved' AND code_hash = ?"
+      "UPDATE password_reset_requests " +
+        "SET status = 'completed', code_hash = NULL, code_expires_at = NULL, used_at = ?, updated_at = ? " +
+        "WHERE id = ? AND status = 'approved' AND code_hash = ? AND code_expires_at > ? AND attempts < ?"
     )
-    .bind(now, now, reqRow.id, reqRow.code_hash)
+    .bind(now, now, reqRow.id, reqRow.code_hash, now, MAX_RESET_ATTEMPTS)
     .run();
 
   if (!consume?.meta || consume.meta.changes !== 1) {
     throw new AppError("invalid_reset_code", "呢組重設碼已被使用或失效，請重新申請。", 409);
   }
 
-  const salt = crypto.getRandomValues(new Uint8Array(32));
-  const hash = await hashPasswordV2(newPassword, salt);
-  await db
-    .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?")
-    .bind(toBase64(salt), toBase64(hash), now, user.id)
-    .run();
+  // Atomically swap password, expire any other open requests, revoke old sessions, and log in
+  await db.batch([
+    db
+      .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ? AND status = 'active'")
+      .bind(toBase64(salt), toBase64(hash), now, user.id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+    db
+      .prepare(
+        "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+          "WHERE user_id = ? AND id != ? AND status IN ('pending', 'approved')"
+      )
+      .bind(now, user.id, reqRow.id),
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    insertSessionStmt
+  ]);
 
-  // Revoke all old sessions across all devices and create a fresh session
-  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
-  const session = await createSession(request, db, user.id);
-
+  void ctx;
   return { user, session };
+}
+
+async function updateMemberStatus(db, userId, nextStatus, now = Date.now()) {
+  const statements = [
+    db
+      .prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND role != 'admin'")
+      .bind(nextStatus, now, userId)
+  ];
+  if (nextStatus === "disabled") {
+    statements.push(db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId));
+    statements.push(
+      db
+        .prepare(
+          "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+            "WHERE user_id = ? AND status IN ('pending', 'approved')"
+        )
+        .bind(now, userId)
+    );
+  }
+  const results = await db.batch(statements);
+  if (!results?.[0]?.meta?.changes) {
+    throw new AppError("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
+  }
 }
 
 // === src/pages.js ===
@@ -984,10 +1217,38 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   const usersSection = document.getElementById("users-section");
 
   let lastIssuedCode = "";
+  let lastIssuedRequestId = "";
+  let lastIssuedUser = "";
   let cachedRequests = [];
   let cachedUsers = [];
   let reqFilter = "all";
   let userFilter = "all";
+  let resetReqSeq = 0;
+  let usersReqSeq = 0;
+
+  const prefersReducedMotion = () =>
+    Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  function smoothScrollTo(el, block) {
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block });
+  }
+
+  function disableRowButtons(btnGroup, disabled) {
+    if (!btnGroup) return;
+    Array.from(btnGroup.querySelectorAll("button")).forEach(b => {
+      b.disabled = disabled;
+    });
+  }
+
+  function clearIssuedCodeBox() {
+    if (!codeBox) return;
+    codeBox.hidden = true;
+    lastIssuedCode = "";
+    lastIssuedRequestId = "";
+    lastIssuedUser = "";
+    if (codeValue) codeValue.textContent = "";
+  }
 
   const RGB_STORAGE_KEY = "chatdog_admin_rgb";
 
@@ -1023,8 +1284,20 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     });
   }
 
-  function setStatus(text, tone = "info") {
-    message.textContent = text || "";
+  function setStatus(text, tone = "info", actionLinkHref = "", actionLinkLabel = "") {
+    message.replaceChildren();
+    if (text) {
+      message.append(document.createTextNode(text));
+    }
+    if (actionLinkHref && actionLinkLabel) {
+      const a = document.createElement("a");
+      a.href = actionLinkHref;
+      a.textContent = actionLinkLabel;
+      a.style.marginLeft = "8px";
+      a.style.color = "var(--cyan)";
+      a.style.textDecoration = "underline";
+      message.append(a);
+    }
     if (messageWrap) {
       messageWrap.setAttribute("data-tone", text ? tone : "idle");
     }
@@ -1041,7 +1314,9 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data?.error?.message || "Cloudflare 暫時未能處理，請稍後再試。");
+      const err = new Error(data?.error?.message || "Cloudflare 暫時未能處理，請稍後再試。");
+      err.status = response.status;
+      throw err;
     }
     return data;
   }
@@ -1081,32 +1356,49 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     return td;
   }
 
-  function showIssuedCode(username, code, expiresAt) {
+  function showIssuedCode(username, code, expiresAt, requestId = "") {
     lastIssuedCode = code;
+    lastIssuedUser = username || "";
+    lastIssuedRequestId = requestId || "";
     codeUser.textContent = username;
     codeValue.textContent = code;
     codeExpiry.textContent = "有效至：" + formatDate(expiresAt) + "（30 分鐘內單次有效，請核實身份後私下交給會員）";
     codeBox.hidden = false;
     copyCodeBtn.textContent = "複製重設碼";
-    codeBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    smoothScrollTo(codeBox, "nearest");
   }
 
   copyCodeBtn.addEventListener("click", async () => {
     if (!lastIssuedCode) return;
-    try {
-      await navigator.clipboard.writeText(lastIssuedCode);
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(lastIssuedCode);
+        copied = true;
+      } catch {}
+    }
+    if (!copied && codeValue) {
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(codeValue);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        copied = typeof document.execCommand === "function" && document.execCommand("copy");
+      } catch {}
+    }
+    if (copied) {
       copyCodeBtn.textContent = "已複製 ✓";
       setStatus("已複製 " + (codeUser.textContent || "") + " 的重設碼到剪貼簿。", "ok");
-    } catch {
-      copyCodeBtn.textContent = "請手動選取複製";
+    } else {
+      copyCodeBtn.textContent = "請按 Ctrl/Cmd+C 複製";
+      setStatus("請按 Ctrl/Cmd+C 複製已選取的重設碼。", "info");
     }
   });
 
-  closeCodeBtn.addEventListener("click", () => {
-    codeBox.hidden = true;
-    lastIssuedCode = "";
-    codeValue.textContent = "";
-  });
+  closeCodeBtn.addEventListener("click", clearIssuedCodeBox);
 
   const STATUS_META = {
     pending: { label: "待處理", cls: "badge badge-pending" },
@@ -1178,25 +1470,25 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   if (kpiPendingCard) {
     kpiPendingCard.addEventListener("click", () => {
       setReqFilter("pending");
-      if (reqSection) reqSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      smoothScrollTo(reqSection, "start");
     });
   }
   if (kpiApprovedCard) {
     kpiApprovedCard.addEventListener("click", () => {
       setReqFilter("approved");
-      if (reqSection) reqSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      smoothScrollTo(reqSection, "start");
     });
   }
   if (kpiUsersCard) {
     kpiUsersCard.addEventListener("click", () => {
       setUserFilter("all");
-      if (usersSection) usersSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      smoothScrollTo(usersSection, "start");
     });
   }
   if (kpiAdminsCard) {
     kpiAdminsCard.addEventListener("click", () => {
-      setUserFilter("disabled");
-      if (usersSection) usersSection.scrollIntoView({ behavior: "smooth", block: "start" });
+      setUserFilter("admin");
+      smoothScrollTo(usersSection, "start");
     });
   }
 
@@ -1267,19 +1559,21 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
         approveBtn.className = "btn-primary";
         approveBtn.textContent = item.status === "pending" ? "批核並發碼" : "重發新碼";
         approveBtn.addEventListener("click", async () => {
-          approveBtn.disabled = true;
+          disableRowButtons(btnGroup, true);
+          let res;
           try {
-            const res = await api("/api/admin/reset-requests/" + encodeURIComponent(item.id) + "/approve", {
+            res = await api("/api/admin/reset-requests/" + encodeURIComponent(item.id) + "/approve", {
               method: "POST",
               body: "{}"
             });
-            showIssuedCode(res.username, res.resetCode, res.expiresAt);
-            setStatus("已為 " + res.username + " 產生一次性重設碼。", "ok");
-            await loadResetRequests();
           } catch (error) {
-            setStatus(error.message, "error");
-            approveBtn.disabled = false;
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+            return;
           }
+          showIssuedCode(res.username, res.resetCode, res.expiresAt, res.id || item.id);
+          setStatus("已為 " + res.username + " 產生一次性重設碼。", "ok");
+          loadResetRequests().catch(handleApiError);
         });
 
         const rejectBtn = document.createElement("button");
@@ -1287,18 +1581,22 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
         rejectBtn.className = "btn-danger-ghost";
         rejectBtn.textContent = item.status === "pending" ? "拒絕" : "撤銷";
         rejectBtn.addEventListener("click", async () => {
-          rejectBtn.disabled = true;
+          disableRowButtons(btnGroup, true);
           try {
             await api("/api/admin/reset-requests/" + encodeURIComponent(item.id) + "/reject", {
               method: "POST",
               body: "{}"
             });
-            setStatus("已更新申請狀態。", "info");
-            await loadResetRequests();
           } catch (error) {
-            setStatus(error.message, "error");
-            rejectBtn.disabled = false;
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+            return;
           }
+          if (lastIssuedRequestId && lastIssuedRequestId === item.id) {
+            clearIssuedCodeBox();
+          }
+          setStatus("已更新申請狀態。", "info");
+          loadResetRequests().catch(handleApiError);
         });
 
         btnGroup.append(approveBtn, rejectBtn);
@@ -1368,20 +1666,22 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
           resetBtn.className = "btn-primary";
           resetBtn.textContent = "產生重設碼";
           resetBtn.addEventListener("click", async () => {
-            resetBtn.disabled = true;
+            disableRowButtons(btnGroup, true);
+            let res;
             try {
-              const res = await api("/api/admin/users/" + encodeURIComponent(user.id) + "/reset-code", {
+              res = await api("/api/admin/users/" + encodeURIComponent(user.id) + "/reset-code", {
                 method: "POST",
                 body: "{}"
               });
-              showIssuedCode(res.username, res.resetCode, res.expiresAt);
-              setStatus("已為 " + res.username + " 直接產生一次性重設碼。", "ok");
-              await loadResetRequests();
             } catch (error) {
-              setStatus(error.message, "error");
-            } finally {
-              resetBtn.disabled = false;
+              handleApiError(error);
+              disableRowButtons(btnGroup, false);
+              return;
             }
+            showIssuedCode(res.username, res.resetCode, res.expiresAt, res.id || "");
+            setStatus("已為 " + res.username + " 直接產生一次性重設碼。", "ok");
+            loadResetRequests().catch(handleApiError);
+            disableRowButtons(btnGroup, false);
           });
           btnGroup.append(resetBtn);
         }
@@ -1391,19 +1691,24 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
         toggleBtn.className = user.status === "active" ? "btn-danger-ghost" : "btn-secondary";
         toggleBtn.textContent = user.status === "active" ? "停用帳戶" : "重新啟用";
         toggleBtn.addEventListener("click", async () => {
-          toggleBtn.disabled = true;
+          disableRowButtons(btnGroup, true);
+          const nextStatus = user.status === "active" ? "disabled" : "active";
           try {
-            const nextStatus = user.status === "active" ? "disabled" : "active";
             await api("/api/admin/users/" + encodeURIComponent(user.id), {
               method: "PATCH",
               body: JSON.stringify({ status: nextStatus })
             });
-            await loadAll();
-            setStatus("帳戶狀態已更新。", "ok");
           } catch (error) {
-            setStatus(error.message, "error");
-            toggleBtn.disabled = false;
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+            return;
           }
+          if (nextStatus === "disabled" && lastIssuedUser && lastIssuedUser === user.username) {
+            clearIssuedCodeBox();
+          }
+          setStatus("帳戶狀態已更新。", "ok");
+          const ok = await loadAll();
+          if (!ok) disableRowButtons(btnGroup, false);
         });
         btnGroup.append(toggleBtn);
         actionTd.append(btnGroup);
@@ -1417,8 +1722,20 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     }
   }
 
+  function handleApiError(err) {
+    if (syncMeta) syncMeta.textContent = "連線異常";
+    if (err && (err.status === 401 || err.status === 403)) {
+      const loginHref = location.pathname.startsWith("/api/") ? "/api/app/#account" : "/#account";
+      setStatus(err.message || "管理員登入已失效，請重新登入。", "error", loginHref, "前往重新登入 →");
+      return;
+    }
+    setStatus(err?.message || "操作失敗，請稍後再試。", "error");
+  }
+
   async function loadResetRequests() {
+    const seq = ++resetReqSeq;
     const data = await api("/api/admin/reset-requests");
+    if (seq !== resetReqSeq) return;
     cachedRequests = data.requests || [];
     updateKpis();
     renderResetRequests();
@@ -1426,7 +1743,9 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   }
 
   async function loadUsers() {
+    const seq = ++usersReqSeq;
     const data = await api("/api/admin/users");
+    if (seq !== usersReqSeq) return;
     cachedUsers = data.users || [];
     updateKpis();
     renderUsers();
@@ -1437,8 +1756,10 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     refreshBtn.disabled = true;
     try {
       await Promise.all([loadResetRequests(), loadUsers()]);
+      return true;
     } catch (err) {
-      setStatus(err.message, "error");
+      handleApiError(err);
+      return false;
     } finally {
       refreshBtn.disabled = false;
     }
@@ -1446,8 +1767,8 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
   refreshBtn.addEventListener("click", async () => {
     setStatus("正在同步 D1 雲端資料…", "info");
-    await loadAll();
-    if (message.textContent === "正在同步 D1 雲端資料…") {
+    const ok = await loadAll();
+    if (ok && message.textContent === "正在同步 D1 雲端資料…") {
       setStatus("資料已更新。", "ok");
     }
   });
@@ -1474,6 +1795,7 @@ function renderAdminPage(backHref = "/") {
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
   <style>
     :root{
+      color-scheme:dark;
       --bg:#05070d;
       --surface:#0b0f1a;
       --surface-2:#111728;
@@ -2124,7 +2446,14 @@ function renderAdminPage(backHref = "/") {
       .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
       .kpi-card{padding:13px 14px}
       .kpi-value{font-size:23px}
-      .search-input{width:100%}
+      .search-input{width:100%;font-size:16px}
+    }
+    @media (pointer: coarse){
+      .search-input{font-size:16px}
+    }
+    button:focus-visible,a:focus-visible,input:focus-visible{
+      outline:2px solid var(--cyan);
+      outline-offset:2px;
     }
     @media (prefers-reduced-motion: reduce){
       *,*::before,*::after{animation:none !important;transition-duration:.01ms !important}
@@ -2278,6 +2607,35 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
   const msg = document.getElementById("msg");
   const btn = document.getElementById("b");
 
+  function setMsg(text, tone = "info") {
+    msg.textContent = text || "";
+    msg.setAttribute("data-tone", tone);
+  }
+
+  function resolveBackHref() {
+    try {
+      if (document.referrer) {
+        const refUrl = new URL(document.referrer);
+        if (refUrl.origin === location.origin && refUrl.pathname.startsWith("/api/app")) {
+          return "/api/app/";
+        }
+      }
+    } catch {}
+    return "/";
+  }
+
+  Array.from(document.querySelectorAll("[data-toggle-pw]")).forEach((toggle) => {
+    toggle.addEventListener("click", () => {
+      const targetId = toggle.getAttribute("data-toggle-pw");
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      toggle.textContent = show ? "隱藏" : "顯示";
+      toggle.setAttribute("aria-pressed", String(show));
+    });
+  });
+
   function decodeB64(input) {
     let s = String(input).replace(/-/g, "+").replace(/_/g, "/");
     while (s.length % 4) s += "=";
@@ -2291,6 +2649,9 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
   }
 
   async function deriveLegacyPbkdf2(password, salt, iterations) {
+    if (!crypto?.subtle) {
+      throw new Error("此瀏覽器環境不支援安全加密驗證，請使用 HTTPS 連線。");
+    }
     const key = await crypto.subtle.importKey(
       "raw",
       new TextEncoder().encode(password),
@@ -2308,8 +2669,9 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    msg.textContent = "正在安全處理…";
+    setMsg("正在安全處理…", "info");
     btn.disabled = true;
+    let upgraded = false;
     try {
       const username = form.username.value.trim();
       const currentPassword = form.currentPassword.value;
@@ -2317,8 +2679,14 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
       const confirmPassword = form.confirmPassword.value;
       const adminCode = form.adminCode.value;
 
-      if ([...newPassword].length < 8 || newPassword.length > 1024) {
-        throw new Error("新密碼至少要有 8 個字元，且不可超過 1024 個字元。");
+      if (!username || username.length > 64) {
+        throw new Error("請輸入有效的帳戶名稱。");
+      }
+      if (!currentPassword) {
+        throw new Error("請輸入目前密碼。");
+      }
+      if ([...newPassword].length < 8 || newPassword.length > 1024 || !newPassword.trim()) {
+        throw new Error("新密碼至少要有 8 個字元，不可全為空白，且不可超過 1024 個字元。");
       }
       if (newPassword !== confirmPassword) {
         throw new Error("兩次輸入的新密碼不一致。");
@@ -2359,17 +2727,18 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
         throw new Error(upgradeData?.error?.message || "密碼更新失敗。");
       }
 
+      upgraded = true;
       form.reset();
-      msg.textContent = "密碼更新成功並已自動登入！";
+      setMsg("密碼更新成功並已自動登入！", "ok");
       const link = document.createElement("a");
-      link.href = document.referrer && new URL(document.referrer).pathname.startsWith("/api/app") ? "/api/app/" : "/";
-      link.textContent = "返回 ChatDOG 工作區";
-      link.style.color = "#aebcff";
-      link.style.textDecoration = "underline";
+      link.href = resolveBackHref();
+      link.textContent = "返回 ChatDOG 工作區 →";
+      link.className = "done-link";
       msg.append(document.createTextNode(" "), link);
     } catch (error) {
-      msg.textContent = error?.message || "無法完成，請稍後再試。";
-      btn.disabled = false;
+      setMsg(error?.message || "無法完成，請稍後再試。", "error");
+    } finally {
+      if (!upgraded) btn.disabled = false;
     }
   });
 })();`;
@@ -2380,31 +2749,130 @@ function renderUpgradePage() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>更新 ChatDOG 密碼</title>
+  <title>更新 ChatDOG 密碼 // 安全升級</title>
   <style>
-    body{margin:0;background:#111319;color:#f5f6fa;font:16px/1.6 system-ui,-apple-system,sans-serif}
-    main{max-width:520px;margin:8vh auto;padding:28px}
-    h1{font-size:28px;margin-top:0}
-    p{color:#aeb4c0}
-    label{display:block;margin:18px 0;font-weight:600}
-    input{box-sizing:border-box;display:block;width:100%;margin-top:8px;padding:13px;border:1px solid #424957;border-radius:12px;background:#171a22;color:#fff;font:inherit}
-    button{padding:13px 18px;border:0;border-radius:12px;background:#2846ae;color:#fff;font:inherit;font-weight:700;cursor:pointer}
-    button:disabled{opacity:.6;cursor:not-allowed}
-    #msg{min-height:1.5em;color:#ffb4a9;margin-top:16px}
+    :root{
+      color-scheme:dark;
+      --bg:#05070d;
+      --text:#f3f6fc;
+      --muted:#94a1ba;
+      --lime:#d9f16c;
+      --cyan:#00f5d4;
+      --violet:#a855f7;
+      --rose:#fda4af;
+      --emerald:#6ee7b7;
+    }
+    *,*::before,*::after{box-sizing:border-box}
+    body{
+      margin:0;
+      min-height:100vh;
+      background:
+        radial-gradient(620px circle at 15% 12%, rgba(0,245,212,.1), transparent 60%),
+        radial-gradient(560px circle at 88% 85%, rgba(168,85,247,.12), transparent 60%),
+        var(--bg);
+      color:var(--text);
+      font:15px/1.6 system-ui,-apple-system,sans-serif;
+      display:grid;
+      place-items:center;
+      padding:24px 14px;
+    }
+    main{
+      position:relative;
+      width:min(540px,100%);
+      padding:28px 26px;
+      border-radius:18px;
+      border:1px solid transparent;
+      background-image:
+        linear-gradient(180deg, rgba(16,22,38,.98), rgba(10,13,24,.99)),
+        linear-gradient(125deg, rgba(0,245,212,.5), rgba(59,130,246,.5), rgba(168,85,247,.55), rgba(217,241,108,.5));
+      background-origin:border-box;
+      background-clip:padding-box,border-box;
+      box-shadow:0 24px 60px rgba(0,0,0,.6);
+      overflow:hidden;
+    }
+    main::before{
+      content:"";
+      position:absolute;
+      top:0;left:0;right:0;
+      height:2.5px;
+      background:linear-gradient(90deg, var(--cyan), #3b82f6, var(--violet), #ff2e93, var(--lime));
+    }
+    .head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .brand img{width:40px;height:40px;border-radius:10px;border:1px solid rgba(0,245,212,.45);object-fit:cover}
+    h1{font-size:22px;margin:0;line-height:1.25}
+    .back{padding:7px 12px;border-radius:9px;border:1px solid rgba(148,163,184,.25);color:#e2e8f5;text-decoration:none;font-size:13px;font-weight:600;background:rgba(24,31,49,.8)}
+    .back:hover{border-color:rgba(0,245,212,.5)}
+    p{color:var(--muted);font-size:13.5px;margin:0 0 18px}
+    label{display:grid;gap:6px;margin:14px 0;font-weight:600;font-size:13.5px;color:#dbe4f7}
+    .pw-wrap{position:relative}
+    input{
+      width:100%;
+      padding:11px 13px;
+      border:1px solid rgba(148,163,184,.24);
+      border-radius:10px;
+      background:#070a12;
+      color:#fff;
+      font:inherit;
+      font-size:16px;
+    }
+    .pw-wrap input{padding-right:58px}
+    input:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 0 3px rgba(0,245,212,.14)}
+    .pw-toggle{
+      position:absolute;
+      right:8px;
+      top:50%;
+      transform:translateY(-50%);
+      padding:4px 8px;
+      border:1px solid rgba(148,163,184,.22);
+      border-radius:7px;
+      background:#141a2b;
+      color:var(--muted);
+      font-size:12px;
+      font-weight:600;
+      cursor:pointer;
+    }
+    .submit-btn{
+      width:100%;
+      margin-top:8px;
+      padding:12px 18px;
+      border:1px solid rgba(168,85,247,.55);
+      border-radius:10px;
+      background:linear-gradient(135deg, #2563eb 0%, #6d28d9 60%, #9333ea 100%);
+      color:#fff;
+      font:inherit;
+      font-size:14.5px;
+      font-weight:700;
+      cursor:pointer;
+    }
+    .submit-btn:hover:not(:disabled){border-color:rgba(0,245,212,.8)}
+    .submit-btn:disabled{opacity:.55;cursor:not-allowed}
+    #msg{min-height:1.5em;margin:14px 0 0;font-size:13.5px;color:var(--muted)}
+    #msg[data-tone="info"]{color:#93c5fd}
+    #msg[data-tone="ok"]{color:var(--emerald)}
+    #msg[data-tone="error"]{color:var(--rose)}
+    .done-link{color:var(--lime);font-weight:700;text-decoration:underline}
+    button:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
   </style>
 </head>
 <body>
   <main>
-    <h1>更新 ChatDOG 密碼</h1>
+    <div class="head">
+      <div class="brand">
+        <img src="/chatdog-mark.png" alt="ChatDOG" width="40" height="40">
+        <h1>更新 ChatDOG 密碼</h1>
+      </div>
+      <a class="back" href="/">← 返回 ChatDOG</a>
+    </div>
     <p>舊密碼只會喺呢個瀏覽器計算驗證資料，新密碼會喺伺服器用全新隨機鹽值加密儲存。新密碼至少 8 個字元；管理員帳戶需填寫管理員確認密碼。</p>
-    <form id="f" method="post">
-      <label>帳戶<input name="username" autocomplete="username" required></label>
-      <label>目前密碼<input name="currentPassword" type="password" autocomplete="current-password" required></label>
-      <label>新密碼<input name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required></label>
-      <label>確認新密碼<input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="1024" required></label>
-      <label>管理員確認密碼（會員可留空）<input name="adminCode" type="password" autocomplete="off"></label>
-      <button id="b" type="submit">安全更新並登入</button>
-      <p id="msg" role="status" aria-live="polite"></p>
+    <form id="f" method="post" novalidate>
+      <label>帳戶<input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="64" required></label>
+      <label>目前密碼<span class="pw-wrap"><input id="upg-cur" name="currentPassword" type="password" autocomplete="current-password" maxlength="1024" required><button class="pw-toggle" type="button" data-toggle-pw="upg-cur" aria-pressed="false">顯示</button></span></label>
+      <label>新密碼<span class="pw-wrap"><input id="upg-new" name="newPassword" type="password" autocomplete="new-password" maxlength="1024" required><button class="pw-toggle" type="button" data-toggle-pw="upg-new" aria-pressed="false">顯示</button></span></label>
+      <label>確認新密碼<span class="pw-wrap"><input id="upg-cfm" name="confirmPassword" type="password" autocomplete="new-password" maxlength="1024" required><button class="pw-toggle" type="button" data-toggle-pw="upg-cfm" aria-pressed="false">顯示</button></span></label>
+      <label>管理員確認密碼（會員可留空）<span class="pw-wrap"><input id="upg-adm" name="adminCode" type="password" autocomplete="off" maxlength="1024"><button class="pw-toggle" type="button" data-toggle-pw="upg-adm" aria-pressed="false">顯示</button></span></label>
+      <button id="b" class="submit-btn" type="submit">安全更新並登入</button>
+      <p id="msg" data-tone="idle" role="status" aria-live="polite"></p>
     </form>
   </main>
   <script>${UPGRADE_CLIENT_SCRIPT}</script>
@@ -2422,6 +2890,7 @@ const MODELS = [
 
 const RETRY_DELAYS_MS = [800];
 const UPSTREAM_TIMEOUT_MS = 18000;
+const TOTAL_CHAT_BUDGET_MS = 50000;
 const MAX_CHAT_BODY_BYTES = 64 * 1024;
 const MAX_MESSAGES = 20;
 const MAX_USER_MESSAGE_CHARS = 800;
@@ -2443,12 +2912,18 @@ const BLOCKED_REASONS = new Set([
   "SPII"
 ]);
 
-async function requestModel(model, payload, apiKey, fetchImpl = fetch) {
+async function requestModel(model, payload, apiKey, fetchImpl = fetch, deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS) {
   let lastFailure = null;
 
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs <= 150) {
+      return lastFailure || { model, error: Object.assign(new Error("Upstream budget exhausted"), { name: "AbortError" }) };
+    }
+
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const timeoutMs = Math.min(UPSTREAM_TIMEOUT_MS, remainingMs);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await fetchImpl(
@@ -2463,41 +2938,49 @@ async function requestModel(model, payload, apiKey, fetchImpl = fetch) {
           signal: controller.signal
         }
       );
-      const data = await response.json().catch(() => null);
 
       if (response.ok) {
+        const data = await response.json().catch(() => null);
         return { model, response, data };
       }
 
-      lastFailure = { model, response, data };
+      response.body?.cancel?.().catch(() => {});
+      lastFailure = { model, response, data: null };
       if (![503, 504].includes(response.status) || attempt === RETRY_DELAYS_MS.length) {
         break;
       }
     } catch (error) {
       lastFailure = { model, error };
-      if (error?.name !== "AbortError" || attempt === RETRY_DELAYS_MS.length) {
+      // Fail over directly to the next fallback model on timeout, but retry transient network glitches
+      if (error?.name === "AbortError" || attempt === RETRY_DELAYS_MS.length) {
         break;
       }
     } finally {
       clearTimeout(timeout);
     }
 
-    await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    const delayMs = Math.min(RETRY_DELAYS_MS[attempt], Math.max(0, deadlineAt - Date.now()));
+    if (delayMs <= 0) break;
+    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 
   return lastFailure;
 }
 
-function extractCandidateText(candidate) {
-  return (
-    candidate?.content?.parts
-      ?.filter(part => typeof part.text === "string" && !part.thought)
-      .map(part => part.text)
-      .join("") || ""
+function getVisibleCandidateParts(candidate) {
+  return (candidate?.content?.parts || []).filter(
+    part => part && typeof part.text === "string" && !part.thought
   );
 }
 
-async function requestCompleteReply(model, systemInstruction, originalContents, apiKey, fetchImpl = fetch) {
+async function requestCompleteReply(
+  model,
+  systemInstruction,
+  originalContents,
+  apiKey,
+  fetchImpl = fetch,
+  deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS
+) {
   let contents = originalContents;
   let reply = "";
   let lastResult = null;
@@ -2513,7 +2996,7 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
       }
     });
 
-    const result = await requestModel(model, payload, apiKey, fetchImpl);
+    const result = await requestModel(model, payload, apiKey, fetchImpl, deadlineAt);
     lastResult = result;
     if (!result?.response?.ok) {
       if (reply.trim()) {
@@ -2527,12 +3010,11 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
     const finishReason = candidate?.finishReason;
 
     if (blockReason || BLOCKED_REASONS.has(finishReason)) {
-      return reply.trim()
-        ? { ...result, completeReply: reply.trim(), truncated: true }
-        : { ...result, contentFiltered: true };
+      return { ...result, contentFiltered: true };
     }
 
-    const chunk = extractCandidateText(candidate);
+    const visibleParts = getVisibleCandidateParts(candidate);
+    const chunk = visibleParts.map(part => part.text).join("");
     reply += chunk;
 
     if (finishReason !== "MAX_TOKENS") {
@@ -2541,7 +3023,7 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
         : { ...result, emptyReply: true };
     }
 
-    if (!chunk || continuation === MAX_CONTINUATIONS || !candidate?.content?.parts?.length) {
+    if (!chunk.trim() || continuation === MAX_CONTINUATIONS || !visibleParts.length) {
       return reply.trim()
         ? { ...result, completeReply: reply.trim(), truncated: true }
         : { ...result, incompleteReply: true };
@@ -2549,7 +3031,7 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
 
     contents = [
       ...contents,
-      { role: "model", parts: candidate.content.parts },
+      { role: "model", parts: visibleParts },
       {
         role: "user",
         parts: [
@@ -2566,7 +3048,8 @@ async function requestCompleteReply(model, systemInstruction, originalContents, 
     : { ...lastResult, incompleteReply: true };
 }
 
-async function handleChatRequest(request, env, fetchImpl = fetch) {
+async function handleChatRequest(request, env, fetchImpl = fetch, ctx = null) {
+  void ctx;
   const url = new URL(request.url);
   if (url.pathname !== "/api/chat") {
     return failResponse("not_found", "找不到呢個 API 路徑。", 404);
@@ -2661,6 +3144,7 @@ async function handleChatRequest(request, env, fetchImpl = fetch) {
     return failResponse("service_not_configured", "AI 服務尚未設定好，請稍後再試。", 503);
   }
 
+  const deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS;
   let lastFailure = null;
   let sawRateLimit = false;
 
@@ -2670,7 +3154,8 @@ async function handleChatRequest(request, env, fetchImpl = fetch) {
       SYSTEM_INSTRUCTIONS[body.mode],
       geminiMessages,
       env.GEMINI_API_KEY,
-      fetchImpl
+      fetchImpl,
+      deadlineAt
     );
 
     if (result?.completeReply) {
@@ -2691,6 +3176,17 @@ async function handleChatRequest(request, env, fetchImpl = fetch) {
     }
 
     const upstreamStatus = result?.response?.status;
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "chat_upstream_attempt_failed",
+        model,
+        status: upstreamStatus || null,
+        errorName: result?.error?.name || null,
+        emptyReply: Boolean(result?.emptyReply),
+        incompleteReply: Boolean(result?.incompleteReply)
+      })
+    );
     if (upstreamStatus === 401 || upstreamStatus === 403) {
       return failResponse(
         "api_key_rejected",
@@ -2713,7 +3209,7 @@ async function handleChatRequest(request, env, fetchImpl = fetch) {
   }
 
   const status = lastFailure?.response?.status;
-  if (sawRateLimit || status === 429) {
+  if (status === 429) {
     return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
   }
   if (status === 503) {
@@ -2721,6 +3217,9 @@ async function handleChatRequest(request, env, fetchImpl = fetch) {
   }
   if (status === 504 || lastFailure?.error?.name === "AbortError") {
     return failResponse("upstream_timeout", "AI 回覆等候太耐，請陣間再試吓。", 504);
+  }
+  if (sawRateLimit) {
+    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
   }
   if (lastFailure?.emptyReply) {
     return failResponse("empty_reply", "Gemini 暫時未有回覆，請稍後再試。", 502);
@@ -2738,29 +3237,30 @@ function enforceRateLimit(bucket, key, limit, windowMs) {
     throw new AppError(
       "rate_limited",
       "操作太頻繁，請稍候再試。",
-      429
+      429,
+      { "Retry-After": String(result.retryAfterSeconds) }
     );
   }
 }
 
 function getUpgradeSecret(env) {
-  return env.CHATDOG_ADMIN_PASSWORD || env.GEMINI_API_KEY || "chatdog-upgrade-fallback-secret";
-}
-
-function toSafeMillis(value, fallback = Date.now()) {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0 && value < 8.64e15) {
-    return Math.trunc(value);
+  const secret = env?.CHATDOG_ADMIN_PASSWORD || env?.GEMINI_API_KEY;
+  if (!secret) {
+    throw new AppError("service_not_configured", "系統安全驗證金鑰尚未設定，請稍後再試。", 503);
   }
-  const parsed = Date.parse(String(value || ""));
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  return secret;
 }
 
-async function handleApiRequest(request, env) {
+async function handleApiRequest(request, env, ctx = null) {
   const url = new URL(request.url);
   const path = url.pathname;
 
-  if (path === "/api/auth/upgrade" && request.method === "GET") {
-    return renderUpgradePage();
+  if (path === "/api/auth/upgrade" && (request.method === "GET" || request.method === "HEAD")) {
+    const page = renderUpgradePage();
+    if (request.method === "HEAD") {
+      return new Response(null, { status: page.status, headers: page.headers });
+    }
+    return page;
   }
 
   const isMutating = request.method !== "GET" && request.method !== "HEAD";
@@ -2786,7 +3286,7 @@ async function handleApiRequest(request, env) {
       enforceRateLimit("register-ip", ip, 10, 10 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
       const user = await createUserAccount(env, body.username, body.password, body.adminCode);
-      const session = await createSession(request, db, user.id);
+      const session = await createSession(request, db, user.id, ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 201, { "Set-Cookie": session.cookie });
     }
 
@@ -2794,12 +3294,12 @@ async function handleApiRequest(request, env) {
     if (path === "/api/auth/login" && request.method === "POST") {
       enforceRateLimit("login-ip", ip, 20, 5 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
-      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      const normalizedUser = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
       if (normalizedUser) {
         enforceRateLimit("login-user", `${ip}:${normalizedUser}`, 12, 5 * 60 * 1000);
       }
       const user = await authenticateUser(env, body.username, body.password, body.adminCode);
-      const session = await createSession(request, db, user.id);
+      const session = await createSession(request, db, user.id, ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -2813,7 +3313,7 @@ async function handleApiRequest(request, env) {
     if (path === "/api/auth/reset-requests" && request.method === "POST") {
       enforceRateLimit("reset-req-ip", ip, 5, 15 * 60 * 1000);
       const body = await readJsonBody(request, 16 * 1024);
-      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      const normalizedUser = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
       if (normalizedUser) {
         enforceRateLimit("reset-req-user", `${ip}:${normalizedUser}`, 3, 30 * 60 * 1000);
       }
@@ -2828,7 +3328,7 @@ async function handleApiRequest(request, env) {
     if (path === "/api/auth/reset-password" && request.method === "POST") {
       enforceRateLimit("reset-pw-ip", ip, 8, 10 * 60 * 1000);
       const body = await readJsonBody(request, 32 * 1024);
-      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      const normalizedUser = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
       if (normalizedUser) {
         enforceRateLimit("reset-pw-user", `${ip}:${normalizedUser}`, 8, 10 * 60 * 1000);
       }
@@ -2838,7 +3338,8 @@ async function handleApiRequest(request, env) {
         body.username,
         body.resetCode,
         body.newPassword,
-        body.confirmPassword
+        body.confirmPassword,
+        ctx
       );
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
@@ -2856,12 +3357,18 @@ async function handleApiRequest(request, env) {
         .first();
       if (!stored) return failResponse("not_signed_in", "請重新登入。", 401);
 
-      const currentPassword = String(body.currentPassword ?? "");
-      if (currentPassword.length > 1024) {
+      if (typeof body.currentPassword !== "string" || !body.currentPassword || body.currentPassword.length > 1024) {
         return failResponse("invalid_current_password", "舊密碼不正確。", 401);
       }
-      const candidateHash = await hashPasswordV2(currentPassword, fromBase64(stored.password_salt));
-      const savedHash = fromBase64(stored.password_hash);
+      let saltBytes;
+      let savedHash;
+      try {
+        saltBytes = fromBase64(stored.password_salt);
+        savedHash = fromBase64(stored.password_hash);
+      } catch {
+        return failResponse("server_error", "帳戶資料格式異常，請聯絡管理員。", 500);
+      }
+      const candidateHash = await hashPasswordV2(body.currentPassword, saltBytes);
       if (!constantTimeEqualBytes(candidateHash, savedHash)) {
         return failResponse("invalid_current_password", "舊密碼不正確。", 401);
       }
@@ -2870,20 +3377,11 @@ async function handleApiRequest(request, env) {
         body.newPassword,
         "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
       );
-      const confirmPassword = String(body.confirmPassword ?? "");
-      if (newPassword !== confirmPassword) {
+      if (typeof body.confirmPassword !== "string" || newPassword !== body.confirmPassword) {
         return failResponse("password_mismatch", "新密碼與確認不一致。", 400);
       }
 
-      const salt = crypto.getRandomValues(new Uint8Array(32));
-      const hash = await hashPasswordV2(newPassword, salt);
-      const now = Date.now();
-      await db
-        .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?")
-        .bind(toBase64(salt), toBase64(hash), now, user.id)
-        .run();
-      await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
-      const session = await createSession(request, db, user.id);
+      const session = await rotatePasswordAndRevokeState(request, db, user.id, newPassword, Date.now(), ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -2891,10 +3389,11 @@ async function handleApiRequest(request, env) {
     if (path === "/api/auth/upgrade/challenge" && request.method === "POST") {
       enforceRateLimit("upgrade-challenge", ip, 10, 5 * 60 * 1000);
       const body = await readJsonBody(request, 16 * 1024);
-      const username = String(body.username || "").trim();
+      const username = typeof body.username === "string" ? body.username.trim() : "";
       if (!username || username.length > 64) {
         return failResponse("invalid_username", "請輸入有效的帳戶名稱。", 400);
       }
+      enforceRateLimit("upgrade-challenge-user", `${ip}:${username.toLowerCase()}`, 6, 5 * 60 * 1000);
 
       const secret = getUpgradeSecret(env);
       const row = await db
@@ -2921,7 +3420,12 @@ async function handleApiRequest(request, env) {
     if (path === "/api/auth/upgrade" && request.method === "POST") {
       enforceRateLimit("upgrade-submit", ip, 8, 5 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
-      const username = String(body.username || "").trim();
+      const username = typeof body.username === "string" ? body.username.trim() : "";
+      if (!username || username.length > 64) {
+        return failResponse("invalid_username", "請輸入有效的帳戶名稱。", 400);
+      }
+      enforceRateLimit("upgrade-submit-user", `${ip}:${username.toLowerCase()}`, 6, 5 * 60 * 1000);
+
       const newPassword = validatePassword(
         body.newPassword,
         "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
@@ -2962,6 +3466,7 @@ async function handleApiRequest(request, env) {
       }
 
       const matchedLegacy = legacyCandidates.some(candidate => {
+        if (typeof candidate !== "string") return false;
         try {
           return constantTimeEqualBytes(fromBase64(candidate), storedHashBytes);
         } catch {
@@ -2973,31 +3478,38 @@ async function handleApiRequest(request, env) {
       }
 
       if (row.role === "admin") {
-        if (!env.CHATDOG_ADMIN_PASSWORD) {
-          return failResponse("admin_setup_required", "管理員確認密碼尚未設定。", 503);
-        }
-        if (!constantTimeEqualStrings(body.adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-          return failResponse("admin_verification_failed", "管理員確認密碼不正確。", 401);
-        }
+        await assertAdminCode(env, body.adminCode, { invalidStatus: 401 });
       }
 
       // Always generate salt server-side (never trust client-supplied salt)
+      const now = Date.now();
       const newSalt = crypto.getRandomValues(new Uint8Array(32));
       const newHash = await hashPasswordV2(newPassword, newSalt);
+      const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, row.id, now);
+
       const update = await db
         .prepare(
           "UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? " +
-            "WHERE id = ? AND password_salt = ? AND password_hash = ?"
+            "WHERE id = ? AND status = 'active' AND password_salt = ? AND password_hash = ?"
         )
-        .bind(toBase64(newSalt), toBase64(newHash), Date.now(), row.id, row.password_salt, row.password_hash)
+        .bind(toBase64(newSalt), toBase64(newHash), now, row.id, row.password_salt, row.password_hash)
         .run();
 
       if (!update?.meta || update.meta.changes !== 1) {
         return failResponse("upgrade_conflict", "帳戶資料已更新，請重新載入後再試。", 409);
       }
 
-      await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id).run();
-      const session = await createSession(request, db, row.id);
+      await db.batch([
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id),
+        db
+          .prepare(
+            "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+              "WHERE user_id = ? AND status IN ('pending', 'approved')"
+          )
+          .bind(now, row.id),
+        db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+        insertSessionStmt
+      ]);
       return jsonResponse({ ok: true, user: toPublicUser(row) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -3006,8 +3518,15 @@ async function handleApiRequest(request, env) {
       enforceRateLimit("import-local", ip, 5, 10 * 60 * 1000);
       const body = await readJsonBody(request, 900 * 1024);
       const user = await createUserAccount(env, body.username, body.password, body.adminCode);
-      const imported = await importLegacyHistoryForUser(db, user.id, body.legacyData);
-      const session = await createSession(request, db, user.id);
+      let imported = 0;
+      let session;
+      try {
+        imported = await importLegacyHistoryForUser(db, user.id, body.legacyData);
+        session = await createSession(request, db, user.id, ctx);
+      } catch (err) {
+        await db.prepare("DELETE FROM users WHERE id = ?").bind(user.id).run().catch(() => {});
+        throw err;
+      }
       return jsonResponse(
         { ok: true, user: toPublicUser(user), imported },
         201,
@@ -3078,10 +3597,11 @@ async function handleApiRequest(request, env) {
       }
 
       const now = Date.now();
+      const maxFutureMs = now + 5 * 60 * 1000;
       const messages = body.messages.map(item => ({
         role: item?.role,
-        content: item?.content,
-        at: toSafeMillis(item?.at, now)
+        content: typeof item?.content === "string" ? item.content.trim() : item?.content,
+        at: Math.min(toSafeMillis(item?.at, now), maxFutureMs)
       }));
 
       if (
@@ -3089,7 +3609,7 @@ async function handleApiRequest(request, env) {
           item =>
             !["user", "assistant"].includes(item.role) ||
             typeof item.content !== "string" ||
-            !item.content.trim() ||
+            !item.content ||
             item.content.length > 50000
         )
       ) {
@@ -3102,13 +3622,20 @@ async function handleApiRequest(request, env) {
       }
 
       const firstUser = messages.find(item => item.role === "user")?.content || "對話記錄";
-      const id = String(body.id || crypto.randomUUID()).trim().slice(0, 100);
+      if ("id" in body && body.id !== undefined && body.id !== null && typeof body.id !== "string") {
+        return failResponse("invalid_conversation", "對話 ID 無效。", 400);
+      }
+      if ("title" in body && body.title !== undefined && body.title !== null && typeof body.title !== "string") {
+        return failResponse("invalid_conversation", "對話標題格式無效。", 400);
+      }
+      const id = (typeof body.id === "string" && body.id.trim() ? body.id.trim() : crypto.randomUUID()).slice(0, 100);
       if (!id) {
         return failResponse("invalid_conversation", "對話 ID 無效。", 400);
       }
-      const title = String(body.title || firstUser).trim().slice(0, 120) || "對話記錄";
-      const createdAt = toSafeMillis(body.createdAt, now);
-      const updatedAt = toSafeMillis(body.updatedAt, now);
+      const rawTitle = typeof body.title === "string" ? body.title.trim() : "";
+      const title = (rawTitle || firstUser).slice(0, 120) || "對話記錄";
+      const createdAt = Math.min(toSafeMillis(body.createdAt, now), maxFutureMs);
+      const updatedAt = Math.max(createdAt, Math.min(toSafeMillis(body.updatedAt, now), maxFutureMs));
 
       const result = await db
         .prepare(
@@ -3130,7 +3657,7 @@ async function handleApiRequest(request, env) {
     if (path.startsWith("/api/conversations/") && request.method === "DELETE") {
       const user = await getSessionUser(request, env);
       if (!user) return failResponse("not_signed_in", "請先登入。", 401);
-      const id = decodeURIComponent(path.slice("/api/conversations/".length)).trim();
+      const id = decodePathSegment(path.slice("/api/conversations/".length));
       if (!id) return failResponse("not_found", "找不到該段對話。", 404);
 
       const res = await db
@@ -3163,9 +3690,9 @@ async function handleApiRequest(request, env) {
     if (path.startsWith("/api/admin/reset-requests/") && path.endsWith("/approve") && request.method === "POST") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
-      const id = decodeURIComponent(
+      const id = decodePathSegment(
         path.slice("/api/admin/reset-requests/".length, -"/approve".length)
-      ).trim();
+      );
       if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
       const issued = await approvePasswordResetRequest(db, admin, id);
       return jsonResponse({ ok: true, ...issued });
@@ -3175,9 +3702,9 @@ async function handleApiRequest(request, env) {
     if (path.startsWith("/api/admin/reset-requests/") && path.endsWith("/reject") && request.method === "POST") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
-      const id = decodeURIComponent(
+      const id = decodePathSegment(
         path.slice("/api/admin/reset-requests/".length, -"/reject".length)
-      ).trim();
+      );
       if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
       await rejectPasswordResetRequest(db, admin, id);
       return jsonResponse({ ok: true, id });
@@ -3187,9 +3714,9 @@ async function handleApiRequest(request, env) {
     if (path.startsWith("/api/admin/users/") && path.endsWith("/reset-code") && request.method === "POST") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
-      const userId = decodeURIComponent(
+      const userId = decodePathSegment(
         path.slice("/api/admin/users/".length, -"/reset-code".length)
-      ).trim();
+      );
       if (!userId || userId === admin.id) {
         return failResponse("invalid_target", "無法為呢個帳戶產生重設碼。", 400);
       }
@@ -3197,12 +3724,12 @@ async function handleApiRequest(request, env) {
       return jsonResponse({ ok: true, ...issued });
     }
 
-    // --- Admin: Enable / Disable Member (Fixed: selects `role`!) ---
+    // --- Admin: Enable / Disable Member (atomic session & reset-code revocation) ---
     if (path.startsWith("/api/admin/users/") && request.method === "PATCH") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-patch", admin.id, 60, 60 * 1000);
 
-      const id = decodeURIComponent(path.slice("/api/admin/users/".length)).trim();
+      const id = decodePathSegment(path.slice("/api/admin/users/".length));
       if (!id || id === admin.id) {
         return failResponse("invalid_target", "無法修改呢個帳戶。", 400);
       }
@@ -3212,32 +3739,16 @@ async function handleApiRequest(request, env) {
         return failResponse("invalid_status", "帳戶狀態無效。", 400);
       }
 
-      const target = await db
-        .prepare("SELECT id, username, role, status FROM users WHERE id = ? LIMIT 1")
-        .bind(id)
-        .first();
-      if (!target || target.role === "admin") {
-        return failResponse("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
-      }
-
-      await db
-        .prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ?")
-        .bind(body.status, Date.now(), id)
-        .run();
-      if (body.status === "disabled") {
-        await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
-      }
+      await updateMemberStatus(db, id, body.status, Date.now());
       return jsonResponse({ ok: true });
     }
 
-    // --- Admin: Batch Import (Fixed 3-arg failResponse, session check, atomic batch, role validation) ---
+    // --- Admin: Batch Import (collision-free IDs, role preservation, atomic batch) ---
     if (path === "/api/admin/import-local-batch" && request.method === "POST") {
       enforceRateLimit("admin-import", ip, 5, 10 * 60 * 1000);
       const body = await readJsonBody(request, 900 * 1024);
 
-      if (!env.CHATDOG_ADMIN_PASSWORD || !constantTimeEqualStrings(body.adminCode, env.CHATDOG_ADMIN_PASSWORD)) {
-        return failResponse("admin_verification_failed", "管理員確認密碼不正確。", 403);
-      }
+      await assertAdminCode(env, body.adminCode);
 
       // Require active admin session unless no admin account exists yet (bootstrap case)
       const adminCountRow = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
@@ -3252,13 +3763,14 @@ async function handleApiRequest(request, env) {
       const accountMap = new Map();
       for (const source of body.accounts) {
         const username = validateUsername(source?.username);
-        const salt = String(source?.salt || "");
-        const hash = String(source?.hash || "");
+        const salt = typeof source?.salt === "string" ? source.salt : "";
+        const hash = typeof source?.hash === "string" ? source.hash : "";
         if (!salt || !hash) {
           return failResponse("invalid_account_record", "帳戶雜湊資料不完整。", 400);
         }
         try {
-          if (fromBase64(salt).length < 16 || fromBase64(hash).length !== 32) {
+          const saltLen = fromBase64(salt).length;
+          if ((saltLen !== 16 && saltLen !== 32) || fromBase64(hash).length !== 32) {
             return failResponse("invalid_account_record", "帳戶雜湊格式無效。", 400);
           }
         } catch {
@@ -3268,33 +3780,55 @@ async function handleApiRequest(request, env) {
         if (accountMap.has(normalized)) {
           return failResponse("duplicate_account_record", "匯入清單內有重複用戶名。", 400);
         }
-        const existing = await db
-          .prepare("SELECT id, password_salt, password_hash, status FROM users WHERE username = ? COLLATE NOCASE LIMIT 1")
-          .bind(username)
-          .first();
-        if (existing && (existing.password_salt !== salt || existing.password_hash !== hash)) {
-          return failResponse("account_conflict", "現有帳戶與匯入資料衝突。", 409);
-        }
         accountMap.set(normalized, {
-          id: existing?.id || crypto.randomUUID(),
           username: normalized === "hayden" ? "Hayden" : username,
           salt,
           hash,
-          createdAt: toSafeMillis(source.createdAt),
-          role: normalized === "hayden" ? "admin" : "member",
-          status: existing?.status || "active",
-          existed: !!existing
+          createdAt: toSafeMillis(source.createdAt)
         });
       }
 
+      if (accountMap.size) {
+        const existingAccountRows = await db.batch(
+          Array.from(accountMap.values()).map(acc =>
+            db
+              .prepare("SELECT id, username, password_salt, password_hash, role, status FROM users WHERE username = ? COLLATE NOCASE LIMIT 1")
+              .bind(acc.username)
+          )
+        );
+        for (const res of existingAccountRows) {
+          const existing = res?.results?.[0];
+          if (!existing) continue;
+          const acc = accountMap.get(existing.username.toLowerCase());
+          if (!acc) continue;
+          if (existing.password_salt !== acc.salt || existing.password_hash !== acc.hash) {
+            return failResponse("account_conflict", "現有帳戶與匯入資料衝突。", 409);
+          }
+          acc.id = existing.id;
+          acc.role = existing.role === "admin" || existing.username.toLowerCase() === "hayden" ? "admin" : "member";
+          acc.status = existing.status || "active";
+          acc.existed = true;
+        }
+      }
+
+      for (const acc of accountMap.values()) {
+        if (!acc.id) {
+          acc.id = crypto.randomUUID();
+          acc.role = acc.username.toLowerCase() === "hayden" ? "admin" : "member";
+          acc.status = "active";
+          acc.existed = false;
+        }
+      }
+
       const pendingConversations = [];
+      const seenConvIds = new Set();
       for (const group of body.histories) {
         const owner = accountMap.get(String(group?.username || "").trim().toLowerCase());
         if (!owner || !Array.isArray(group.entries)) {
           return failResponse("invalid_history_group", "對話歷史分組無效。", 400);
         }
         for (const entry of group.entries) {
-          const entryKey = String(entry?.key || "");
+          const entryKey = typeof entry?.key === "string" ? entry.key : "";
           const value = entry?.value;
           const values = Array.isArray(value)
             ? value
@@ -3333,17 +3867,32 @@ async function handleApiRequest(request, env) {
               if (!item || typeof item !== "object") {
                 return failResponse("invalid_history_message", "對話訊息格式無效。", 400);
               }
-              const role = item.role === "assistant" ? "assistant" : "user";
+              const role = item.role === "assistant" ? "assistant" : item.role === "user" ? "user" : null;
+              const rawContent = item.content ?? item.text;
+              const content = typeof rawContent === "string" ? rawContent.trim() : "";
+              if (!role || !content || content.length > 50000) {
+                return failResponse("invalid_history_message", "對話訊息格式無效。", 400);
+              }
               messages.push({
                 role,
-                content: String(item.content ?? item.text ?? ""),
+                content,
                 at: item.at == null ? createdAt : toSafeMillis(item.at, createdAt)
               });
             }
             const firstUser = messages.find(item => item.role === "user")?.content || "對話記錄";
-            const title = String(raw.title || raw.prompt || firstUser).slice(0, 120);
+            const rawTitle = typeof raw.title === "string" ? raw.title.trim() : typeof raw.prompt === "string" ? raw.prompt.trim() : "";
+            const title = (rawTitle || firstUser).slice(0, 120) || "對話記錄";
             const suffix = raw.id ? String(raw.id) : String(index);
-            const id = `local-${owner.id}-${encodeURIComponent(entryKey)}-${encodeURIComponent(suffix)}`.slice(0, 100);
+            const digest = (await sha256Base64(`${owner.id}\u0000${entryKey}\u0000${suffix}`))
+              .replace(/\+/g, "-")
+              .replace(/\//g, "_")
+              .replace(/=+$/g, "")
+              .slice(0, 22);
+            const id = `loc-${owner.id.slice(0, 18)}-${digest}`;
+            if (seenConvIds.has(id)) {
+              return failResponse("duplicate_history_record", "匯入對話紀錄內有重複識別碼。", 400);
+            }
+            seenConvIds.add(id);
             const messagesJson = JSON.stringify(messages);
             if (messagesJson.length > 450000) {
               return failResponse("history_record_too_large", "對話紀錄太大。", 413);
@@ -3369,15 +3918,23 @@ async function handleApiRequest(request, env) {
           return failResponse("invalid_archive_record", "封存項目無效或重複。", 400);
         }
         seenKeys.add(key);
-        const sha256 = await sha256Base64(value);
-        const existing = await db
-          .prepare("SELECT sha256 FROM chatdog_local_archive WHERE storage_key = ? LIMIT 1")
-          .bind(key)
-          .first();
-        if (existing && existing.sha256 !== sha256) {
-          return failResponse("archive_conflict", "封存紀錄與資料庫內容衝突。", 409);
+        archive.push({ key, value, sha256: await sha256Base64(value) });
+      }
+
+      if (archive.length) {
+        const existingArchiveRows = await db.batch(
+          archive.map(item =>
+            db.prepare("SELECT storage_key, sha256 FROM chatdog_local_archive WHERE storage_key = ? LIMIT 1").bind(item.key)
+          )
+        );
+        for (const res of existingArchiveRows) {
+          const existing = res?.results?.[0];
+          if (!existing) continue;
+          const item = archive.find(a => a.key === existing.storage_key);
+          if (item && existing.sha256 !== item.sha256) {
+            return failResponse("archive_conflict", "封存紀錄與資料庫內容衝突。", 409);
+          }
         }
-        archive.push({ key, value, sha256 });
       }
 
       const statements = [];
@@ -3409,6 +3966,7 @@ async function handleApiRequest(request, env) {
           );
         }
       }
+      const archiveStartIdx = statements.length;
       for (const item of archive) {
         statements.push(
           db
@@ -3419,6 +3977,7 @@ async function handleApiRequest(request, env) {
             .bind(item.key, item.value, item.sha256, now)
         );
       }
+      const convStartIdx = statements.length;
       for (const item of pendingConversations) {
         statements.push(
           db
@@ -3430,20 +3989,35 @@ async function handleApiRequest(request, env) {
         );
       }
 
+      let batchResults = [];
       if (statements.length) {
-        await db.batch(statements);
+        batchResults = await db.batch(statements);
       }
 
-      const usersTotal = await db.prepare("SELECT COUNT(*) AS n FROM users").first();
-      const conversationsTotal = await db.prepare("SELECT COUNT(*) AS n FROM conversations").first();
-      const archiveTotal = await db.prepare("SELECT COUNT(*) AS n FROM chatdog_local_archive").first();
+      let importedArchiveCount = 0;
+      for (let i = archiveStartIdx; i < convStartIdx; i += 1) {
+        importedArchiveCount += Number(batchResults[i]?.meta?.changes || 0);
+      }
+      let importedConvCount = 0;
+      for (let i = convStartIdx; i < statements.length; i += 1) {
+        importedConvCount += Number(batchResults[i]?.meta?.changes || 0);
+      }
+
+      const [usersTotalRes, conversationsTotalRes, archiveTotalRes] = await db.batch([
+        db.prepare("SELECT COUNT(*) AS n FROM users"),
+        db.prepare("SELECT COUNT(*) AS n FROM conversations"),
+        db.prepare("SELECT COUNT(*) AS n FROM chatdog_local_archive")
+      ]);
+      const usersTotal = usersTotalRes?.results?.[0];
+      const conversationsTotal = conversationsTotalRes?.results?.[0];
+      const archiveTotal = archiveTotalRes?.results?.[0];
 
       return jsonResponse({
         ok: true,
         imported: {
           accounts: accountMap.size,
-          conversations: pendingConversations.length,
-          archiveRecords: archive.length
+          conversations: importedConvCount,
+          archiveRecords: importedArchiveCount
         },
         verified: {
           users: Number(usersTotal?.n || 0),
@@ -3456,15 +4030,24 @@ async function handleApiRequest(request, env) {
     return failResponse("not_found", "找不到呢個 API 路徑。", 404);
   } catch (error) {
     if (error instanceof AppError) {
-      return failResponse(error.code, error.message, error.status);
+      return failResponse(error.code, error.message, error.status, error.headers || {});
     }
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "api_unhandled_error",
+        method: request.method,
+        path,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    );
     return failResponse("server_error", "Cloudflare 暫時未能處理，請稍後再試。", 500);
   }
 }
 
 // === src/worker.js ===
 // Replaced automatically by scripts/build.mjs when producing dist/quick-edit-worker.js
-const EMBEDDED_APP_JS = "(() => {\n  if (window.__chatdogAppV2) return;\n  window.__chatdogAppV2 = true;\n\n  const LANGUAGE_STORAGE_KEY = \"chatdog-intro-language\";\n  const CHAT_TIMEOUT_MS = 90000;\n  const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;\n  const MAX_CONTEXT_MESSAGES = 20;\n  const MAX_USER_CHARS = 800;\n\n  const q = (selector, root = document) => root.querySelector(selector);\n  const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));\n\n  // Ensure v2 styles exist even if running inside legacy static HTML via Quick Edit\n  if (!document.getElementById(\"chatdog-v2-ui\")) {\n    const style = document.createElement(\"style\");\n    style.id = \"chatdog-v2-ui\";\n    style.textContent =\n      \"#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}\" +\n      \"#chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line,#444);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}\" +\n      \"@media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}\" +\n      \".account-profile-actions{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}\" +\n      \".account-profile-actions .account-signout{margin-left:0}\" +\n      \".account-admin-link{display:block;margin:0 5px 8px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}\" +\n      \".account-admin-link:hover{background:#1b1e25}\" +\n      \"@media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}\" +\n      \".account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}\" +\n      \".account-main{grid-template-columns:minmax(0,1fr);z-index:1}\" +\n      \".account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;-webkit-overflow-scrolling:touch}\" +\n      \".account-history-row{display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto}\" +\n      \".account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;touch-action:manipulation}\" +\n      \".account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}\" +\n      \".account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}\" +\n      \".account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}\" +\n      \"@media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}\" +\n      \".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}\" +\n      \".account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}\" +\n      \".account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}\" +\n      \".account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}\" +\n      \"@media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}\" +\n      \"#account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}\" +\n      \"#account-security-dialog::backdrop{background:#0008}\" +\n      \"#account-security-dialog h2{margin:0 0 14px;font-size:20px}\" +\n      \"#account-security-form{display:grid;gap:12px}\" +\n      \"#account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}\" +\n      \"#account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}\" +\n      \"#account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}\" +\n      \"#account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}\" +\n      \"#account-security-actions button[type=\\\"submit\\\"]{background:#243c93;border-color:#243c93;color:#fff}\" +\n      \"#account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}\" +\n      \"#account-reset-dialog{color-scheme:light dark;width:min(92vw,460px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0006}\" +\n      \"#account-reset-dialog::backdrop{background:#0008}\" +\n      \"#account-reset-dialog h2{margin:0 0 8px;font-size:20px}\" +\n      \".account-reset-desc{margin:0 0 14px;font-size:13px;opacity:.78;line-height:1.55}\" +\n      \".account-reset-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 16px;border-radius:10px;background:color-mix(in srgb,CanvasText 8%,transparent)}\" +\n      \".account-reset-tab{border:0;border-radius:8px;padding:9px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;opacity:.75}\" +\n      \".account-reset-tab[aria-selected=\\\"true\\\"]{background:Canvas;opacity:1;box-shadow:0 1px 4px #0002}\" +\n      \".account-reset-form{display:grid;gap:12px}\" +\n      \".account-reset-form label{display:grid;gap:6px;font:inherit;font-size:13px;font-weight:600}\" +\n      \".account-reset-form input,.account-reset-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit;font-weight:400}\" +\n      \".account-reset-form textarea{min-height:70px;resize:vertical}\" +\n      \".account-reset-code-input{font-family:var(--mono),monospace!important;letter-spacing:.08em;text-transform:uppercase}\" +\n      \".account-reset-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}\" +\n      \".account-reset-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}\" +\n      \".account-reset-actions button[type=\\\"submit\\\"]{background:#243c93;border-color:#243c93;color:#fff}\" +\n      \".account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}\" +\n      \"#account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}\" +\n      \".nav-wrap{position:relative}\" +\n      \".menu{cursor:pointer;border-radius:8px;transition:background .2s ease}\" +\n      \".menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}\" +\n      \".menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\" +\n      \".nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}\" +\n      \".nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}\" +\n      \"@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .34s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .36s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>*{opacity:1;transform:translateY(0)}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}\";\n    document.head.append(style);\n  }\n\n  // =========================================================================\n  // 1. Landing page preview widget + mobile menu (safe against double-binding)\n  // =========================================================================\n  (function initLandingDemo() {\n    const output = q(\".reply-text\");\n    const field = q(\"#prompt\");\n    const composerForm = q(\".composer\");\n    const menu = q(\".menu\");\n    if (composerForm && !composerForm.dataset.chatdogDemoBound && !document.querySelector(\"script:not([src])\")) {\n      composerForm.dataset.chatdogDemoBound = \"1\";\n      const replies = [\n        \"I like that starting point. Let’s make the tricky part smaller: what’s one piece you already understand? We can build from there.\",\n        \"Fresh angles are fun. Try flipping the question around: what would make this idea more surprising, more useful, or more you? Pick one and we’ll explore it.\",\n        \"That’s a good thing to wonder about. We can break it into smaller questions, map the options, or follow the most interesting thread. Where should we start?\"\n      ];\n      let turn = 0;\n      const respond = text => {\n        if (!text.trim() || !output || !field) return;\n        output.textContent = \"“\" + text.trim() + \"” — \" + replies[turn % replies.length];\n        turn += 1;\n        field.value = \"\";\n        field.style.height = \"auto\";\n        output.closest(\".reply\")?.scrollIntoView({ behavior: \"smooth\", block: \"nearest\" });\n      };\n      qa(\".prompt-card\").forEach(btn => btn.addEventListener(\"click\", () => respond(btn.dataset.prompt || \"\")));\n      const demoLinks = qa(\".demo .side-link\");\n      if (demoLinks.length >= 2) {\n        demoLinks[0].addEventListener(\"click\", event => {\n          event.preventDefault();\n          demoLinks.forEach((link, idx) => link.classList.toggle(\"active\", idx === 0));\n          if (output) {\n            output.textContent =\n              currentLanguage === \"en\"\n                ? \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\"\n                : currentLanguage === \"ja\"\n                  ? \"いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。\"\n                  : \"好問題是很好的起點。點選上方提示，或者直接登入工作區開始真正對話。\";\n          }\n        });\n        demoLinks[1].addEventListener(\"click\", event => {\n          event.preventDefault();\n          demoLinks.forEach((link, idx) => link.classList.toggle(\"active\", idx === 1));\n          if (output) {\n            output.textContent =\n              currentLanguage === \"en\"\n                ? \"This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace.\"\n                : currentLanguage === \"ja\"\n                  ? \"こちらはプレビューです。ログインするとワークスペースで保存済みの会話履歴を開けます。\"\n                  : \"這裡是首頁互動預覽；登入帳戶後即可在工作區左側「最近對話」查看及重開所有雲端紀錄。\";\n          }\n        });\n      }\n      composerForm.addEventListener(\"submit\", event => {\n        event.preventDefault();\n        respond(field ? field.value : \"\");\n      });\n      if (field) {\n        field.addEventListener(\"input\", () => {\n          field.style.height = \"auto\";\n          field.style.height = Math.min(field.scrollHeight, 95) + \"px\";\n        });\n      }\n    }\n    if (menu && !menu.dataset.chatdogMenuBound && !document.querySelector(\"script:not([src])\")) {\n      menu.dataset.chatdogMenuBound = \"1\";\n      const navWrap = q(\".nav-wrap\");\n      const setNavOpen = open => {\n        menu.setAttribute(\"aria-expanded\", String(open));\n        menu.setAttribute(\"aria-label\", open ? \"Close navigation\" : \"Open navigation\");\n        navWrap?.classList.toggle(\"open\", open);\n      };\n      menu.addEventListener(\"click\", () => {\n        setNavOpen(menu.getAttribute(\"aria-expanded\") !== \"true\");\n      });\n      qa(\".links a\").forEach(link => {\n        link.addEventListener(\"click\", () => setNavOpen(false));\n      });\n      document.addEventListener(\"click\", event => {\n        if (!navWrap?.classList.contains(\"open\")) return;\n        if (event.target instanceof Node && !navWrap.contains(event.target)) {\n          setNavOpen(false);\n        }\n      });\n      document.addEventListener(\"keydown\", event => {\n        if (event.key === \"Escape\" && navWrap?.classList.contains(\"open\")) {\n          setNavOpen(false);\n          menu.focus();\n        }\n      });\n    }\n  })();\n\n  // =========================================================================\n  // 2. Internationalization (4 languages, strictly scoped to chrome — never chats)\n  // =========================================================================\n  const LANG_CHOICES = [\n    [\"zh-Hant\", \"繁體中文\"],\n    [\"zh-Hans\", \"简体中文\"],\n    [\"en\", \"English\"],\n    [\"ja\", \"日本語\"]\n  ];\n\n  const LANDING_TRANSLATIONS = {\n    en: {},\n    \"zh-Hant\": {\n      \"A new kind of AI is taking shape\": \"一種全新的 AI 正在成形\",\n      \"Meet the idea ↗\": \"看看理念 ↗\",\n      \"The product\": \"產品\",\n      \"Our approach\": \"我們的理念\",\n      \"About\": \"關於\",\n      \"Sign in\": \"登入\",\n      \"Create account\": \"建立帳戶\",\n      \"HUMAN IDEAS, MEET VC\": \"人類創意，遇上 VC\",\n      \"Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.\": \"認識 ChatDOG——陪你理清想法、創作新事物，繼續向前的 AI 夥伴。\",\n      \"Meet your new sidekick\": \"認識你的新夥伴\",\n      \"See what we believe\": \"看看我們的信念\",\n      \"Made for curious minds\": \"為好奇的心靈而設\",\n      \"A good idea\": \"好點子\",\n      \"likes\": \"值得\",\n      \"company.\": \"有人同行。\",\n      \"Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.\": \"從「我有個問題」到「看看我做到了甚麼」，中間有很多探索空間。ChatDOG 陪你走過每一步。\",\n      \"YOUR SPACE\": \"你的空間\",\n      \"Curious by nature\": \"天生好奇\",\n      \"PREVIEW\": \"預覽\",\n      \"Hey there, curious human.\": \"你好呀，好奇的你。\",\n      \"What’s on your mind?\": \"你在想甚麼？\",\n      \"Pick a starting point, or bring your own big idea.\": \"選個起點，或者帶上你的好點子。\",\n      \"Make it make sense\": \"把事情講清楚\",\n      \"Turn a tricky topic into a clear explanation\": \"把難題變成清楚易懂的解說\",\n      \"Find a fresh angle\": \"換個新角度\",\n      \"Get unstuck and explore a new direction\": \"走出卡關，探索新方向\",\n      \"A NOTE FROM CHATDOG\": \"CHATDOG 的話\",\n      \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\": \"好問題是很好的起點。點選上方提示，看看接下來會有甚麼發現。\",\n      \"Write a message for ChatDOG\": \"寫訊息給 ChatDOG\",\n      \"Ask anything. Start anywhere.\": \"想問甚麼都可以，從任何地方開始。\",\n      \"A demo of the idea · sample replies only\": \"理念示範 · 僅供參考的回覆\",\n      \"Send message\": \"傳送訊息\",\n      \"A first look at the ChatDOG experience. Sample responses are illustrative.\": \"初探 ChatDOG 體驗。示範回覆僅供參考。\",\n      \"THE WAY WE SEE IT\": \"我們的想法\",\n      \"Make room\": \"留一點空間\",\n      \"for wonder.\": \"給好奇。\",\n      \"01 — STAY CURIOUS\": \"01 — 保持好奇\",\n      \"The best conversations leave you with more good questions than you came in with.\": \"好的對話，會讓你帶走更多值得探索的問題。\",\n      \"Clarity is\": \"清晰\",\n      \"a kindness.\": \"也是一種體貼。\",\n      \"02 — KEEP IT CLEAR\": \"02 — 清楚表達\",\n      \"Useful ideas should feel easy to understand, easy to shape, and yours to take forward.\": \"有用的想法應該容易理解、容易塑造，也能由你帶着向前。\",\n      \"Trust comes\": \"信任\",\n      \"first.\": \"優先。\",\n      \"03 — BUILD WITH CARE\": \"03 — 用心打造\",\n      \"Thoughtful AI starts with thoughtful choices about how it helps and who it helps.\": \"貼心的 AI，始於謹慎思考它如何幫忙、以及幫助誰。\",\n      \"SMALL TEAM. BIG QUESTIONS.\": \"小小團隊，大大問題。\",\n      \"We’re building\": \"我們正在打造\",\n      \"a friendlier kind\": \"更友善的\",\n      \"of\": \"AI\",\n      \"intelligence.\": \"智能。\",\n      \"ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.\": \"ChatDOG 是一個初步構想，探索 AI 如何融入日常：有能力、充滿好奇，也真正實用。我們才剛起步。\",\n      \"Back to the beginning ↗\": \"返回頂部 ↗\",\n      \"THERE’S A LOT TO THINK ABOUT\": \"還有很多值得思考\",\n      \"Let’s see where\": \"看看你的想法\",\n      \"your mind\": \"會帶你到\",\n      \"goes.\": \"哪裏。\",\n      \"Try the little demo\": \"試試小示範\",\n      \"Good company for good ideas.\": \"陪好點子同行。\",\n      \"An early-stage concept · © ChatDOG 2026\": \"早期概念 · © ChatDOG 2026\"\n    },\n    \"zh-Hans\": {\n      \"A new kind of AI is taking shape\": \"一种全新的 AI 正在成形\",\n      \"Meet the idea ↗\": \"了解理念 ↗\",\n      \"The product\": \"产品\",\n      \"Our approach\": \"我们的理念\",\n      \"About\": \"关于\",\n      \"Sign in\": \"登录\",\n      \"Create account\": \"创建账户\",\n      \"HUMAN IDEAS, MEET VC\": \"人类创意，遇见 VC\",\n      \"Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.\": \"认识 ChatDOG——陪你理清想法、创作新事物并继续前进的 AI 伙伴。\",\n      \"Meet your new sidekick\": \"认识你的新伙伴\",\n      \"See what we believe\": \"看看我们的理念\",\n      \"Made for curious minds\": \"为好奇的心灵而设\",\n      \"A good idea\": \"好点子\",\n      \"likes\": \"值得\",\n      \"company.\": \"有人同行。\",\n      \"Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.\": \"从“我有个问题”到“看看我做到了什么”，中间有很多探索空间。ChatDOG 陪你走过每一步。\",\n      \"YOUR SPACE\": \"你的空间\",\n      \"Curious by nature\": \"天生好奇\",\n      \"PREVIEW\": \"预览\",\n      \"Hey there, curious human.\": \"你好呀，好奇的你。\",\n      \"What’s on your mind?\": \"你在想什么？\",\n      \"Pick a starting point, or bring your own big idea.\": \"选一个起点，或者带上你的好点子。\",\n      \"Make it make sense\": \"把事情讲清楚\",\n      \"Turn a tricky topic into a clear explanation\": \"把难题变成清晰易懂的解释\",\n      \"Find a fresh angle\": \"换个新角度\",\n      \"Get unstuck and explore a new direction\": \"走出卡关，探索新方向\",\n      \"A NOTE FROM CHATDOG\": \"CHATDOG 的话\",\n      \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\": \"好问题是很好的起点。点击上方提示，看看接下来会有什么发现。\",\n      \"Write a message for ChatDOG\": \"给 ChatDOG 写消息\",\n      \"Ask anything. Start anywhere.\": \"想问什么都可以，从任何地方开始。\",\n      \"A demo of the idea · sample replies only\": \"理念演示 · 回复仅供参考\",\n      \"Send message\": \"发送消息\",\n      \"A first look at the ChatDOG experience. Sample responses are illustrative.\": \"初探 ChatDOG 体验。示范回复仅供参考。\",\n      \"THE WAY WE SEE IT\": \"我们的想法\",\n      \"Make room\": \"留一点空间\",\n      \"for wonder.\": \"给好奇。\",\n      \"01 — STAY CURIOUS\": \"01 — 保持好奇\",\n      \"The best conversations leave you with more good questions than you came in with.\": \"好的对话，会让你带走更多值得探索的问题。\",\n      \"Clarity is\": \"清晰\",\n      \"a kindness.\": \"也是一种体贴。\",\n      \"02 — KEEP IT CLEAR\": \"02 — 清楚表达\",\n      \"Useful ideas should feel easy to understand, easy to shape, and yours to take forward.\": \"有用的想法应该容易理解、容易塑造，也能由你带着向前。\",\n      \"Trust comes\": \"信任\",\n      \"first.\": \"优先。\",\n      \"03 — BUILD WITH CARE\": \"03 — 用心打造\",\n      \"Thoughtful AI starts with thoughtful choices about how it helps and who it helps.\": \"贴心的 AI，始于认真思考它如何帮助人、以及帮助谁。\",\n      \"SMALL TEAM. BIG QUESTIONS.\": \"小小团队，大大问题。\",\n      \"We’re building\": \"我们正在打造\",\n      \"a friendlier kind\": \"更友善的\",\n      \"of\": \"AI\",\n      \"intelligence.\": \"智能。\",\n      \"ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.\": \"ChatDOG 是一个初步构想，探索 AI 如何融入日常：有能力、充满好奇，也真正实用。我们才刚起步。\",\n      \"Back to the beginning ↗\": \"返回顶部 ↗\",\n      \"THERE’S A LOT TO THINK ABOUT\": \"还有很多值得思考\",\n      \"Let’s see where\": \"看看你的想法\",\n      \"your mind\": \"会带你到\",\n      \"goes.\": \"哪里。\",\n      \"Try the little demo\": \"试试小演示\",\n      \"Good company for good ideas.\": \"陪好点子同行。\",\n      \"An early-stage concept · © ChatDOG 2026\": \"早期概念 · © ChatDOG 2026\"\n    },\n    ja: {\n      \"A new kind of AI is taking shape\": \"新しいかたちの AI が生まれています\",\n      \"Meet the idea ↗\": \"アイデアを見る ↗\",\n      \"The product\": \"プロダクト\",\n      \"Our approach\": \"私たちの考え方\",\n      \"About\": \"概要\",\n      \"Sign in\": \"ログイン\",\n      \"Create account\": \"アカウント作成\",\n      \"HUMAN IDEAS, MEET VC\": \"人のアイデアと VC が出会う\",\n      \"Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.\": \"ChatDOG は、考えを整理し、新しいものをつくり、前へ進むのを手伝う AI パートナーです。\",\n      \"Meet your new sidekick\": \"新しい相棒に会う\",\n      \"See what we believe\": \"私たちの大切にすること\",\n      \"Made for curious minds\": \"好奇心あふれる人のために\",\n      \"A good idea\": \"いいアイデアには\",\n      \"likes\": \"\",\n      \"company.\": \"仲間がいる。\",\n      \"Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.\": \"「質問がある」から「できたよ」まで、探求する余地はたくさんあります。ChatDOG はそのすべてに寄り添います。\",\n      \"YOUR SPACE\": \"あなたのスペース\",\n      \"Curious by nature\": \"好奇心のままに\",\n      \"PREVIEW\": \"プレビュー\",\n      \"Hey there, curious human.\": \"こんにちは、好奇心いっぱいのあなた。\",\n      \"What’s on your mind?\": \"何を考えていますか？\",\n      \"Pick a starting point, or bring your own big idea.\": \"きっかけを選ぶか、自分の大きなアイデアを持ち込んでください。\",\n      \"Make it make sense\": \"わかりやすく整理\",\n      \"Turn a tricky topic into a clear explanation\": \"難しいテーマをわかりやすく説明\",\n      \"Find a fresh angle\": \"新しい視点を見つける\",\n      \"Get unstuck and explore a new direction\": \"行き詰まりを抜け、新しい方向を探る\",\n      \"A NOTE FROM CHATDOG\": \"CHATDOG からひとこと\",\n      \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\": \"いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。\",\n      \"Write a message for ChatDOG\": \"ChatDOG にメッセージを書く\",\n      \"Ask anything. Start anywhere.\": \"何でも聞いてください。どこからでも始められます。\",\n      \"A demo of the idea · sample replies only\": \"アイデアのデモ · 回答例のみ\",\n      \"Send message\": \"メッセージを送信\",\n      \"A first look at the ChatDOG experience. Sample responses are illustrative.\": \"ChatDOG の体験を少しご紹介します。回答例はイメージです。\",\n      \"THE WAY WE SEE IT\": \"私たちの考え\",\n      \"Make room\": \"余白をつくろう\",\n      \"for wonder.\": \"好奇心のために。\",\n      \"01 — STAY CURIOUS\": \"01 — 好奇心を大切に\",\n      \"The best conversations leave you with more good questions than you came in with.\": \"いい会話は、始める前よりも多くの問いを残してくれます。\",\n      \"Clarity is\": \"わかりやすさは\",\n      \"a kindness.\": \"思いやりです。\",\n      \"02 — KEEP IT CLEAR\": \"02 — 明快に伝える\",\n      \"Useful ideas should feel easy to understand, easy to shape, and yours to take forward.\": \"役立つアイデアは、理解しやすく、形にしやすく、自分のものとして前に進めるものです。\",\n      \"Trust comes\": \"信頼を\",\n      \"first.\": \"第一に。\",\n      \"03 — BUILD WITH CARE\": \"03 — 心を込めてつくる\",\n      \"Thoughtful AI starts with thoughtful choices about how it helps and who it helps.\": \"思いやりのある AI は、誰にどう役立てるかを慎重に考えることから始まります。\",\n      \"SMALL TEAM. BIG QUESTIONS.\": \"小さなチーム。大きな問い。\",\n      \"We’re building\": \"私たちは作っています\",\n      \"a friendlier kind\": \"もっと親しみやすい\",\n      \"of\": \"\",\n      \"intelligence.\": \"知性を。\",\n      \"ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.\": \"ChatDOG は、AI が日常でどんな存在になれるかを考える初期のアイデアです。頼もしく、好奇心があり、本当に役立つ存在を目指しています。まだ始まったばかりです。\",\n      \"Back to the beginning ↗\": \"最初に戻る ↗\",\n      \"THERE’S A LOT TO THINK ABOUT\": \"考えることはたくさんある\",\n      \"Let’s see where\": \"あなたの考えが\",\n      \"your mind\": \"どこへ向かうか\",\n      \"goes.\": \"見てみましょう。\",\n      \"Try the little demo\": \"デモを試す\",\n      \"Good company for good ideas.\": \"いいアイデアに、いい仲間を。\",\n      \"An early-stage concept · © ChatDOG 2026\": \"初期コンセプト · © ChatDOG 2026\"\n    }\n  };\n\n  const UI_COPY = {\n    \"zh-Hant\": {\n      language: \"語言\",\n      selectLanguage: \"選擇語言\",\n      accountTag: \"CHATDOG 帳戶\",\n      sideBadge: \"帳戶存取 · 雲端同步\",\n      sideSubtitle: \"登入或建立 ChatDOG 帳戶，無需電郵。\",\n      signIn: \"登入\",\n      createAccount: \"建立帳戶\",\n      signInTitle: \"登入\",\n      createTitle: \"建立你的帳戶\",\n      signInIntro: \"登入 ChatDOG 工作區。\",\n      createIntro: \"選擇用戶名稱和密碼，加入 ChatDOG。\",\n      username: \"用戶名稱\",\n      usernamePlaceholder: \"3–24 個英文字母、數字、_ 或 -\",\n      password: \"密碼\",\n      passwordHint: \"（至少 8 個字元）\",\n      passwordPlaceholderLogin: \"輸入密碼\",\n      passwordPlaceholderCreate: \"建立密碼\",\n      confirmPassword: \"確認密碼\",\n      show: \"顯示\",\n      hide: \"隱藏\",\n      adminCodeLabel: \"管理員確認密碼\",\n      adminCodePlaceholder: \"管理員專用確認密碼\",\n      signingIn: \"登入中…\",\n      creating: \"建立中…\",\n      accountNote: \"ChatDOG 會在 Cloudflare 安全同步你的帳戶及對話紀錄。\",\n      forgot: \"忘記密碼？\",\n      forgotHelp: \"請聯絡管理員協助處理帳戶存取；目前未提供自動電郵重設功能。\",\n      errMissingFields: \"請輸入用戶名和密碼。\",\n      errInvalidUsername: \"用 3–24 個英文字母、數字、底線或連字號作為用戶名。\",\n      errInvalidPassword: \"密碼至少需要 8 個字元，且不可超過 1024 個字元。\",\n      errPasswordMismatch: \"兩次輸入嘅密碼唔一致。\",\n      errInvalidCredentials: \"用戶名或密碼不正確。\",\n      errAccountNotFound: \"搵唔到呢個帳戶，請先建立帳戶。\",\n      errUsernameExists: \"呢個用戶名已經存在。\",\n      errAccountDisabled: \"呢個帳戶暫時未能使用，請聯絡管理員。\",\n      errAdminCode: \"管理員確認密碼不正確。\",\n      errRateLimited: \"操作太頻繁，請稍候再試。\",\n      errGeneric: \"AI 而家忙緊，陣間再試吓。\",\n      errOffline: \"網絡已中斷，連線後可以再試。\",\n      errSaveWarning: \"已收到 AI 回覆，但雲端儲存暫時失敗。\",\n      signedOutNotice: \"你已登出；帳戶與紀錄安全儲存在 Cloudflare。\",\n      upgradePrefix: \"此帳戶需先升級密碼，\",\n      upgradeLink: \"立即升級密碼\",\n      upgradeSuffix: \"。\",\n      roleAdmin: \"管理員\",\n      roleMember: \"會員\",\n      adminPortal: \"管理後台\",\n      security: \"安全性\",\n      signOut: \"登出\",\n      cloudBadge: \"雲端同步\",\n      idleStatus: \"雲端同步 · AI 會回覆你\",\n      workspaceNote: \"帳戶與對話紀錄安全儲存於 Cloudflare；請勿輸入極度敏感私密資料\",\n      chatModeName: \"對話\",\n      chatModeDesc: \"自由傾下想法\",\n      taskModeName: \"任務\",\n      taskModeDesc: \"分步完成目標\",\n      newChat: \"新對話\",\n      newTask: \"新任務\",\n      recentChats: \"最近對話\",\n      recentTasks: \"最近任務\",\n      searchChats: \"搜尋對話\",\n      searchTasks: \"搜尋任務\",\n      emptyChats: \"你嘅對話會顯示喺呢度。\",\n      emptyTasks: \"你嘅任務紀錄會顯示喺呢度。\",\n      emptySearch: \"找不到相關紀錄。\",\n      homeModeChat: \"CHATDOG · 對話\",\n      homeModeTask: \"CHATDOG · 任務\",\n      greetingChat: \"你好，\",\n      greetingTask: \"準備好，\",\n      subtitleChat: \"今日想由咩開始？\",\n      subtitleTask: \"寫低目標，ChatDOG 會幫你拆成清晰步驟。\",\n      composerHintChat: \"直接問 ChatDOG 任何問題\",\n      composerHintTask: \"先講目標，ChatDOG 會逐步協助\",\n      promptChat: \"問 ChatDOG 任何問題…\",\n      promptTask: \"描述一件想完成嘅事…\",\n      thinkingChat: \"諗緊\",\n      thinkingTask: \"整理步驟中\",\n      waitingChat: \"正在等候 AI 回覆…\",\n      waitingTask: \"正在整理任務步驟…\",\n      retryBtn: \"再試一次\",\n      retryStatus: \"未收到回覆，可以再試一次。\",\n      deleteConfirm: \"確定要永久刪除呢段對話嗎？\",\n      deleteAria: \"刪除對話\",\n      pwTitle: \"更改密碼\",\n      pwOld: \"舊密碼\",\n      pwNext: \"新密碼\",\n      pwConfirm: \"確認新密碼\",\n      pwSave: \"更新密碼\",\n      pwCancel: \"取消\",\n      pwSuccess: \"密碼已更新，其他登入工作階段已登出。\",\n      pwInvalidOld: \"舊密碼不正確。\",\n      pwSignedOut: \"請先登入。\",\n      pwError: \"暫時無法更改密碼，請稍後再試。\",\n      resetTitle: \"忘記密碼／重設密碼\",\n      resetDesc: \"ChatDOG 無需電郵。你可以提交重設申請俾管理員審批，取得一次性重設碼後即可自行設定新密碼。\",\n      resetTabRequest: \"提交重設申請\",\n      resetTabRedeem: \"我有重設碼\",\n      resetNoteLabel: \"身份核實備註（選填）\",\n      resetNotePlaceholder: \"例如你嘅名字、WhatsApp 或聯絡方法，方便管理員確認身份\",\n      resetSubmitReq: \"送出申請俾管理員\",\n      resetSending: \"處理中…\",\n      resetReqSent: \"已送出重設密碼申請！請聯絡管理員核實身份並領取 30 分鐘一次性重設碼。\",\n      resetCodeLabel: \"一次性重設碼\",\n      resetCodePlaceholder: \"例如 ABCD-EFGH-2345\",\n      resetApplyBtn: \"重設密碼並登入\",\n      resetInvalidCode: \"用戶名或一次性重設碼無效／已過期。\",\n      resetClose: \"關閉\"\n    },\n    \"zh-Hans\": {\n      language: \"语言\",\n      selectLanguage: \"选择语言\",\n      accountTag: \"CHATDOG 账户\",\n      sideBadge: \"账户访问 · 云端同步\",\n      sideSubtitle: \"登录或创建 ChatDOG 账户，无需邮箱。\",\n      signIn: \"登录\",\n      createAccount: \"创建账户\",\n      signInTitle: \"登录\",\n      createTitle: \"创建你的账户\",\n      signInIntro: \"登录 ChatDOG 工作区。\",\n      createIntro: \"选择用户名和密码，加入 ChatDOG。\",\n      username: \"用户名\",\n      usernamePlaceholder: \"3–24 个英文字母、数字、_ 或 -\",\n      password: \"密码\",\n      passwordHint: \"（至少 8 个字符）\",\n      passwordPlaceholderLogin: \"输入密码\",\n      passwordPlaceholderCreate: \"创建密码\",\n      confirmPassword: \"确认密码\",\n      show: \"显示\",\n      hide: \"隐藏\",\n      adminCodeLabel: \"管理员确认密码\",\n      adminCodePlaceholder: \"管理员专用确认密码\",\n      signingIn: \"登录中…\",\n      creating: \"创建中…\",\n      accountNote: \"ChatDOG 会在 Cloudflare 安全同步你的账户和对话记录。\",\n      forgot: \"忘记密码？\",\n      forgotHelp: \"请联系管理员协助处理账户访问；目前未提供自动邮件重置功能。\",\n      errMissingFields: \"请输入用户名和密码。\",\n      errInvalidUsername: \"请使用 3–24 个英文字母、数字、下划线或连字符作为用户名。\",\n      errInvalidPassword: \"密码至少需要 8 个字符，且不可超过 1024 个字符。\",\n      errPasswordMismatch: \"两次输入的密码不一致。\",\n      errInvalidCredentials: \"用户名或密码不正确。\",\n      errAccountNotFound: \"找不到该账户，请先创建账户。\",\n      errUsernameExists: \"该用户名已存在。\",\n      errAccountDisabled: \"该账户暂时无法使用，请联系管理员。\",\n      errAdminCode: \"管理员确认密码不正确。\",\n      errRateLimited: \"操作过于频繁，请稍后再试。\",\n      errGeneric: \"AI 暂时繁忙，请稍后再试。\",\n      errOffline: \"网络已断开，连接后可以重试。\",\n      errSaveWarning: \"已收到 AI 回复，但云端保存暂时失败。\",\n      signedOutNotice: \"你已退出登录；账户与记录安全保存在 Cloudflare。\",\n      upgradePrefix: \"此账户需先升级密码，\",\n      upgradeLink: \"立即升级密码\",\n      upgradeSuffix: \"。\",\n      roleAdmin: \"管理员\",\n      roleMember: \"会员\",\n      adminPortal: \"管理后台\",\n      security: \"安全性\",\n      signOut: \"登出\",\n      cloudBadge: \"云端同步\",\n      idleStatus: \"云端同步 · AI 会回复你\",\n      workspaceNote: \"账户与对话记录安全存储于 Cloudflare；请勿输入高度敏感私密信息\",\n      chatModeName: \"对话\",\n      chatModeDesc: \"自由交流想法\",\n      taskModeName: \"任务\",\n      taskModeDesc: \"分步完成目标\",\n      newChat: \"新对话\",\n      newTask: \"新任务\",\n      recentChats: \"最近对话\",\n      recentTasks: \"最近任务\",\n      searchChats: \"搜索对话\",\n      searchTasks: \"搜索任务\",\n      emptyChats: \"你的对话会显示在这里。\",\n      emptyTasks: \"你的任务记录会显示在这里。\",\n      emptySearch: \"找不到相关记录。\",\n      homeModeChat: \"CHATDOG · 对话\",\n      homeModeTask: \"CHATDOG · 任务\",\n      greetingChat: \"你好，\",\n      greetingTask: \"准备好，\",\n      subtitleChat: \"今天想从哪里开始？\",\n      subtitleTask: \"写下目标，ChatDOG 会帮你拆成清晰步骤。\",\n      composerHintChat: \"直接向 ChatDOG 提问\",\n      composerHintTask: \"先说目标，ChatDOG 会逐步协助\",\n      promptChat: \"问 ChatDOG 任何问题…\",\n      promptTask: \"描述一件想完成的事…\",\n      thinkingChat: \"思考中\",\n      thinkingTask: \"整理步骤中\",\n      waitingChat: \"正在等待 AI 回复…\",\n      waitingTask: \"正在整理任务步骤…\",\n      retryBtn: \"重试\",\n      retryStatus: \"未收到回复，可以重试。\",\n      deleteConfirm: \"确定要永久删除这段对话吗？\",\n      deleteAria: \"删除对话\",\n      pwTitle: \"修改密码\",\n      pwOld: \"当前密码\",\n      pwNext: \"新密码\",\n      pwConfirm: \"确认新密码\",\n      pwSave: \"更新密码\",\n      pwCancel: \"取消\",\n      pwSuccess: \"密码已更新，其他登录会话已退出。\",\n      pwInvalidOld: \"当前密码不正确。\",\n      pwSignedOut: \"请先登录。\",\n      pwError: \"暂时无法修改密码，请稍后再试。\",\n      resetTitle: \"忘记密码／重置密码\",\n      resetDesc: \"ChatDOG 无需邮箱。你可以向管理员提交重置申请，获取一次性重置码后即可自行设置新密码。\",\n      resetTabRequest: \"提交重置申请\",\n      resetTabRedeem: \"我有重置码\",\n      resetNoteLabel: \"身份核实备注（选填）\",\n      resetNotePlaceholder: \"例如你的名字或联系方式，方便管理员确认身份\",\n      resetSubmitReq: \"提交申请给管理员\",\n      resetSending: \"处理中…\",\n      resetReqSent: \"已提交重置密码申请！请联系管理员核实身份并领取 30 分钟一次性重置码。\",\n      resetCodeLabel: \"一次性重置码\",\n      resetCodePlaceholder: \"例如 ABCD-EFGH-2345\",\n      resetApplyBtn: \"重置密码并登录\",\n      resetInvalidCode: \"用户名或一次性重置码无效／已过期。\",\n      resetClose: \"关闭\"\n    },\n    en: {\n      language: \"Language\",\n      selectLanguage: \"Select language\",\n      accountTag: \"CHATDOG ACCOUNT\",\n      sideBadge: \"ACCOUNT ACCESS · CLOUD SYNC\",\n      sideSubtitle: \"Sign in or create your ChatDOG account. No email needed.\",\n      signIn: \"Sign in\",\n      createAccount: \"Create account\",\n      signInTitle: \"Sign in\",\n      createTitle: \"Create your account\",\n      signInIntro: \"Sign in to your ChatDOG workspace.\",\n      createIntro: \"Choose a username and password to join ChatDOG.\",\n      username: \"Username\",\n      usernamePlaceholder: \"3–24 letters, numbers, _ or -\",\n      password: \"Password\",\n      passwordHint: \"(8 characters or more)\",\n      passwordPlaceholderLogin: \"Enter your password\",\n      passwordPlaceholderCreate: \"Create a password\",\n      confirmPassword: \"Confirm password\",\n      show: \"Show\",\n      hide: \"Hide\",\n      adminCodeLabel: \"Admin confirmation password\",\n      adminCodePlaceholder: \"Required for administrator access\",\n      signingIn: \"Signing in…\",\n      creating: \"Creating…\",\n      accountNote: \"ChatDOG syncs your account and conversations securely in Cloudflare.\",\n      forgot: \"Forgot password?\",\n      forgotHelp: \"Contact an administrator for help with account access. Automatic email recovery is not available.\",\n      errMissingFields: \"Please enter your username and password.\",\n      errInvalidUsername: \"Use 3–24 letters, numbers, underscores, or hyphens.\",\n      errInvalidPassword: \"Password must be 8–1024 characters.\",\n      errPasswordMismatch: \"Passwords do not match.\",\n      errInvalidCredentials: \"Incorrect username or password.\",\n      errAccountNotFound: \"Account not found. Please create an account first.\",\n      errUsernameExists: \"That username is already taken.\",\n      errAccountDisabled: \"This account is disabled. Please contact an administrator.\",\n      errAdminCode: \"Incorrect admin confirmation password.\",\n      errRateLimited: \"Too many requests. Please wait a moment and try again.\",\n      errGeneric: \"ChatDOG is busy right now. Please try again shortly.\",\n      errOffline: \"You appear to be offline. Reconnect and try again.\",\n      errSaveWarning: \"Reply received, but cloud save failed temporarily.\",\n      signedOutNotice: \"You have signed out. Your account and conversations remain safe in Cloudflare.\",\n      upgradePrefix: \"This account requires a password upgrade. \",\n      upgradeLink: \"Upgrade password now\",\n      upgradeSuffix: \".\",\n      roleAdmin: \"Admin\",\n      roleMember: \"Member\",\n      adminPortal: \"Admin Portal\",\n      security: \"Security\",\n      signOut: \"Sign out\",\n      cloudBadge: \"Cloud Sync\",\n      idleStatus: \"Cloud Sync · AI ready\",\n      workspaceNote: \"Account & conversations sync in Cloudflare; avoid sharing highly sensitive secrets\",\n      chatModeName: \"Chat\",\n      chatModeDesc: \"Explore ideas freely\",\n      taskModeName: \"Task\",\n      taskModeDesc: \"Step-by-step action plan\",\n      newChat: \"New chat\",\n      newTask: \"New task\",\n      recentChats: \"Recent chats\",\n      recentTasks: \"Recent tasks\",\n      searchChats: \"Search chats\",\n      searchTasks: \"Search tasks\",\n      emptyChats: \"Your conversations will appear here.\",\n      emptyTasks: \"Your task sessions will appear here.\",\n      emptySearch: \"No matching conversations.\",\n      homeModeChat: \"CHATDOG · CHAT\",\n      homeModeTask: \"CHATDOG · TASK\",\n      greetingChat: \"Hello, \",\n      greetingTask: \"Ready, \",\n      subtitleChat: \"What would you like to start with today?\",\n      subtitleTask: \"Describe your goal and ChatDOG will break it into clear steps.\",\n      composerHintChat: \"Ask ChatDOG anything\",\n      composerHintTask: \"Share your goal for step-by-step help\",\n      promptChat: \"Ask ChatDOG anything…\",\n      promptTask: \"Describe a task you want to complete…\",\n      thinkingChat: \"Thinking\",\n      thinkingTask: \"Planning steps\",\n      waitingChat: \"Waiting for AI reply…\",\n      waitingTask: \"Preparing task steps…\",\n      retryBtn: \"Try again\",\n      retryStatus: \"No reply received. You can try again.\",\n      deleteConfirm: \"Permanently delete this conversation?\",\n      deleteAria: \"Delete conversation\",\n      pwTitle: \"Change password\",\n      pwOld: \"Current password\",\n      pwNext: \"New password\",\n      pwConfirm: \"Confirm new password\",\n      pwSave: \"Update password\",\n      pwCancel: \"Cancel\",\n      pwSuccess: \"Password updated. Other sessions have been signed out.\",\n      pwInvalidOld: \"The current password is incorrect.\",\n      pwSignedOut: \"Please sign in first.\",\n      pwError: \"Password could not be changed. Please try again later.\",\n      resetTitle: \"Forgot / Reset password\",\n      resetDesc: \"ChatDOG doesn't use email. Submit a reset request to an administrator, then use the one-time 30-minute reset code to choose a new password.\",\n      resetTabRequest: \"Request reset\",\n      resetTabRedeem: \"I have a code\",\n      resetNoteLabel: \"Verification note (optional)\",\n      resetNotePlaceholder: \"Your name or how the admin can verify your identity\",\n      resetSubmitReq: \"Send request to admin\",\n      resetSending: \"Processing…\",\n      resetReqSent: \"Reset request submitted! Contact an administrator to verify your identity and receive a 30-minute one-time reset code.\",\n      resetCodeLabel: \"One-time reset code\",\n      resetCodePlaceholder: \"e.g. ABCD-EFGH-2345\",\n      resetApplyBtn: \"Reset password & sign in\",\n      resetInvalidCode: \"Invalid or expired username or reset code.\",\n      resetClose: \"Close\"\n    },\n    ja: {\n      language: \"言語\",\n      selectLanguage: \"言語を選択\",\n      accountTag: \"CHATDOG アカウント\",\n      sideBadge: \"アカウント · クラウド同期\",\n      sideSubtitle: \"ログインまたは ChatDOG アカウントを作成。メールは不要です。\",\n      signIn: \"ログイン\",\n      createAccount: \"アカウント作成\",\n      signInTitle: \"ログイン\",\n      createTitle: \"アカウントを作成\",\n      signInIntro: \"ChatDOG ワークスペースにログインしてください。\",\n      createIntro: \"ユーザー名とパスワードを選んで ChatDOG に参加しましょう。\",\n      username: \"ユーザー名\",\n      usernamePlaceholder: \"3〜24文字（英数字、_、-）\",\n      password: \"パスワード\",\n      passwordHint: \"（8文字以上）\",\n      passwordPlaceholderLogin: \"パスワードを入力\",\n      passwordPlaceholderCreate: \"パスワードを作成\",\n      confirmPassword: \"パスワードを確認\",\n      show: \"表示\",\n      hide: \"非表示\",\n      adminCodeLabel: \"管理者確認用パスワード\",\n      adminCodePlaceholder: \"管理者ログイン時のみ入力\",\n      signingIn: \"ログイン中…\",\n      creating: \"作成中…\",\n      accountNote: \"ChatDOG は Cloudflare にアカウントと会話を安全に同期します。\",\n      forgot: \"パスワードをお忘れですか？\",\n      forgotHelp: \"アカウントへのアクセスについては管理者に連絡してください。メールによる自動復旧は現在利用できません。\",\n      errMissingFields: \"ユーザー名とパスワードを入力してください。\",\n      errInvalidUsername: \"ユーザー名は3〜24文字の英数字、_、-で入力してください。\",\n      errInvalidPassword: \"パスワードは8〜1024文字で入力してください。\",\n      errPasswordMismatch: \"パスワードが一致しません。\",\n      errInvalidCredentials: \"ユーザー名またはパスワードが正しくありません。\",\n      errAccountNotFound: \"アカウントが見つかりません。先に作成してください。\",\n      errUsernameExists: \"そのユーザー名はすでに使われています。\",\n      errAccountDisabled: \"このアカウントは現在無効です。管理者に連絡してください。\",\n      errAdminCode: \"管理者確認用パスワードが正しくありません。\",\n      errRateLimited: \"リクエストが多すぎます。しばらくしてから再試行してください。\",\n      errGeneric: \"AI が混み合っています。しばらくしてからお試しください。\",\n      errOffline: \"オフラインのようです。接続を確認して再試行してください。\",\n      errSaveWarning: \"回答を受信しましたが、クラウド保存に一時的に失敗しました。\",\n      signedOutNotice: \"ログアウトしました。アカウントと履歴は Cloudflare に安全に保存されています。\",\n      upgradePrefix: \"このアカウントはパスワードの更新が必要です。\",\n      upgradeLink: \"今すぐ更新\",\n      upgradeSuffix: \"\",\n      roleAdmin: \"管理者\",\n      roleMember: \"会員\",\n      adminPortal: \"管理画面\",\n      security: \"セキュリティ\",\n      signOut: \"ログアウト\",\n      cloudBadge: \"クラウド同期\",\n      idleStatus: \"クラウド同期 · AI 準備完了\",\n      workspaceNote: \"アカウントと会話履歴は Cloudflare に保存されます。機密情報の入力はお控えください\",\n      chatModeName: \"チャット\",\n      chatModeDesc: \"自由にアイデアを話す\",\n      taskModeName: \"タスク\",\n      taskModeDesc: \"手順ごとに目標を達成\",\n      newChat: \"新しいチャット\",\n      newTask: \"新しいタスク\",\n      recentChats: \"最近のチャット\",\n      recentTasks: \"最近のタスク\",\n      searchChats: \"チャットを検索\",\n      searchTasks: \"タスクを検索\",\n      emptyChats: \"ここに会話履歴が表示されます。\",\n      emptyTasks: \"ここにタスク履歴が表示されます。\",\n      emptySearch: \"該当する履歴がありません。\",\n      homeModeChat: \"CHATDOG · チャット\",\n      homeModeTask: \"CHATDOG · タスク\",\n      greetingChat: \"こんにちは、\",\n      greetingTask: \"準備OK、\",\n      subtitleChat: \"今日は何から始めましょうか？\",\n      subtitleTask: \"目標を書くと、ChatDOG が手順を整理します。\",\n      composerHintChat: \"ChatDOG に何でも聞いてください\",\n      composerHintTask: \"目標を入力すると手順ごとに支援します\",\n      promptChat: \"ChatDOG に何でも聞いてください…\",\n      promptTask: \"達成したいタスクを入力…\",\n      thinkingChat: \"考え中\",\n      thinkingTask: \"手順を整理中\",\n      waitingChat: \"AI の応答を待っています…\",\n      waitingTask: \"タスク手順を整理しています…\",\n      retryBtn: \"もう一度試す\",\n      retryStatus: \"応答を受信できませんでした。再試行できます。\",\n      deleteConfirm: \"この会話を完全に削除しますか？\",\n      deleteAria: \"会話を削除\",\n      pwTitle: \"パスワードを変更\",\n      pwOld: \"現在のパスワード\",\n      pwNext: \"新しいパスワード\",\n      pwConfirm: \"新しいパスワードを確認\",\n      pwSave: \"パスワードを更新\",\n      pwCancel: \"キャンセル\",\n      pwSuccess: \"パスワードを更新しました。他のセッションからログアウトしました。\",\n      pwInvalidOld: \"現在のパスワードが正しくありません。\",\n      pwSignedOut: \"先にログインしてください。\",\n      pwError: \"パスワードを変更できませんでした。後でもう一度お試しください。\",\n      resetTitle: \"パスワードの再設定\",\n      resetDesc: \"ChatDOG はメール不要です。管理者に再設定を申請し、30分間有効なワンタイムコードを受け取って新しいパスワードを設定してください。\",\n      resetTabRequest: \"再設定を申請\",\n      resetTabRedeem: \"コードを入力\",\n      resetNoteLabel: \"本人確認メモ（任意）\",\n      resetNotePlaceholder: \"お名前や連絡先など、管理者が本人確認できる情報\",\n      resetSubmitReq: \"管理者に申請を送信\",\n      resetSending: \"処理中…\",\n      resetReqSent: \"申請を送信しました！管理者に本人確認の上、30分間有効なワンタイムコードを受け取ってください。\",\n      resetCodeLabel: \"ワンタイム再設定コード\",\n      resetCodePlaceholder: \"例: ABCD-EFGH-2345\",\n      resetApplyBtn: \"パスワードを再設定してログイン\",\n      resetInvalidCode: \"ユーザー名または再設定コードが無効か期限切れです。\",\n      resetClose: \"閉じる\"\n    }\n  };\n\n  let currentLanguage = \"zh-Hant\";\n  try {\n    const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY);\n    if (savedLang && UI_COPY[savedLang]) currentLanguage = savedLang;\n  } catch {}\n\n  const t = key => (UI_COPY[currentLanguage] || UI_COPY[\"zh-Hant\"])[key] || UI_COPY.en[key] || key;\n\n  // Store original English strings for landing page nodes only (never overlay/workspace!)\n  const landingAttrOriginals = new WeakMap();\n  const landingRoots = () =>\n    [q(\".announcement\"), q(\"header.nav-wrap\"), q(\"main#top\"), q(\"footer.footer\")].filter(Boolean);\n\n  function translateLandingPage(langCode) {\n    const dict = LANDING_TRANSLATIONS[langCode] || {};\n    document.documentElement.lang = langCode;\n\n    for (const root of landingRoots()) {\n      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);\n      let node;\n      while ((node = walker.nextNode())) {\n        if (node.parentElement?.closest(\"#chatdog-language-control\")) continue;\n        if (node.__origText === undefined) node.__origText = node.nodeValue;\n        const orig = node.__origText;\n        const trimmed = orig.trim();\n        if (!trimmed) continue;\n        if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {\n          const next = orig.replace(trimmed, dict[trimmed]);\n          if (node.nodeValue !== next) node.nodeValue = next;\n        } else if (node.nodeValue !== orig) {\n          node.nodeValue = orig;\n        }\n      }\n\n      qa(\"[placeholder], [aria-label], [title]\", root).forEach(el => {\n        if (el.closest(\"#chatdog-language-control\")) return;\n        if (!landingAttrOriginals.has(el)) {\n          landingAttrOriginals.set(el, {\n            placeholder: el.getAttribute(\"placeholder\"),\n            \"aria-label\": el.getAttribute(\"aria-label\"),\n            title: el.getAttribute(\"title\")\n          });\n        }\n        const origs = landingAttrOriginals.get(el);\n        for (const attr of [\"placeholder\", \"aria-label\", \"title\"]) {\n          const orig = origs[attr];\n          if (orig === null) continue;\n          const next = dict[orig.trim()] || orig;\n          if (el.getAttribute(attr) !== next) el.setAttribute(attr, next);\n        }\n      });\n    }\n\n    const langLabel = q(\"#chatdog-language-control span\");\n    if (langLabel) langLabel.textContent = t(\"language\");\n    const langSelect = q(\"#chatdog-language-control select\");\n    if (langSelect) langSelect.setAttribute(\"aria-label\", t(\"selectLanguage\"));\n  }\n\n  function mountLanguagePicker() {\n    const nav = q(\"nav[aria-label='Main navigation'], header nav, nav\");\n    if (!nav || q(\"#chatdog-language-control\")) return;\n    const control = document.createElement(\"label\");\n    control.id = \"chatdog-language-control\";\n    const span = document.createElement(\"span\");\n    span.textContent = t(\"language\");\n    const select = document.createElement(\"select\");\n    select.setAttribute(\"aria-label\", t(\"selectLanguage\"));\n    for (const [value, label] of LANG_CHOICES) {\n      const option = document.createElement(\"option\");\n      option.value = value;\n      option.textContent = label;\n      select.append(option);\n    }\n    select.value = currentLanguage;\n    select.addEventListener(\"change\", () => {\n      currentLanguage = UI_COPY[select.value] ? select.value : \"zh-Hant\";\n      try {\n        localStorage.setItem(LANGUAGE_STORAGE_KEY, currentLanguage);\n      } catch {}\n      applyAllTranslations();\n    });\n    control.append(span, select);\n    const signInLink = qa(\"a\", nav).find(a => a.dataset.accountMode === \"signin\" || /sign in/i.test(a.textContent || \"\"));\n    if (signInLink) signInLink.before(control);\n    else nav.append(control);\n  }\n\n  // =========================================================================\n  // 3. DOM references & Compatibility Patching for legacy static HTML\n  // =========================================================================\n  const overlay = q(\"#account-overlay\");\n  const workspace = q(\"#account-workspace\");\n  const authForm = q(\"#account-form\") || overlay?.querySelector(\"form\");\n  if (!overlay || !workspace || !authForm) {\n    mountLanguagePicker();\n    translateLandingPage(currentLanguage);\n    return;\n  }\n\n  // Clean up any legacy local-demo UI remnants if running on old static HTML via Quick Edit\n  q(\"#account-reset\")?.remove();\n  qa(\"button\", overlay).forEach(btn => {\n    if ((btn.textContent || \"\").includes(\"Reset local accounts\")) btn.remove();\n  });\n  // Ensure page is never stuck with premature scroll lock on initial load\n  document.documentElement.classList.remove(\"chatdog-ui-open\");\n  document.body.classList.remove(\"chatdog-ui-open\");\n\n  const loginTab = q(\"#account-login-tab\");\n  const createTab = q(\"#account-create-tab\");\n  const closeAuthBtn = q(\"#account-close\");\n  const authTitle = q(\"#account-title\");\n  const authIntro = q(\"#account-intro\");\n  const authSubmit = q(\"#account-submit\") || authForm.querySelector('button[type=\"submit\"]');\n  const authMessage = q(\"#account-message\") || overlay.querySelector(\".account-message\");\n  const usernameInput = q(\"#admin-username\") || authForm.querySelector('input[autocomplete=\"username\"]');\n  const passwordInput = q(\"#admin-password\") || authForm.querySelectorAll('input[type=\"password\"]')[0];\n  const confirmRow = q(\"#admin-confirm-row\");\n  const confirmInput = q(\"#admin-confirm\") || authForm.querySelectorAll('input[type=\"password\"]')[1] || null;\n  const passHint = q(\"#admin-pass-hint\");\n\n  // Ensure admin code row exists\n  let adminCodeRow = q(\"#chatdog-admin-code-row\");\n  let adminCodeInput = q(\"#chatdog-admin-code\");\n  let adminCodeLabel = q(\"#chatdog-admin-code-label\");\n  if (!adminCodeRow) {\n    adminCodeRow = document.createElement(\"div\");\n    adminCodeRow.className = \"account-field\";\n    adminCodeRow.id = \"chatdog-admin-code-row\";\n    adminCodeRow.hidden = true;\n    adminCodeLabel = document.createElement(\"label\");\n    adminCodeLabel.htmlFor = \"chatdog-admin-code\";\n    adminCodeLabel.id = \"chatdog-admin-code-label\";\n    adminCodeInput = document.createElement(\"input\");\n    adminCodeInput.id = \"chatdog-admin-code\";\n    adminCodeInput.type = \"password\";\n    adminCodeInput.autocomplete = \"off\";\n    adminCodeRow.append(adminCodeLabel, adminCodeInput);\n    authSubmit?.before(adminCodeRow);\n  }\n\n  // Ensure forgot password button + help exist\n  let forgotBtn = q(\"#account-forgot-password\");\n  let forgotHelp = q(\"#account-forgot-help\");\n  if (!forgotBtn && authSubmit) {\n    forgotBtn = document.createElement(\"button\");\n    forgotBtn.type = \"button\";\n    forgotBtn.id = \"account-forgot-password\";\n    forgotBtn.className = \"account-forgot-btn\";\n    forgotBtn.setAttribute(\"aria-expanded\", \"false\");\n    forgotHelp = document.createElement(\"p\");\n    forgotHelp.id = \"account-forgot-help\";\n    forgotHelp.className = \"account-forgot-help\";\n    forgotHelp.setAttribute(\"role\", \"status\");\n    forgotHelp.hidden = true;\n    authSubmit.after(forgotBtn, forgotHelp);\n  }\n\n  // Ensure Security button exists cleanly grouped with Sign Out\n  const signoutBtn = q(\"#account-signout\");\n  let securityBtn = q(\"#account-security\");\n  if (signoutBtn && !securityBtn) {\n    const actionsWrap = document.createElement(\"span\");\n    actionsWrap.className = \"account-profile-actions\";\n    securityBtn = document.createElement(\"button\");\n    securityBtn.type = \"button\";\n    securityBtn.id = \"account-security\";\n    securityBtn.className = \"account-signout\";\n    signoutBtn.before(actionsWrap);\n    actionsWrap.append(securityBtn, signoutBtn);\n  }\n\n  // Workspace elements\n  const sidebar = q(\"#account-sidebar\");\n  const topToggle = q(\"#account-top-toggle\");\n  const sideToggle = q(\"#account-sidebar-toggle\");\n  const sidebarBackdrop = q(\"#account-sidebar-backdrop\");\n  const homeSection = q(\"#account-home\");\n  const threadSection = q(\"#account-thread\");\n  const historyList = q(\"#account-history\");\n  const searchInput = q(\"#account-search\");\n  const newChatBtn = q(\"#account-new-chat\");\n  const chatForm = q(\"#account-chat-form\");\n  const promptInput = q(\"#account-prompt\");\n  const sendBtn = q(\".account-send\", workspace);\n  const chatStatus = q(\"#account-chat-status\");\n\n  // =========================================================================\n  // 4. State\n  // =========================================================================\n  let authMode = \"login\"; // \"login\" | \"create\"\n  let currentUser = null;\n  let chatMode = workspace.dataset.mode === \"task\" ? \"task\" : \"chat\";\n  let cachedConversations = [];\n  let activeConversation = null; // { id, mode, title, messages: [{role, content, at}], createdAt, updatedAt }\n  let pendingTurn = null; // { prompt, failed, errorText }\n  let activeSend = null; // { controller, mode, convId, isNew, prompt }\n  let isSending = false;\n  let forceShowAdminField = false;\n  const modeDrafts = { chat: \"\", task: \"\" };\n\n  // =========================================================================\n  // 5. Security Dialog (Change Password)\n  // =========================================================================\n  const securityDialog = document.createElement(\"dialog\");\n  securityDialog.id = \"account-security-dialog\";\n  securityDialog.setAttribute(\"aria-labelledby\", \"account-security-title\");\n\n  const secTitle = document.createElement(\"h2\");\n  secTitle.id = \"account-security-title\";\n\n  const secForm = document.createElement(\"form\");\n  secForm.id = \"account-security-form\";\n\n  const makePwField = (id, autocomplete, minLength) => {\n    const label = document.createElement(\"label\");\n    label.htmlFor = id;\n    const caption = document.createElement(\"span\");\n    const input = document.createElement(\"input\");\n    input.id = id;\n    input.name = id;\n    input.type = \"password\";\n    input.autocomplete = autocomplete;\n    input.required = true;\n    input.maxLength = 1024;\n    if (minLength) input.minLength = minLength;\n    label.append(caption, input);\n    return { label, caption, input };\n  };\n\n  const secCurrent = makePwField(\"account-current-password\", \"current-password\", 0);\n  const secNew = makePwField(\"account-new-password\", \"new-password\", 8);\n  const secConfirm = makePwField(\"account-confirm-password\", \"new-password\", 8);\n  const secStatus = document.createElement(\"p\");\n  secStatus.id = \"account-security-status\";\n  secStatus.setAttribute(\"role\", \"status\");\n  secStatus.setAttribute(\"aria-live\", \"polite\");\n\n  const secActions = document.createElement(\"div\");\n  secActions.id = \"account-security-actions\";\n  const secCancel = document.createElement(\"button\");\n  secCancel.type = \"button\";\n  const secSave = document.createElement(\"button\");\n  secSave.type = \"submit\";\n  secActions.append(secCancel, secSave);\n\n  secForm.append(secCurrent.label, secNew.label, secConfirm.label, secStatus, secActions);\n  securityDialog.append(secTitle, secForm);\n  document.body.append(securityDialog);\n\n  // =========================================================================\n  // 5b. Admin-Assisted Forgot / Reset Password Dialog\n  // =========================================================================\n  const resetDialog = document.createElement(\"dialog\");\n  resetDialog.id = \"account-reset-dialog\";\n  resetDialog.setAttribute(\"aria-labelledby\", \"account-reset-title\");\n\n  const resetTitle = document.createElement(\"h2\");\n  resetTitle.id = \"account-reset-title\";\n\n  const resetDesc = document.createElement(\"p\");\n  resetDesc.className = \"account-reset-desc\";\n\n  const resetTabBar = document.createElement(\"div\");\n  resetTabBar.className = \"account-reset-tabs\";\n  resetTabBar.setAttribute(\"role\", \"tablist\");\n  const resetTabReq = document.createElement(\"button\");\n  resetTabReq.type = \"button\";\n  resetTabReq.className = \"account-reset-tab\";\n  resetTabReq.setAttribute(\"role\", \"tab\");\n  resetTabReq.setAttribute(\"aria-selected\", \"true\");\n  const resetTabRedeem = document.createElement(\"button\");\n  resetTabRedeem.type = \"button\";\n  resetTabRedeem.className = \"account-reset-tab\";\n  resetTabRedeem.setAttribute(\"role\", \"tab\");\n  resetTabRedeem.setAttribute(\"aria-selected\", \"false\");\n  resetTabBar.append(resetTabReq, resetTabRedeem);\n\n  // Tab 1: Submit reset request to Admin\n  const resetReqForm = document.createElement(\"form\");\n  resetReqForm.className = \"account-reset-form\";\n  resetReqForm.id = \"account-reset-request-form\";\n\n  const resetReqUserLabel = document.createElement(\"label\");\n  const resetReqUserCaption = document.createElement(\"span\");\n  const resetReqUserInput = document.createElement(\"input\");\n  resetReqUserInput.type = \"text\";\n  resetReqUserInput.autocomplete = \"username\";\n  resetReqUserInput.minLength = 3;\n  resetReqUserInput.maxLength = 24;\n  resetReqUserInput.required = true;\n  resetReqUserLabel.append(resetReqUserCaption, resetReqUserInput);\n\n  const resetNoteLabel = document.createElement(\"label\");\n  const resetNoteCaption = document.createElement(\"span\");\n  const resetNoteInput = document.createElement(\"textarea\");\n  resetNoteInput.maxLength = 200;\n  resetNoteLabel.append(resetNoteCaption, resetNoteInput);\n\n  const resetReqActions = document.createElement(\"div\");\n  resetReqActions.className = \"account-reset-actions\";\n  const resetReqClose = document.createElement(\"button\");\n  resetReqClose.type = \"button\";\n  const resetReqSubmit = document.createElement(\"button\");\n  resetReqSubmit.type = \"submit\";\n  resetReqActions.append(resetReqClose, resetReqSubmit);\n  resetReqForm.append(resetReqUserLabel, resetNoteLabel, resetReqActions);\n\n  // Tab 2: Redeem admin-issued one-time code\n  const resetRedeemForm = document.createElement(\"form\");\n  resetRedeemForm.className = \"account-reset-form\";\n  resetRedeemForm.id = \"account-reset-redeem-form\";\n  resetRedeemForm.hidden = true;\n\n  const resetRedeemUserLabel = document.createElement(\"label\");\n  const resetRedeemUserCaption = document.createElement(\"span\");\n  const resetRedeemUserInput = document.createElement(\"input\");\n  resetRedeemUserInput.type = \"text\";\n  resetRedeemUserInput.autocomplete = \"username\";\n  resetRedeemUserInput.minLength = 3;\n  resetRedeemUserInput.maxLength = 24;\n  resetRedeemUserInput.required = true;\n  resetRedeemUserLabel.append(resetRedeemUserCaption, resetRedeemUserInput);\n\n  const resetCodeLabel = document.createElement(\"label\");\n  const resetCodeCaption = document.createElement(\"span\");\n  const resetCodeInput = document.createElement(\"input\");\n  resetCodeInput.type = \"text\";\n  resetCodeInput.autocomplete = \"one-time-code\";\n  resetCodeInput.className = \"account-reset-code-input\";\n  resetCodeInput.maxLength = 24;\n  resetCodeInput.required = true;\n  resetCodeLabel.append(resetCodeCaption, resetCodeInput);\n\n  const resetNewPw = makePwField(\"account-reset-new-password\", \"new-password\", 8);\n  const resetConfirmPw = makePwField(\"account-reset-confirm-password\", \"new-password\", 8);\n\n  const resetRedeemActions = document.createElement(\"div\");\n  resetRedeemActions.className = \"account-reset-actions\";\n  const resetRedeemClose = document.createElement(\"button\");\n  resetRedeemClose.type = \"button\";\n  const resetRedeemSubmit = document.createElement(\"button\");\n  resetRedeemSubmit.type = \"submit\";\n  resetRedeemActions.append(resetRedeemClose, resetRedeemSubmit);\n  resetRedeemForm.append(\n    resetRedeemUserLabel,\n    resetCodeLabel,\n    resetNewPw.label,\n    resetConfirmPw.label,\n    resetRedeemActions\n  );\n\n  const resetStatus = document.createElement(\"p\");\n  resetStatus.id = \"account-reset-status\";\n  resetStatus.setAttribute(\"role\", \"status\");\n  resetStatus.setAttribute(\"aria-live\", \"polite\");\n\n  resetDialog.append(resetTitle, resetDesc, resetTabBar, resetReqForm, resetRedeemForm, resetStatus);\n  document.body.append(resetDialog);\n\n  function setResetTab(tab) {\n    const isRedeem = tab === \"redeem\";\n    resetTabReq.setAttribute(\"aria-selected\", String(!isRedeem));\n    resetTabRedeem.setAttribute(\"aria-selected\", String(isRedeem));\n    resetReqForm.hidden = isRedeem;\n    resetRedeemForm.hidden = !isRedeem;\n    resetStatus.textContent = \"\";\n    if (isRedeem && resetReqUserInput.value.trim() && !resetRedeemUserInput.value.trim()) {\n      resetRedeemUserInput.value = resetReqUserInput.value.trim();\n    } else if (!isRedeem && resetRedeemUserInput.value.trim() && !resetReqUserInput.value.trim()) {\n      resetReqUserInput.value = resetRedeemUserInput.value.trim();\n    }\n  }\n\n  // =========================================================================\n  // 6. API Helper\n  // =========================================================================\n  async function apiRequest(path, options = {}) {\n    const response = await fetch(path, {\n      credentials: \"same-origin\",\n      ...options,\n      headers: {\n        \"Content-Type\": \"application/json\",\n        Accept: \"application/json\",\n        ...(options.headers || {})\n      }\n    });\n    const data = await response.json().catch(() => ({}));\n    if (!response.ok) {\n      const code = data?.error?.code || \"request_failed\";\n      const err = new Error(mapServerError(code, data?.error?.message));\n      err.code = code;\n      err.status = response.status;\n      err.rawMessage = data?.error?.message || \"\";\n      throw err;\n    }\n    return data;\n  }\n\n  function mapServerError(code, fallback) {\n    const map = {\n      invalid_credentials: t(\"errInvalidCredentials\"),\n      account_not_found: t(\"errAccountNotFound\"),\n      username_exists: t(\"errUsernameExists\"),\n      account_disabled: t(\"errAccountDisabled\"),\n      admin_verification_failed: t(\"errAdminCode\"),\n      invalid_username: t(\"errInvalidUsername\"),\n      invalid_password: t(\"errInvalidPassword\"),\n      password_mismatch: t(\"errPasswordMismatch\"),\n      invalid_reset_code: t(\"resetInvalidCode\"),\n      rate_limited: t(\"errRateLimited\")\n    };\n    return map[code] || fallback || t(\"errGeneric\");\n  }\n\n  // =========================================================================\n  // 7. UI Locking & Sidebar Drawer\n  // =========================================================================\n  function setBackgroundLock(locked) {\n    document.documentElement.classList.toggle(\"chatdog-ui-open\", locked);\n    document.body.classList.toggle(\"chatdog-ui-open\", locked);\n    for (const el of qa(\".announcement,.nav-wrap,#top,.footer\")) {\n      el.inert = locked;\n    }\n    workspace.inert = false;\n  }\n\n  const narrowScreen = matchMedia(\"(max-width: 720px)\");\n  function syncSidebar() {\n    if (!sidebar) return;\n    const isDrawer = narrowScreen.matches && workspace.classList.contains(\"sidebar-open\");\n    const isVisible = narrowScreen.matches ? isDrawer : !workspace.classList.contains(\"sidebar-collapsed\");\n    sidebar.inert = !isVisible;\n    const main = q(\".account-main\", workspace);\n    if (main) main.inert = isDrawer;\n    topToggle?.setAttribute(\"aria-expanded\", String(isVisible));\n    sideToggle?.setAttribute(\"aria-expanded\", String(isVisible));\n  }\n\n  function closeDrawer(restoreFocus = false) {\n    workspace.classList.remove(\"sidebar-open\");\n    syncSidebar();\n    if (restoreFocus) topToggle?.focus({ preventScroll: true });\n  }\n\n  topToggle?.addEventListener(\"click\", () => {\n    workspace.classList.remove(\"sidebar-collapsed\");\n    if (narrowScreen.matches) workspace.classList.add(\"sidebar-open\");\n    syncSidebar();\n    requestAnimationFrame(() => sideToggle?.focus({ preventScroll: true }));\n  });\n\n  sideToggle?.addEventListener(\"click\", () => {\n    if (!narrowScreen.matches) workspace.classList.add(\"sidebar-collapsed\");\n    closeDrawer(true);\n  });\n\n  sidebarBackdrop?.addEventListener(\"click\", () => closeDrawer(true));\n  narrowScreen.addEventListener(\"change\", () => closeDrawer(false));\n  window.addEventListener(\"resize\", syncSidebar);\n  window.addEventListener(\"pageshow\", syncSidebar);\n  syncSidebar();\n\n  // =========================================================================\n  // 8. Safe DOM Markdown Renderer (zero innerHTML)\n  // =========================================================================\n  function appendInlineMarkdown(parent, text) {\n    for (const part of String(text || \"\").split(/(\\*\\*[^*\\n]+\\*\\*|`[^`\\n]+`)/g)) {\n      if (part.startsWith(\"**\") && part.endsWith(\"**\") && part.length > 4) {\n        const strong = document.createElement(\"strong\");\n        strong.textContent = part.slice(2, -2);\n        parent.append(strong);\n      } else if (part.startsWith(\"`\") && part.endsWith(\"`\") && part.length > 2) {\n        const code = document.createElement(\"code\");\n        code.textContent = part.slice(1, -1);\n        parent.append(code);\n      } else if (part) {\n        parent.append(document.createTextNode(part));\n      }\n    }\n  }\n\n  function renderMarkdownReply(source) {\n    const root = document.createElement(\"div\");\n    root.className = \"account-reply\";\n    let paragraph = null;\n    let codeBlock = null;\n    const listStack = [];\n\n    for (const line of String(source || \"\").split(/\\r?\\n/)) {\n      const trimmed = line.trim();\n      if (/^```/.test(trimmed)) {\n        if (codeBlock) {\n          codeBlock = null;\n          continue;\n        }\n        paragraph = null;\n        listStack.length = 0;\n        const pre = document.createElement(\"pre\");\n        codeBlock = document.createElement(\"code\");\n        pre.append(codeBlock);\n        root.append(pre);\n        continue;\n      }\n\n      if (codeBlock) {\n        codeBlock.append(document.createTextNode(line + \"\\n\"));\n        continue;\n      }\n\n      if (!trimmed) {\n        paragraph = null;\n        continue;\n      }\n\n      const bullet = /^(\\s*)([-*+] |\\d+[.)] )(.+)$/.exec(line);\n      if (bullet) {\n        paragraph = null;\n        const indent = bullet[1].length;\n        const listTag = /^\\d/.test(bullet[2]) ? \"ol\" : \"ul\";\n        while (listStack.length && listStack[listStack.length - 1].indent > indent) {\n          listStack.pop();\n        }\n        const top = listStack[listStack.length - 1];\n        if (top && top.indent === indent && top.type !== listTag) {\n          listStack.pop();\n        }\n        if (!listStack.length || listStack[listStack.length - 1].indent !== indent) {\n          const listEl = document.createElement(listTag);\n          if (listTag === \"ol\") listEl.start = parseInt(bullet[2], 10);\n          const parentContainer = listStack.length\n            ? listStack[listStack.length - 1].element.lastElementChild || root\n            : root;\n          parentContainer.append(listEl);\n          listStack.push({ indent, type: listTag, element: listEl });\n        }\n        const li = document.createElement(\"li\");\n        appendInlineMarkdown(li, bullet[3]);\n        if (listTag === \"ol\") li.value = parseInt(bullet[2], 10);\n        listStack[listStack.length - 1].element.append(li);\n        continue;\n      }\n\n      listStack.length = 0;\n      if (/^---+$/.test(trimmed)) {\n        root.append(document.createElement(\"hr\"));\n        paragraph = null;\n        continue;\n      }\n      if (/^#{1,6}\\s/.test(trimmed)) {\n        const heading = document.createElement(\"h3\");\n        appendInlineMarkdown(heading, trimmed.replace(/^#{1,6}\\s+/, \"\"));\n        root.append(heading);\n        paragraph = null;\n        continue;\n      }\n\n      if (!paragraph) {\n        paragraph = document.createElement(\"p\");\n        root.append(paragraph);\n      } else {\n        paragraph.append(document.createTextNode(\"\\n\"));\n      }\n      appendInlineMarkdown(paragraph, line);\n    }\n\n    return root;\n  }\n\n  // =========================================================================\n  // 9. UI Synchronization (Translations + Mode Labels)\n  // =========================================================================\n  function updateAdminFieldVisibility() {\n    if (!adminCodeRow) return;\n    const isHayden = (usernameInput?.value || \"\").trim().toLowerCase() === \"hayden\";\n    adminCodeRow.hidden = !(isHayden || forceShowAdminField);\n  }\n\n  function updateAuthModalCopy() {\n    const creating = authMode === \"create\";\n    loginTab?.setAttribute(\"aria-selected\", String(!creating));\n    createTab?.setAttribute(\"aria-selected\", String(creating));\n    if (loginTab) loginTab.textContent = t(\"signIn\");\n    if (createTab) createTab.textContent = t(\"createAccount\");\n    if (authTitle) authTitle.textContent = creating ? t(\"createTitle\") : t(\"signInTitle\");\n    if (authIntro) authIntro.textContent = creating ? t(\"createIntro\") : t(\"signInIntro\");\n    if (authSubmit && !authSubmit.disabled) {\n      authSubmit.textContent = creating ? t(\"createAccount\") : t(\"signIn\");\n    }\n    const tagEl = q(\".account-tag\", overlay);\n    if (tagEl) tagEl.textContent = t(\"accountTag\");\n    const sideBadge = q(\"#account-side-badge\") || q(\".account-side small\", overlay);\n    if (sideBadge) sideBadge.textContent = t(\"sideBadge\");\n    const sideP = q(\".account-side p\", overlay);\n    if (sideP) sideP.textContent = t(\"sideSubtitle\");\n    const noteEl = q(\"#account-note\") || q(\".account-note\", overlay);\n    if (noteEl) noteEl.textContent = t(\"accountNote\");\n\n    const userLabel = q('label[for=\"admin-username\"]', overlay);\n    if (userLabel) userLabel.textContent = t(\"username\");\n    if (usernameInput) usernameInput.placeholder = t(\"usernamePlaceholder\");\n\n    const passLabel = q('label[for=\"admin-password\"]', overlay);\n    if (passLabel && passHint) {\n      passLabel.textContent = t(\"password\") + \" \";\n      passHint.textContent = creating ? t(\"passwordHint\") : \"\";\n      passLabel.append(passHint);\n    }\n    if (passwordInput) {\n      passwordInput.autocomplete = creating ? \"new-password\" : \"current-password\";\n      passwordInput.placeholder = creating ? t(\"passwordPlaceholderCreate\") : t(\"passwordPlaceholderLogin\");\n      passwordInput.minLength = 8;\n    }\n\n    const confirmLabel = q('label[for=\"admin-confirm\"]', overlay);\n    if (confirmLabel) confirmLabel.textContent = t(\"confirmPassword\");\n    if (confirmRow) confirmRow.hidden = !creating;\n    if (confirmInput) {\n      confirmInput.required = creating;\n      confirmInput.minLength = 8;\n    }\n\n    if (adminCodeLabel) adminCodeLabel.textContent = t(\"adminCodeLabel\");\n    if (adminCodeInput) adminCodeInput.placeholder = t(\"adminCodePlaceholder\");\n\n    qa(\".account-show\", overlay).forEach(btn => {\n      const target = document.getElementById(btn.dataset.show || \"\");\n      const visible = target?.type === \"text\";\n      btn.textContent = visible ? t(\"hide\") : t(\"show\");\n    });\n\n    if (forgotBtn) forgotBtn.textContent = t(\"forgot\");\n    if (forgotHelp) forgotHelp.textContent = t(\"forgotHelp\");\n    updateAdminFieldVisibility();\n  }\n\n  function updateWorkspaceCopy() {\n    const isTask = chatMode === \"task\";\n    workspace.dataset.mode = chatMode;\n    workspace.lang = currentLanguage;\n\n    const setText = (selector, text) => {\n      const el = q(selector);\n      if (el) el.textContent = text;\n    };\n\n    const chatModeBtn = q('[data-chat-mode=\"chat\"]', workspace);\n    const taskModeBtn = q('[data-chat-mode=\"task\"]', workspace);\n    if (chatModeBtn) {\n      const b = q(\"b\", chatModeBtn);\n      const small = q(\"small\", chatModeBtn);\n      if (b) b.textContent = t(\"chatModeName\");\n      if (small) small.textContent = t(\"chatModeDesc\");\n    }\n    if (taskModeBtn) {\n      const b = q(\"b\", taskModeBtn);\n      const small = q(\"small\", taskModeBtn);\n      if (b) b.textContent = t(\"taskModeName\");\n      if (small) small.textContent = t(\"taskModeDesc\");\n    }\n\n    qa(\"[data-chat-mode]\", workspace).forEach(btn => {\n      const active = btn.dataset.chatMode === chatMode;\n      btn.classList.toggle(\"active\", active);\n      btn.setAttribute(\"aria-pressed\", String(active));\n      btn.disabled = false;\n    });\n\n    setText(\"#account-mode-title\", isTask ? t(\"taskModeName\") : t(\"chatModeName\"));\n    setText(\"#account-new-chat-label\", isTask ? t(\"newTask\") : t(\"newChat\"));\n    setText(\"#account-side-label\", isTask ? t(\"recentTasks\") : t(\"recentChats\"));\n    setText(\"#account-home-mode\", isTask ? t(\"homeModeTask\") : t(\"homeModeChat\"));\n    setText(\"#account-greeting-prefix\", isTask ? t(\"greetingTask\") : t(\"greetingChat\"));\n    setText(\"#account-home-subtitle\", isTask ? t(\"subtitleTask\") : t(\"subtitleChat\"));\n    setText(\"#account-composer-mode\", isTask ? t(\"taskModeName\") : t(\"chatModeName\"));\n    setText(\"#account-composer-hint\", isTask ? t(\"composerHintTask\") : t(\"composerHintChat\"));\n    setText(\"#account-cloud-badge-text\", t(\"cloudBadge\"));\n    setText(\"#account-sidebar-footer-note\", t(\"idleStatus\"));\n    setText(\"#account-workspace-note\", t(\"workspaceNote\"));\n\n    // Legacy static HTML badge fallback\n    const legacyBadge = q(\".account-local-badge\", workspace);\n    if (legacyBadge && !q(\"#account-cloud-badge-text\", legacyBadge)) {\n      legacyBadge.replaceChildren(document.createElement(\"i\"), document.createTextNode(t(\"cloudBadge\")));\n    }\n    const legacyFooterNote = q(\".account-sidebar-bottom > p\", workspace);\n    if (legacyFooterNote) legacyFooterNote.textContent = t(\"idleStatus\");\n    const legacyWsNote = q(\".account-workspace-note\", workspace);\n    if (legacyWsNote) legacyWsNote.textContent = t(\"workspaceNote\");\n\n    if (searchInput) {\n      const sp = isTask ? t(\"searchTasks\") : t(\"searchChats\");\n      searchInput.placeholder = sp;\n      searchInput.setAttribute(\"aria-label\", sp);\n    }\n    if (promptInput) {\n      promptInput.placeholder = isTask ? t(\"promptTask\") : t(\"promptChat\");\n    }\n    if (sendBtn) {\n      sendBtn.setAttribute(\"aria-label\", isTask ? t(\"taskModeName\") : t(\"chatModeName\"));\n    }\n    if (securityBtn) securityBtn.textContent = t(\"security\");\n    if (signoutBtn) signoutBtn.textContent = t(\"signOut\");\n    const adminLink = q(\"#chatdog-admin-link\");\n    if (adminLink) adminLink.textContent = t(\"adminPortal\");\n    if (currentUser) {\n      setText(\"#account-role-label\", currentUser.role === \"admin\" ? t(\"roleAdmin\") : t(\"roleMember\"));\n    }\n    if (!isSending && chatStatus) {\n      chatStatus.textContent = t(\"idleStatus\");\n    }\n\n    // Security dialog labels\n    secTitle.textContent = t(\"pwTitle\");\n    secCurrent.caption.textContent = t(\"pwOld\");\n    secNew.caption.textContent = t(\"pwNext\");\n    secConfirm.caption.textContent = t(\"pwConfirm\");\n    secCancel.textContent = t(\"pwCancel\");\n    secSave.textContent = t(\"pwSave\");\n\n    // Forgot / Reset password dialog labels\n    resetTitle.textContent = t(\"resetTitle\");\n    resetDesc.textContent = t(\"resetDesc\");\n    resetTabReq.textContent = t(\"resetTabRequest\");\n    resetTabRedeem.textContent = t(\"resetTabRedeem\");\n    resetReqUserCaption.textContent = t(\"username\");\n    resetReqUserInput.placeholder = t(\"usernamePlaceholder\");\n    resetNoteCaption.textContent = t(\"resetNoteLabel\");\n    resetNoteInput.placeholder = t(\"resetNotePlaceholder\");\n    resetReqClose.textContent = t(\"resetClose\");\n    if (!resetReqSubmit.disabled) resetReqSubmit.textContent = t(\"resetSubmitReq\");\n    resetRedeemUserCaption.textContent = t(\"username\");\n    resetRedeemUserInput.placeholder = t(\"usernamePlaceholder\");\n    resetCodeCaption.textContent = t(\"resetCodeLabel\");\n    resetCodeInput.placeholder = t(\"resetCodePlaceholder\");\n    resetNewPw.caption.textContent = t(\"pwNext\");\n    resetConfirmPw.caption.textContent = t(\"pwConfirm\");\n    resetRedeemClose.textContent = t(\"resetClose\");\n    if (!resetRedeemSubmit.disabled) resetRedeemSubmit.textContent = t(\"resetApplyBtn\");\n  }\n\n  function applyAllTranslations() {\n    translateLandingPage(currentLanguage);\n    updateAuthModalCopy();\n    updateWorkspaceCopy();\n    if (currentUser) renderHistoryList();\n  }\n\n  // =========================================================================\n  // 10. Auth Flow & Legacy localStorage History Migration\n  // =========================================================================\n  function setAuthMessage(text, code = \"\") {\n    if (!authMessage) return;\n    authMessage.replaceChildren();\n    if (code === \"password_upgrade_required\" || String(text || \"\").includes(\"/api/auth/upgrade\")) {\n      const link = document.createElement(\"a\");\n      link.href = \"/api/auth/upgrade\";\n      link.textContent = t(\"upgradeLink\");\n      link.style.color = \"inherit\";\n      link.style.textDecoration = \"underline\";\n      link.style.fontWeight = \"700\";\n      authMessage.append(\n        document.createTextNode(t(\"upgradePrefix\")),\n        link,\n        document.createTextNode(t(\"upgradeSuffix\"))\n      );\n      return;\n    }\n    authMessage.textContent = String(text || \"\");\n  }\n\n  function setAuthMode(nextMode, notice = \"\") {\n    authMode = nextMode === \"create\" ? \"create\" : \"login\";\n    forceShowAdminField = false;\n    if (usernameInput) usernameInput.value = \"\";\n    if (passwordInput) passwordInput.value = \"\";\n    if (confirmInput) confirmInput.value = \"\";\n    if (adminCodeInput) adminCodeInput.value = \"\";\n    if (forgotHelp) forgotHelp.hidden = true;\n    forgotBtn?.setAttribute(\"aria-expanded\", \"false\");\n    setAuthMessage(notice);\n    updateAuthModalCopy();\n  }\n\n  function openAuthOverlay(nextMode = \"login\", notice = \"\") {\n    setBackgroundLock(true);\n    overlay.hidden = false;\n    workspace.hidden = true;\n    setAuthMode(nextMode, notice);\n    setTimeout(() => usernameInput?.focus(), 30);\n  }\n\n  function closeAuthOverlay() {\n    overlay.hidden = true;\n    if (!currentUser) {\n      workspace.hidden = true;\n      setBackgroundLock(false);\n    }\n  }\n\n  function collectLegacyLocalHistory(username) {\n    const needle = String(username || \"\").toLowerCase();\n    const entries = [];\n    try {\n      for (const key of Object.keys(localStorage)) {\n        if (!/history/i.test(key) || !key.toLowerCase().includes(needle)) continue;\n        try {\n          entries.push({ key, value: JSON.parse(localStorage.getItem(key) || \"null\") });\n        } catch {}\n      }\n    } catch {}\n    return entries;\n  }\n\n  function clearLegacyLocalHistory(username) {\n    const needle = String(username || \"\").toLowerCase();\n    try {\n      for (const key of Object.keys(localStorage)) {\n        if (/history/i.test(key) && key.toLowerCase().includes(needle)) {\n          localStorage.removeItem(key);\n        }\n        if (/account/i.test(key)) {\n          try {\n            const value = JSON.parse(localStorage.getItem(key) || \"null\");\n            if (Array.isArray(value) && value.some(item => item?.username?.toLowerCase() === needle)) {\n              const kept = value.filter(item => item?.username?.toLowerCase() !== needle);\n              if (kept.length) localStorage.setItem(key, JSON.stringify(kept));\n              else localStorage.removeItem(key);\n            }\n          } catch {}\n        }\n      }\n    } catch {}\n  }\n\n  async function migrateLegacyHistoryIfAny(user) {\n    const legacyData = collectLegacyLocalHistory(user.username);\n    if (!legacyData.length) return;\n    try {\n      await apiRequest(\"/api/auth/import-history\", {\n        method: \"POST\",\n        body: JSON.stringify({ legacyData })\n      });\n      clearLegacyLocalHistory(user.username);\n    } catch {\n      // Non-fatal\n    }\n  }\n\n  // =========================================================================\n  // 11. Workspace Thread & History Rendering (FIXES P0 #account-thread hidden!)\n  // =========================================================================\n  function formatDate(ts) {\n    const date = new Date(Number(ts) || Date.now());\n    return Number.isNaN(date.getTime()) ? \"\" : date.toLocaleDateString();\n  }\n\n  function isViewingActiveSend() {\n    if (!activeSend || activeSend.mode !== chatMode) return false;\n    if (activeConversation) return String(activeConversation.id) === String(activeSend.convId);\n    return Boolean(activeSend.isNew);\n  }\n\n  function setSendingState(sending) {\n    isSending = sending;\n    if (promptInput) promptInput.disabled = sending;\n    if (sendBtn) sendBtn.disabled = sending;\n    if (newChatBtn) newChatBtn.disabled = false;\n    qa(\"[data-chat-mode], .account-history-open\", workspace).forEach(btn => {\n      btn.disabled = false;\n    });\n    qa(\".account-history-delete\", workspace).forEach(btn => {\n      btn.disabled = sending && Boolean(activeSend && btn.dataset.convId === String(activeSend.convId));\n    });\n  }\n\n  function renderThread({ loading = false, animate = false, scrollToStart = false } = {}) {\n    if (!threadSection) return;\n    const savedMessages = Array.isArray(activeConversation?.messages) ? activeConversation.messages : [];\n    const showingActiveSend = isViewingActiveSend();\n    const effectivePending = showingActiveSend ? { prompt: activeSend.prompt, failed: false, errorText: \"\" } : pendingTurn;\n    const showLoading = Boolean(loading || showingActiveSend);\n    const hasContent = savedMessages.length > 0 || Boolean(effectivePending) || Boolean(activeConversation);\n\n    // P0 FIX: explicitly toggle welcome home vs conversation thread!\n    if (homeSection) homeSection.hidden = hasContent;\n    threadSection.hidden = !hasContent;\n    workspace.classList.toggle(\"has-thread\", hasContent);\n    threadSection.replaceChildren();\n\n    if (!hasContent) return;\n\n    const renderUserBubble = (text, withEnter) => {\n      const div = document.createElement(\"div\");\n      div.className = \"account-user-message\" + (withEnter ? \" message-enter\" : \"\");\n      div.textContent = text;\n      return div;\n    };\n\n    const renderAssistantBubble = (contentNode, withEnter) => {\n      const div = document.createElement(\"div\");\n      div.className = \"account-assistant-message\" + (withEnter ? \" message-enter\" : \"\");\n      const avatar = document.createElement(\"img\");\n      avatar.className = \"account-assistant-avatar\";\n      avatar.src = \"/avatar.jpg\";\n      avatar.alt = \"ChatDOG\";\n      div.append(avatar, contentNode);\n      return div;\n    };\n\n    if (!savedMessages.length && !effectivePending && activeConversation) {\n      const fallback = document.createElement(\"div\");\n      fallback.className = \"account-reply\";\n      const p = document.createElement(\"p\");\n      p.textContent = \"（呢段對話暫時未有可顯示嘅訊息內容。）\";\n      fallback.append(p);\n      threadSection.append(renderAssistantBubble(fallback, false));\n    }\n\n    savedMessages.forEach((msg, index) => {\n      const isLast = !effectivePending && index >= savedMessages.length - 2;\n      const withEnter = animate && isLast;\n      const content = typeof msg?.content === \"string\" ? msg.content : String(msg?.content ?? \"\");\n      if (msg?.role === \"user\") {\n        threadSection.append(renderUserBubble(content, withEnter));\n      } else {\n        threadSection.append(renderAssistantBubble(renderMarkdownReply(content), withEnter));\n      }\n    });\n\n    if (effectivePending) {\n      threadSection.append(renderUserBubble(effectivePending.prompt, animate));\n      if (showLoading) {\n        const thinking = document.createElement(\"span\");\n        thinking.className = \"account-thinking\";\n        thinking.textContent = chatMode === \"task\" ? t(\"thinkingTask\") : t(\"thinkingChat\");\n        const dots = document.createElement(\"span\");\n        dots.className = \"account-thinking-dots\";\n        dots.setAttribute(\"aria-hidden\", \"true\");\n        dots.append(document.createElement(\"i\"), document.createElement(\"i\"), document.createElement(\"i\"));\n        thinking.append(dots);\n        threadSection.append(renderAssistantBubble(thinking, animate));\n      } else if (effectivePending.failed) {\n        const body = renderMarkdownReply(effectivePending.errorText || t(\"errGeneric\"));\n        const retryBtn = document.createElement(\"button\");\n        retryBtn.type = \"button\";\n        retryBtn.className = \"account-retry\";\n        retryBtn.textContent = t(\"retryBtn\");\n        retryBtn.addEventListener(\"click\", () => {\n          if (pendingTurn?.prompt) sendChatMessage(pendingTurn.prompt, true);\n        });\n        body.append(retryBtn);\n        threadSection.append(renderAssistantBubble(body, false));\n      }\n    }\n\n    if (scrollToStart) {\n      threadSection.scrollTop = 0;\n    } else {\n      threadSection.scrollTop = threadSection.scrollHeight;\n    }\n  }\n\n  function syncActiveHistorySelection() {\n    if (!historyList) return;\n    const activeId = activeConversation?.id ? String(activeConversation.id) : \"\";\n    qa(\".account-history-open\", historyList).forEach(btn => {\n      if (activeId && btn.dataset.convId === activeId) {\n        btn.setAttribute(\"aria-current\", \"true\");\n      } else {\n        btn.removeAttribute(\"aria-current\");\n      }\n    });\n  }\n\n  function openConversationById(convId) {\n    const item = cachedConversations.find(c => String(c.id) === String(convId));\n    if (!item) return;\n    activeConversation = {\n      ...item,\n      messages: Array.isArray(item.messages) ? item.messages.slice() : []\n    };\n    pendingTurn = null;\n    const viewingSend = isViewingActiveSend();\n    if (chatStatus) {\n      chatStatus.textContent = viewingSend\n        ? activeSend.mode === \"task\"\n          ? t(\"waitingTask\")\n          : t(\"waitingChat\")\n        : t(\"idleStatus\");\n    }\n    renderThread({ loading: viewingSend, scrollToStart: true });\n    syncActiveHistorySelection();\n    closeDrawer(false);\n  }\n\n  async function deleteConversationById(convId, triggerBtn) {\n    if (activeSend && String(activeSend.convId) === String(convId)) return;\n    if (!window.confirm(t(\"deleteConfirm\"))) return;\n    if (triggerBtn) triggerBtn.disabled = true;\n    try {\n      await apiRequest(\"/api/conversations/\" + encodeURIComponent(convId), { method: \"DELETE\" });\n      cachedConversations = cachedConversations.filter(c => String(c.id) !== String(convId));\n      if (activeConversation && String(activeConversation.id) === String(convId)) {\n        activeConversation = null;\n        pendingTurn = null;\n        renderThread();\n      }\n      renderHistoryList();\n    } catch (error) {\n      if (chatStatus) chatStatus.textContent = error.message;\n      if (triggerBtn) triggerBtn.disabled = false;\n    }\n  }\n\n  function renderHistoryList() {\n    if (!historyList) return;\n    const prevScrollTop = historyList.scrollTop;\n    const query = (searchInput?.value || \"\").trim().toLowerCase();\n    historyList.replaceChildren();\n\n    const filtered = cachedConversations.filter(conv => {\n      if (!query) return true;\n      if ((conv.title || \"\").toLowerCase().includes(query)) return true;\n      return (conv.messages || []).some(m => String(m?.content || \"\").toLowerCase().includes(query));\n    });\n\n    if (!filtered.length) {\n      const empty = document.createElement(\"div\");\n      empty.className = \"account-empty\";\n      empty.textContent = query\n        ? t(\"emptySearch\")\n        : chatMode === \"task\"\n          ? t(\"emptyTasks\")\n          : t(\"emptyChats\");\n      historyList.append(empty);\n      return;\n    }\n\n    const fragment = document.createDocumentFragment();\n    for (const item of filtered) {\n      const itemId = String(item.id);\n      const row = document.createElement(\"div\");\n      row.className = \"account-history-row\";\n\n      const openBtn = document.createElement(\"button\");\n      openBtn.type = \"button\";\n      openBtn.className = \"account-history-open\";\n      openBtn.dataset.convId = itemId;\n      openBtn.disabled = false;\n      if (activeConversation && String(activeConversation.id) === itemId) {\n        openBtn.setAttribute(\"aria-current\", \"true\");\n      }\n      const label = document.createElement(\"span\");\n      label.textContent = \"◷　\" + (item.title || \"對話記錄\");\n      const time = document.createElement(\"small\");\n      time.textContent = formatDate(item.updatedAt);\n      openBtn.append(label, time);\n\n      const delBtn = document.createElement(\"button\");\n      delBtn.type = \"button\";\n      delBtn.className = \"account-history-delete\";\n      delBtn.dataset.convId = itemId;\n      delBtn.textContent = \"×\";\n      delBtn.disabled = Boolean(activeSend && String(activeSend.convId) === itemId);\n      delBtn.setAttribute(\"aria-label\", t(\"deleteAria\"));\n      delBtn.title = t(\"deleteAria\");\n\n      row.append(openBtn, delBtn);\n      fragment.append(row);\n    }\n    historyList.append(fragment);\n    historyList.scrollTop = prevScrollTop;\n  }\n\n  historyList?.addEventListener(\"click\", event => {\n    const target = event.target instanceof Element ? event.target : null;\n    if (!target) return;\n    const delBtn = target.closest(\".account-history-delete\");\n    if (delBtn && historyList.contains(delBtn)) {\n      event.stopPropagation();\n      const convId = delBtn.dataset.convId;\n      if (convId) deleteConversationById(convId, delBtn);\n      return;\n    }\n    const openBtn = target.closest(\".account-history-open\");\n    if (openBtn && historyList.contains(openBtn)) {\n      const convId = openBtn.dataset.convId;\n      if (convId) openConversationById(convId);\n    }\n  });\n\n  async function refreshHistory() {\n    if (!currentUser) return;\n    const requestedMode = chatMode;\n    try {\n      const data = await apiRequest(\"/api/conversations?mode=\" + encodeURIComponent(requestedMode));\n      if (requestedMode !== chatMode) return;\n      cachedConversations = Array.isArray(data.conversations) ? data.conversations : [];\n      renderHistoryList();\n    } catch (error) {\n      if (requestedMode !== chatMode) return;\n      cachedConversations = [];\n      renderHistoryList();\n      if (chatStatus) chatStatus.textContent = error.message;\n    }\n  }\n\n  function startNewConversation() {\n    activeConversation = null;\n    pendingTurn = null;\n    const viewingSend = isViewingActiveSend();\n    if (chatStatus) {\n      chatStatus.textContent = viewingSend\n        ? activeSend.mode === \"task\"\n          ? t(\"waitingTask\")\n          : t(\"waitingChat\")\n        : t(\"idleStatus\");\n    }\n    renderThread({ loading: viewingSend });\n    syncActiveHistorySelection();\n    if (promptInput) {\n      promptInput.value = \"\";\n      promptInput.style.height = \"auto\";\n      if (!matchMedia(\"(pointer: coarse)\").matches && !promptInput.disabled) promptInput.focus();\n    }\n    closeDrawer(false);\n  }\n\n  function switchChatMode(nextMode) {\n    if ((nextMode !== \"chat\" && nextMode !== \"task\") || nextMode === chatMode) return;\n    if (promptInput) modeDrafts[chatMode] = promptInput.value;\n    chatMode = nextMode;\n    activeConversation = null;\n    pendingTurn = null;\n    if (searchInput) searchInput.value = \"\";\n    if (promptInput) {\n      promptInput.value = modeDrafts[chatMode] || \"\";\n      resizePrompt();\n    }\n    updateWorkspaceCopy();\n    renderThread({ loading: isViewingActiveSend() });\n    closeDrawer(false);\n    refreshHistory();\n  }\n\n  function activateWorkspace(user) {\n    currentUser = user;\n    overlay.hidden = true;\n    workspace.hidden = false;\n    setBackgroundLock(true);\n    syncSidebar();\n\n    const setText = (selector, value) => {\n      const el = q(selector);\n      if (el) el.textContent = value;\n    };\n    const initial = user.username.slice(0, 1).toUpperCase();\n    setText(\"#account-user-label\", user.username);\n    setText(\"#account-greeting\", user.username);\n    setText(\"#account-avatar\", initial);\n    setText(\"#account-avatar-top\", initial);\n\n    const sidebarBottom = q(\".account-sidebar-bottom\");\n    let adminLink = q(\"#chatdog-admin-link\");\n    if (user.role === \"admin\") {\n      if (!adminLink && sidebarBottom) {\n        adminLink = document.createElement(\"a\");\n        adminLink.id = \"chatdog-admin-link\";\n        adminLink.className = \"account-admin-link\";\n        adminLink.href = location.pathname.startsWith(\"/api/app\") ? \"/api/admin\" : \"/admin\";\n        sidebarBottom.insertBefore(adminLink, sidebarBottom.firstChild);\n      }\n    } else if (adminLink) {\n      adminLink.remove();\n    }\n\n    activeConversation = null;\n    pendingTurn = null;\n    cachedConversations = [];\n    updateWorkspaceCopy();\n    renderThread();\n    refreshHistory();\n    workspace.scrollTop = 0;\n  }\n\n  // =========================================================================\n  // 12. Chat Request Packing & Sending\n  // =========================================================================\n  function buildChatPayloadMessages(promptText, mode, baseMessages = null) {\n    const packed = [{ role: \"user\", content: promptText }];\n    const encoder = new TextEncoder();\n    const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();\n\n    // Walk backward in complete user+assistant pairs so history ALWAYS starts on a \"user\" turn\n    for (let i = history.length - 1; i >= 1; i -= 1) {\n      if (packed.length + 2 > MAX_CONTEXT_MESSAGES) break;\n      const assistantMsg = history[i];\n      const userMsg = history[i - 1];\n      if (assistantMsg?.role === \"assistant\" && userMsg?.role === \"user\") {\n        const candidate = [\n          { role: \"user\", content: userMsg.content },\n          { role: \"assistant\", content: assistantMsg.content },\n          ...packed\n        ];\n        const size = encoder.encode(JSON.stringify({ mode, messages: candidate })).byteLength;\n        if (size > MAX_CHAT_PAYLOAD_BYTES) break;\n        packed.unshift(candidate[0], candidate[1]);\n        i -= 1;\n      }\n    }\n    return packed;\n  }\n\n  function resizePrompt() {\n    if (!promptInput) return;\n    promptInput.style.height = \"auto\";\n    promptInput.style.height = Math.min(promptInput.scrollHeight, 110) + \"px\";\n  }\n\n  async function sendChatMessage(rawText, isRetry = false) {\n    if (isSending || !currentUser || !promptInput) return;\n    const text = String(rawText || \"\").trim();\n    if (!text) return;\n    if ([...text].length > MAX_USER_CHARS) {\n      if (chatStatus) chatStatus.textContent = `每則提問唔可以多過 ${MAX_USER_CHARS} 個字。`;\n      return;\n    }\n\n    const requestMode = chatMode;\n    const isNewConv = !activeConversation;\n    const baseConversation = activeConversation\n      ? {\n          ...activeConversation,\n          messages: Array.isArray(activeConversation.messages) ? activeConversation.messages.slice() : []\n        }\n      : null;\n    const targetConvId = baseConversation?.id || crypto.randomUUID();\n\n    const controller = new AbortController();\n    const sendJob = {\n      controller,\n      mode: requestMode,\n      convId: targetConvId,\n      isNew: isNewConv,\n      prompt: text\n    };\n    activeSend = sendJob;\n    const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);\n\n    if (!isRetry) {\n      promptInput.value = \"\";\n      promptInput.style.height = \"auto\";\n      modeDrafts[requestMode] = \"\";\n    }\n\n    pendingTurn = null;\n    setSendingState(true);\n    if (chatStatus) {\n      chatStatus.textContent = requestMode === \"task\" ? t(\"waitingTask\") : t(\"waitingChat\");\n    }\n    renderThread({ loading: true, animate: true });\n\n    try {\n      const payloadMessages = buildChatPayloadMessages(text, requestMode, baseConversation?.messages || []);\n      const answer = await apiRequest(\"/api/chat\", {\n        method: \"POST\",\n        body: JSON.stringify({ mode: requestMode, messages: payloadMessages }),\n        signal: controller.signal\n      });\n\n      if (activeSend !== sendJob) return;\n      if (typeof answer.reply !== \"string\" || !answer.reply.trim()) {\n        throw new Error(t(\"errGeneric\"));\n      }\n\n      const now = Date.now();\n      const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];\n      const updatedMessages = existingMessages.concat([\n        { role: \"user\", content: text, at: now },\n        { role: \"assistant\", content: answer.reply.trim(), at: Date.now() }\n      ]);\n\n      const savedConversation = baseConversation\n        ? {\n            ...baseConversation,\n            messages: updatedMessages,\n            updatedAt: Date.now()\n          }\n        : {\n            id: targetConvId,\n            mode: requestMode,\n            title: text.slice(0, 120),\n            messages: updatedMessages,\n            createdAt: now,\n            updatedAt: Date.now()\n          };\n\n      const stillViewing = isViewingActiveSend();\n      activeSend = null;\n      if (stillViewing) {\n        activeConversation = {\n          ...savedConversation,\n          messages: savedConversation.messages.slice()\n        };\n        pendingTurn = null;\n        renderThread({ animate: true });\n      }\n\n      try {\n        await apiRequest(\"/api/conversations\", {\n          method: \"POST\",\n          body: JSON.stringify(savedConversation)\n        });\n        if (requestMode === chatMode) {\n          cachedConversations = [\n            savedConversation,\n            ...cachedConversations.filter(c => String(c.id) !== String(savedConversation.id))\n          ];\n          renderHistoryList();\n        }\n        if (chatStatus) chatStatus.textContent = t(\"idleStatus\");\n      } catch {\n        // Keep AI reply visible even if cloud save transiently fails\n        if (chatStatus) chatStatus.textContent = t(\"errSaveWarning\");\n      }\n    } catch (error) {\n      if (activeSend !== sendJob) return;\n      const stillViewing = isViewingActiveSend();\n      activeSend = null;\n      const errorText =\n        navigator.onLine === false\n          ? t(\"errOffline\")\n          : error?.name === \"AbortError\"\n            ? t(\"errGeneric\")\n            : error?.message || t(\"errGeneric\");\n      if (stillViewing) {\n        pendingTurn = { prompt: text, failed: true, errorText };\n        renderThread({ animate: false });\n        if (chatStatus) chatStatus.textContent = t(\"retryStatus\");\n      }\n    } finally {\n      clearTimeout(timer);\n      if (activeSend === sendJob) {\n        activeSend = null;\n      }\n      if (!activeSend) {\n        setSendingState(false);\n        if (!matchMedia(\"(pointer: coarse)\").matches && !promptInput.disabled) {\n          promptInput.focus({ preventScroll: true });\n        }\n      }\n    }\n  }\n\n  // =========================================================================\n  // 13. Event Listeners\n  // =========================================================================\n  qa(\"[data-account-mode]\").forEach(link => {\n    link.addEventListener(\"click\", event => {\n      event.preventDefault();\n      openAuthOverlay(link.dataset.accountMode === \"create\" ? \"create\" : \"login\");\n    });\n  });\n\n  q(\".account-side a[href='#top']\", overlay)?.addEventListener(\"click\", () => {\n    closeAuthOverlay();\n  });\n\n  loginTab?.addEventListener(\"click\", () => setAuthMode(\"login\"));\n  createTab?.addEventListener(\"click\", () => setAuthMode(\"create\"));\n  closeAuthBtn?.addEventListener(\"click\", closeAuthOverlay);\n  overlay.addEventListener(\"click\", event => {\n    if (event.target === overlay) closeAuthOverlay();\n  });\n\n  document.addEventListener(\"keydown\", event => {\n    if (event.key === \"Escape\") {\n      if (!overlay.hidden && !resetDialog.open) closeAuthOverlay();\n      else if (workspace.classList.contains(\"sidebar-open\")) closeDrawer(true);\n    }\n  });\n\n  qa(\".account-show\", overlay).forEach(btn => {\n    btn.addEventListener(\"click\", () => {\n      const target = document.getElementById(btn.dataset.show || \"\");\n      if (!target) return;\n      const show = target.type === \"password\";\n      target.type = show ? \"text\" : \"password\";\n      btn.textContent = show ? t(\"hide\") : t(\"show\");\n      btn.setAttribute(\"aria-pressed\", String(show));\n    });\n  });\n\n  usernameInput?.addEventListener(\"input\", updateAdminFieldVisibility);\n\n  forgotBtn?.addEventListener(\"click\", () => {\n    resetReqForm.reset();\n    resetRedeemForm.reset();\n    const typedUsername = (usernameInput?.value || \"\").trim();\n    if (typedUsername) {\n      resetReqUserInput.value = typedUsername;\n      resetRedeemUserInput.value = typedUsername;\n    }\n    setResetTab(\"request\");\n    resetDialog.showModal();\n    resetReqUserInput.focus();\n  });\n\n  resetTabReq.addEventListener(\"click\", () => setResetTab(\"request\"));\n  resetTabRedeem.addEventListener(\"click\", () => setResetTab(\"redeem\"));\n  resetReqClose.addEventListener(\"click\", () => resetDialog.close());\n  resetRedeemClose.addEventListener(\"click\", () => resetDialog.close());\n\n  resetReqForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    resetStatus.textContent = \"\";\n    const uname = resetReqUserInput.value.trim();\n    if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {\n      resetStatus.textContent = t(\"errInvalidUsername\");\n      return;\n    }\n    resetReqSubmit.disabled = true;\n    resetReqSubmit.textContent = t(\"resetSending\");\n    try {\n      await apiRequest(\"/api/auth/reset-requests\", {\n        method: \"POST\",\n        body: JSON.stringify({ username: uname, note: resetNoteInput.value.trim() })\n      });\n      resetNoteInput.value = \"\";\n      resetRedeemUserInput.value = uname;\n      resetStatus.textContent = t(\"resetReqSent\");\n    } catch (error) {\n      resetStatus.textContent = error?.message || t(\"errGeneric\");\n    } finally {\n      resetReqSubmit.disabled = false;\n      resetReqSubmit.textContent = t(\"resetSubmitReq\");\n    }\n  });\n\n  resetRedeemForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    resetStatus.textContent = \"\";\n    const uname = resetRedeemUserInput.value.trim();\n    const code = resetCodeInput.value.trim();\n    const nextPw = resetNewPw.input.value;\n    const confirmPw = resetConfirmPw.input.value;\n    if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {\n      resetStatus.textContent = t(\"errInvalidUsername\");\n      return;\n    }\n    if (!code) {\n      resetStatus.textContent = t(\"resetInvalidCode\");\n      return;\n    }\n    if ([...nextPw].length < 8 || nextPw.length > 1024) {\n      resetStatus.textContent = t(\"errInvalidPassword\");\n      return;\n    }\n    if (nextPw !== confirmPw) {\n      resetStatus.textContent = t(\"errPasswordMismatch\");\n      return;\n    }\n    resetRedeemSubmit.disabled = true;\n    resetRedeemSubmit.textContent = t(\"resetSending\");\n    try {\n      const result = await apiRequest(\"/api/auth/reset-password\", {\n        method: \"POST\",\n        body: JSON.stringify({\n          username: uname,\n          resetCode: code,\n          newPassword: nextPw,\n          confirmPassword: confirmPw\n        })\n      });\n      resetRedeemForm.reset();\n      resetDialog.close();\n      await migrateLegacyHistoryIfAny(result.user);\n      activateWorkspace(result.user);\n    } catch (error) {\n      resetStatus.textContent = error?.message || t(\"resetInvalidCode\");\n    } finally {\n      resetRedeemSubmit.disabled = false;\n      resetRedeemSubmit.textContent = t(\"resetApplyBtn\");\n    }\n  });\n\n  authForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    setAuthMessage(\"\");\n    const username = (usernameInput?.value || \"\").trim();\n    const password = passwordInput?.value || \"\";\n    const confirmPassword = confirmInput?.value || \"\";\n    const adminCode = adminCodeInput?.value || \"\";\n\n    if (!username || !password) {\n      setAuthMessage(t(\"errMissingFields\"));\n      return;\n    }\n    if (!/^[A-Za-z0-9_-]{3,24}$/.test(username)) {\n      setAuthMessage(t(\"errInvalidUsername\"));\n      return;\n    }\n    if ([...password].length < 8 || password.length > 1024) {\n      setAuthMessage(t(\"errInvalidPassword\"));\n      return;\n    }\n    const isCreate = authMode === \"create\";\n    if (isCreate && password !== confirmPassword) {\n      setAuthMessage(t(\"errPasswordMismatch\"));\n      return;\n    }\n\n    if (authSubmit) {\n      authSubmit.disabled = true;\n      authSubmit.textContent = isCreate ? t(\"creating\") : t(\"signingIn\");\n    }\n\n    try {\n      const result = await apiRequest(isCreate ? \"/api/auth/register\" : \"/api/auth/login\", {\n        method: \"POST\",\n        body: JSON.stringify({ username, password, adminCode })\n      });\n      await migrateLegacyHistoryIfAny(result.user);\n      activateWorkspace(result.user);\n    } catch (error) {\n      if (error?.code === \"admin_verification_failed\" || error?.code === \"admin_setup_required\") {\n        forceShowAdminField = true;\n        updateAdminFieldVisibility();\n      }\n      setAuthMessage(error?.message || t(\"errGeneric\"), error?.code || \"\");\n    } finally {\n      if (authSubmit) {\n        authSubmit.disabled = false;\n        authSubmit.textContent = isCreate ? t(\"createAccount\") : t(\"signIn\");\n      }\n      if (passwordInput) passwordInput.value = \"\";\n      if (confirmInput) confirmInput.value = \"\";\n      if (adminCodeInput) adminCodeInput.value = \"\";\n    }\n  });\n\n  // Security / Change password modal\n  securityBtn?.addEventListener(\"click\", () => {\n    secStatus.textContent = \"\";\n    secForm.reset();\n    securityDialog.showModal();\n    secCurrent.input.focus();\n  });\n\n  secCancel.addEventListener(\"click\", () => securityDialog.close());\n\n  secForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    secStatus.textContent = \"\";\n    const oldPw = secCurrent.input.value;\n    const newPw = secNew.input.value;\n    const confirmPw = secConfirm.input.value;\n\n    if ([...newPw].length < 8 || newPw.length > 1024) {\n      secStatus.textContent = t(\"errInvalidPassword\");\n      return;\n    }\n    if (newPw !== confirmPw) {\n      secStatus.textContent = t(\"errPasswordMismatch\");\n      return;\n    }\n\n    secSave.disabled = true;\n    try {\n      await apiRequest(\"/api/auth/change-password\", {\n        method: \"POST\",\n        body: JSON.stringify({\n          currentPassword: oldPw,\n          newPassword: newPw,\n          confirmPassword: confirmPw\n        })\n      });\n      secForm.reset();\n      secStatus.textContent = t(\"pwSuccess\");\n    } catch (error) {\n      const codeMap = {\n        invalid_current_password: t(\"pwInvalidOld\"),\n        invalid_password: t(\"errInvalidPassword\"),\n        password_mismatch: t(\"errPasswordMismatch\"),\n        not_signed_in: t(\"pwSignedOut\")\n      };\n      secStatus.textContent = codeMap[error?.code] || t(\"pwError\");\n    } finally {\n      secSave.disabled = false;\n    }\n  });\n\n  // Workspace controls\n  qa(\"[data-chat-mode]\", workspace).forEach(btn => {\n    btn.addEventListener(\"click\", () => switchChatMode(btn.dataset.chatMode));\n  });\n\n  newChatBtn?.addEventListener(\"click\", startNewConversation);\n\n  // Instant client-side search (zero network requests per keystroke!)\n  searchInput?.addEventListener(\"input\", renderHistoryList);\n\n  // Sign out (keeps background inert while login overlay stays open!)\n  signoutBtn?.addEventListener(\"click\", async () => {\n    if (activeSend) {\n      activeSend.controller.abort();\n      activeSend = null;\n      setSendingState(false);\n    }\n    await apiRequest(\"/api/auth/logout\", { method: \"POST\", body: \"{}\" }).catch(() => {});\n    currentUser = null;\n    activeConversation = null;\n    pendingTurn = null;\n    cachedConversations = [];\n    closeDrawer(false);\n    openAuthOverlay(\"login\", t(\"signedOutNotice\"));\n  });\n\n  // Composer submit & IME-safe Enter handling\n  chatForm?.addEventListener(\"submit\", event => {\n    event.preventDefault();\n    sendChatMessage(promptInput ? promptInput.value : \"\");\n  });\n\n  let isImeComposing = false;\n  promptInput?.addEventListener(\"compositionstart\", () => {\n    isImeComposing = true;\n  });\n  promptInput?.addEventListener(\"compositionend\", () => {\n    isImeComposing = false;\n  });\n  promptInput?.addEventListener(\"input\", resizePrompt);\n  promptInput?.addEventListener(\"keydown\", event => {\n    if (\n      event.key !== \"Enter\" ||\n      event.shiftKey ||\n      isImeComposing ||\n      event.isComposing ||\n      event.keyCode === 229\n    ) {\n      return;\n    }\n    event.preventDefault();\n    if (!event.repeat) {\n      if (chatForm?.requestSubmit) chatForm.requestSubmit();\n      else sendChatMessage(promptInput.value);\n    }\n  });\n\n  // =========================================================================\n  // 14. Boot\n  // =========================================================================\n  mountLanguagePicker();\n  applyAllTranslations();\n\n  async function boot() {\n    try {\n      const data = await apiRequest(\"/api/auth/me\");\n      if (data?.user) {\n        await migrateLegacyHistoryIfAny(data.user);\n        activateWorkspace(data.user);\n        return;\n      }\n    } catch {\n      // Signed out — landing page remains scrollable and interactive!\n    }\n    if (location.hash === \"#account\") {\n      openAuthOverlay(\"login\");\n    }\n  }\n\n  boot();\n})();\n";
+const EMBEDDED_APP_JS = "(() => {\n  if (window.__chatdogAppV2) return;\n  window.__chatdogAppV2 = true;\n\n  const LANGUAGE_STORAGE_KEY = \"chatdog-intro-language\";\n  const CHAT_TIMEOUT_MS = 90000;\n  const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;\n  const MAX_CONTEXT_MESSAGES = 20;\n  const MAX_USER_CHARS = 800;\n\n  const q = (selector, root = document) => root.querySelector(selector);\n  const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));\n\n  // Ensure v2 styles exist even if running inside legacy static HTML via Quick Edit\n  if (!document.getElementById(\"chatdog-v2-ui\")) {\n    const style = document.createElement(\"style\");\n    style.id = \"chatdog-v2-ui\";\n    style.textContent =\n      \"#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}\" +\n      \"#chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line,#444);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}\" +\n      \"@media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}\" +\n      \".account-profile-actions{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}\" +\n      \".account-profile-actions .account-signout{margin-left:0}\" +\n      \".account-admin-link{display:block;margin:0 5px 8px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}\" +\n      \".account-admin-link:hover{background:#1b1e25}\" +\n      \"@media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}\" +\n      \".account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}\" +\n      \".account-main{grid-template-columns:minmax(0,1fr);z-index:1}\" +\n      \".account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;-webkit-overflow-scrolling:touch}\" +\n      \".account-history-row{display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto}\" +\n      \".account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;touch-action:manipulation}\" +\n      \".account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}\" +\n      \".account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}\" +\n      \".account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}\" +\n      \"@media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}\" +\n      \".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}\" +\n      \"@media(prefers-color-scheme:light){.account-reply pre{background:#e9eee6;color:#202820;border:1px solid #d4ddd1}.account-reply hr{border-top-color:#d4ddd1}}\" +\n      \".account-message{font-size:12px;line-height:1.45}\" +\n      \"@media(prefers-color-scheme:dark){.account-message{color:#b8df9e}}\" +\n      \".account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}\" +\n      \".account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}\" +\n      \"@media(pointer:coarse),(max-width:720px){.composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input{font-size:16px!important}}\" +\n      \".account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}\" +\n      \"@media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}\" +\n      \"#account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}\" +\n      \"#account-security-dialog::backdrop{background:#0008}\" +\n      \"#account-security-dialog h2{margin:0 0 14px;font-size:20px}\" +\n      \"#account-security-form{display:grid;gap:12px}\" +\n      \"#account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}\" +\n      \"#account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}\" +\n      \"#account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}\" +\n      \"#account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}\" +\n      \"#account-security-actions button[type=\\\"submit\\\"]{background:#243c93;border-color:#243c93;color:#fff}\" +\n      \"#account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}\" +\n      \"#account-reset-dialog{color-scheme:light dark;width:min(92vw,460px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0006}\" +\n      \"#account-reset-dialog::backdrop{background:#0008}\" +\n      \"#account-reset-dialog h2{margin:0 0 8px;font-size:20px}\" +\n      \".account-reset-desc{margin:0 0 14px;font-size:13px;opacity:.78;line-height:1.55}\" +\n      \".account-reset-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 16px;border-radius:10px;background:color-mix(in srgb,CanvasText 8%,transparent)}\" +\n      \".account-reset-tab{border:0;border-radius:8px;padding:9px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;opacity:.75}\" +\n      \".account-reset-tab[aria-selected=\\\"true\\\"]{background:Canvas;opacity:1;box-shadow:0 1px 4px #0002}\" +\n      \".account-reset-form{display:grid;gap:12px}\" +\n      \".account-reset-form label{display:grid;gap:6px;font:inherit;font-size:13px;font-weight:600}\" +\n      \".account-reset-form input,.account-reset-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit;font-weight:400}\" +\n      \".account-reset-form textarea{min-height:70px;resize:vertical}\" +\n      \".account-reset-code-input{font-family:var(--mono),monospace!important;letter-spacing:.08em;text-transform:uppercase}\" +\n      \".account-reset-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}\" +\n      \".account-reset-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}\" +\n      \".account-reset-actions button[type=\\\"submit\\\"]{background:#243c93;border-color:#243c93;color:#fff}\" +\n      \".account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}\" +\n      \"#account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}\" +\n      \".nav-wrap{position:relative}\" +\n      \".menu{cursor:pointer;border-radius:8px;transition:background .2s ease}\" +\n      \".menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}\" +\n      \".menu:focus-visible{outline:2px solid var(--lime);outline-offset:2px}\" +\n      \".menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\" +\n      \".nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}\" +\n      \".nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}\" +\n      \"@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .34s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .36s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>*{opacity:1;transform:translateY(0)}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}\" +\n      \"@media(max-width:650px) and (prefers-color-scheme:dark){.nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}}\" +\n      \"@media(prefers-reduced-motion:reduce){.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}}\";\n    document.head.append(style);\n  }\n\n  // =========================================================================\n  // 1. Landing page preview widget + mobile menu (safe against double-binding)\n  // =========================================================================\n  (function initLandingDemo() {\n    const output = q(\".reply-text\");\n    const field = q(\"#prompt\");\n    const composerForm = q(\".composer\");\n    const menu = q(\".menu\");\n    if (composerForm && !composerForm.dataset.chatdogDemoBound) {\n      composerForm.dataset.chatdogDemoBound = \"1\";\n      const replies = [\n        \"I like that starting point. Let’s make the tricky part smaller: what’s one piece you already understand? We can build from there.\",\n        \"Fresh angles are fun. Try flipping the question around: what would make this idea more surprising, more useful, or more you? Pick one and we’ll explore it.\",\n        \"That’s a good thing to wonder about. We can break it into smaller questions, map the options, or follow the most interesting thread. Where should we start?\"\n      ];\n      let turn = 0;\n      const respond = text => {\n        if (!text.trim() || !output || !field) return;\n        output.textContent = \"“\" + text.trim() + \"” — \" + replies[turn % replies.length];\n        turn += 1;\n        field.value = \"\";\n        field.style.height = \"auto\";\n        output.closest(\".reply\")?.scrollIntoView({ behavior: \"smooth\", block: \"nearest\" });\n      };\n      qa(\".prompt-card\").forEach(btn => btn.addEventListener(\"click\", () => respond(btn.dataset.prompt || \"\")));\n      const demoLinks = qa(\".demo .side-link\");\n      if (demoLinks.length >= 2) {\n        demoLinks[0].addEventListener(\"click\", event => {\n          event.preventDefault();\n          demoLinks.forEach((link, idx) => link.classList.toggle(\"active\", idx === 0));\n          if (output) {\n            output.textContent =\n              currentLanguage === \"en\"\n                ? \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\"\n                : currentLanguage === \"ja\"\n                  ? \"いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。\"\n                  : \"好問題是很好的起點。點選上方提示，或者直接登入工作區開始真正對話。\";\n          }\n        });\n        demoLinks[1].addEventListener(\"click\", event => {\n          event.preventDefault();\n          demoLinks.forEach((link, idx) => link.classList.toggle(\"active\", idx === 1));\n          if (output) {\n            output.textContent =\n              currentLanguage === \"en\"\n                ? \"This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace.\"\n                : currentLanguage === \"ja\"\n                  ? \"こちらはプレビューです。ログインするとワークスペースで保存済みの会話履歴を開けます。\"\n                  : \"這裡是首頁互動預覽；登入帳戶後即可在工作區左側「最近對話」查看及重開所有雲端紀錄。\";\n          }\n        });\n      }\n      composerForm.addEventListener(\"submit\", event => {\n        event.preventDefault();\n        respond(field ? field.value : \"\");\n      });\n      if (field) {\n        field.addEventListener(\"input\", () => {\n          field.style.height = \"auto\";\n          field.style.height = Math.min(field.scrollHeight, 95) + \"px\";\n        });\n      }\n    }\n    if (menu && !menu.dataset.chatdogMenuBound) {\n      menu.dataset.chatdogMenuBound = \"1\";\n      const navWrap = q(\".nav-wrap\");\n      const setNavOpen = open => {\n        menu.setAttribute(\"aria-expanded\", String(open));\n        menu.setAttribute(\"aria-label\", open ? \"Close navigation\" : \"Open navigation\");\n        navWrap?.classList.toggle(\"open\", open);\n      };\n      menu.addEventListener(\"click\", () => {\n        setNavOpen(menu.getAttribute(\"aria-expanded\") !== \"true\");\n      });\n      qa(\".links a\").forEach(link => {\n        link.addEventListener(\"click\", () => setNavOpen(false));\n      });\n      document.addEventListener(\"click\", event => {\n        if (!navWrap?.classList.contains(\"open\")) return;\n        if (event.target instanceof Node && !navWrap.contains(event.target)) {\n          setNavOpen(false);\n        }\n      });\n      document.addEventListener(\"keydown\", event => {\n        if (event.key === \"Escape\" && navWrap?.classList.contains(\"open\")) {\n          setNavOpen(false);\n          menu.focus();\n        }\n      });\n    }\n  })();\n\n  // =========================================================================\n  // 2. Internationalization (4 languages, strictly scoped to chrome — never chats)\n  // =========================================================================\n  const LANG_CHOICES = [\n    [\"zh-Hant\", \"繁體中文\"],\n    [\"zh-Hans\", \"简体中文\"],\n    [\"en\", \"English\"],\n    [\"ja\", \"日本語\"]\n  ];\n\n  const LANDING_TRANSLATIONS = {\n    en: {},\n    \"zh-Hant\": {\n      \"A new kind of AI is taking shape\": \"一種全新的 AI 正在成形\",\n      \"Meet the idea ↗\": \"看看理念 ↗\",\n      \"The product\": \"產品\",\n      \"Our approach\": \"我們的理念\",\n      \"About\": \"關於\",\n      \"Sign in\": \"登入\",\n      \"Create account\": \"建立帳戶\",\n      \"HUMAN IDEAS, MEET VC\": \"人類創意，遇上 VC\",\n      \"Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.\": \"認識 ChatDOG——陪你理清想法、創作新事物，繼續向前的 AI 夥伴。\",\n      \"Meet your new sidekick\": \"認識你的新夥伴\",\n      \"See what we believe\": \"看看我們的信念\",\n      \"Made for curious minds\": \"為好奇的心靈而設\",\n      \"A good idea\": \"好點子\",\n      \"likes\": \"值得\",\n      \"company.\": \"有人同行。\",\n      \"Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.\": \"從「我有個問題」到「看看我做到了甚麼」，中間有很多探索空間。ChatDOG 陪你走過每一步。\",\n      \"YOUR SPACE\": \"你的空間\",\n      \"Curious by nature\": \"天生好奇\",\n      \"PREVIEW\": \"預覽\",\n      \"Hey there, curious human.\": \"你好呀，好奇的你。\",\n      \"What’s on your mind?\": \"你在想甚麼？\",\n      \"Pick a starting point, or bring your own big idea.\": \"選個起點，或者帶上你的好點子。\",\n      \"Make it make sense\": \"把事情講清楚\",\n      \"Turn a tricky topic into a clear explanation\": \"把難題變成清楚易懂的解說\",\n      \"Find a fresh angle\": \"換個新角度\",\n      \"Get unstuck and explore a new direction\": \"走出卡關，探索新方向\",\n      \"A NOTE FROM CHATDOG\": \"CHATDOG 的話\",\n      \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\": \"好問題是很好的起點。點選上方提示，看看接下來會有甚麼發現。\",\n      \"Write a message for ChatDOG\": \"寫訊息給 ChatDOG\",\n      \"Ask anything. Start anywhere.\": \"想問甚麼都可以，從任何地方開始。\",\n      \"A demo of the idea · sample replies only\": \"理念示範 · 僅供參考的回覆\",\n      \"Send message\": \"傳送訊息\",\n      \"A first look at the ChatDOG experience. Sample responses are illustrative.\": \"初探 ChatDOG 體驗。示範回覆僅供參考。\",\n      \"THE WAY WE SEE IT\": \"我們的想法\",\n      \"Make room\": \"留一點空間\",\n      \"for wonder.\": \"給好奇。\",\n      \"01 — STAY CURIOUS\": \"01 — 保持好奇\",\n      \"The best conversations leave you with more good questions than you came in with.\": \"好的對話，會讓你帶走更多值得探索的問題。\",\n      \"Clarity is\": \"清晰\",\n      \"a kindness.\": \"也是一種體貼。\",\n      \"02 — KEEP IT CLEAR\": \"02 — 清楚表達\",\n      \"Useful ideas should feel easy to understand, easy to shape, and yours to take forward.\": \"有用的想法應該容易理解、容易塑造，也能由你帶着向前。\",\n      \"Trust comes\": \"信任\",\n      \"first.\": \"優先。\",\n      \"03 — BUILD WITH CARE\": \"03 — 用心打造\",\n      \"Thoughtful AI starts with thoughtful choices about how it helps and who it helps.\": \"貼心的 AI，始於謹慎思考它如何幫忙、以及幫助誰。\",\n      \"SMALL TEAM. BIG QUESTIONS.\": \"小小團隊，大大問題。\",\n      \"We’re building\": \"我們正在打造\",\n      \"a friendlier kind\": \"更友善的\",\n      \"of\": \"AI\",\n      \"intelligence.\": \"智能。\",\n      \"ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.\": \"ChatDOG 是一個初步構想，探索 AI 如何融入日常：有能力、充滿好奇，也真正實用。我們才剛起步。\",\n      \"Back to the beginning ↗\": \"返回頂部 ↗\",\n      \"THERE’S A LOT TO THINK ABOUT\": \"還有很多值得思考\",\n      \"Let’s see where\": \"看看你的想法\",\n      \"your mind\": \"會帶你到\",\n      \"goes.\": \"哪裏。\",\n      \"Try the little demo\": \"試試小示範\",\n      \"Good company for good ideas.\": \"陪好點子同行。\",\n      \"An early-stage concept · © ChatDOG 2026\": \"早期概念 · © ChatDOG 2026\"\n    },\n    \"zh-Hans\": {\n      \"A new kind of AI is taking shape\": \"一种全新的 AI 正在成形\",\n      \"Meet the idea ↗\": \"了解理念 ↗\",\n      \"The product\": \"产品\",\n      \"Our approach\": \"我们的理念\",\n      \"About\": \"关于\",\n      \"Sign in\": \"登录\",\n      \"Create account\": \"创建账户\",\n      \"HUMAN IDEAS, MEET VC\": \"人类创意，遇见 VC\",\n      \"Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.\": \"认识 ChatDOG——陪你理清想法、创作新事物并继续前进的 AI 伙伴。\",\n      \"Meet your new sidekick\": \"认识你的新伙伴\",\n      \"See what we believe\": \"看看我们的理念\",\n      \"Made for curious minds\": \"为好奇的心灵而设\",\n      \"A good idea\": \"好点子\",\n      \"likes\": \"值得\",\n      \"company.\": \"有人同行。\",\n      \"Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.\": \"从“我有个问题”到“看看我做到了什么”，中间有很多探索空间。ChatDOG 陪你走过每一步。\",\n      \"YOUR SPACE\": \"你的空间\",\n      \"Curious by nature\": \"天生好奇\",\n      \"PREVIEW\": \"预览\",\n      \"Hey there, curious human.\": \"你好呀，好奇的你。\",\n      \"What’s on your mind?\": \"你在想什么？\",\n      \"Pick a starting point, or bring your own big idea.\": \"选一个起点，或者带上你的好点子。\",\n      \"Make it make sense\": \"把事情讲清楚\",\n      \"Turn a tricky topic into a clear explanation\": \"把难题变成清晰易懂的解释\",\n      \"Find a fresh angle\": \"换个新角度\",\n      \"Get unstuck and explore a new direction\": \"走出卡关，探索新方向\",\n      \"A NOTE FROM CHATDOG\": \"CHATDOG 的话\",\n      \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\": \"好问题是很好的起点。点击上方提示，看看接下来会有什么发现。\",\n      \"Write a message for ChatDOG\": \"给 ChatDOG 写消息\",\n      \"Ask anything. Start anywhere.\": \"想问什么都可以，从任何地方开始。\",\n      \"A demo of the idea · sample replies only\": \"理念演示 · 回复仅供参考\",\n      \"Send message\": \"发送消息\",\n      \"A first look at the ChatDOG experience. Sample responses are illustrative.\": \"初探 ChatDOG 体验。示范回复仅供参考。\",\n      \"THE WAY WE SEE IT\": \"我们的想法\",\n      \"Make room\": \"留一点空间\",\n      \"for wonder.\": \"给好奇。\",\n      \"01 — STAY CURIOUS\": \"01 — 保持好奇\",\n      \"The best conversations leave you with more good questions than you came in with.\": \"好的对话，会让你带走更多值得探索的问题。\",\n      \"Clarity is\": \"清晰\",\n      \"a kindness.\": \"也是一种体贴。\",\n      \"02 — KEEP IT CLEAR\": \"02 — 清楚表达\",\n      \"Useful ideas should feel easy to understand, easy to shape, and yours to take forward.\": \"有用的想法应该容易理解、容易塑造，也能由你带着向前。\",\n      \"Trust comes\": \"信任\",\n      \"first.\": \"优先。\",\n      \"03 — BUILD WITH CARE\": \"03 — 用心打造\",\n      \"Thoughtful AI starts with thoughtful choices about how it helps and who it helps.\": \"贴心的 AI，始于认真思考它如何帮助人、以及帮助谁。\",\n      \"SMALL TEAM. BIG QUESTIONS.\": \"小小团队，大大问题。\",\n      \"We’re building\": \"我们正在打造\",\n      \"a friendlier kind\": \"更友善的\",\n      \"of\": \"AI\",\n      \"intelligence.\": \"智能。\",\n      \"ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.\": \"ChatDOG 是一个初步构想，探索 AI 如何融入日常：有能力、充满好奇，也真正实用。我们才刚起步。\",\n      \"Back to the beginning ↗\": \"返回顶部 ↗\",\n      \"THERE’S A LOT TO THINK ABOUT\": \"还有很多值得思考\",\n      \"Let’s see where\": \"看看你的想法\",\n      \"your mind\": \"会带你到\",\n      \"goes.\": \"哪里。\",\n      \"Try the little demo\": \"试试小演示\",\n      \"Good company for good ideas.\": \"陪好点子同行。\",\n      \"An early-stage concept · © ChatDOG 2026\": \"早期概念 · © ChatDOG 2026\"\n    },\n    ja: {\n      \"A new kind of AI is taking shape\": \"新しいかたちの AI が生まれています\",\n      \"Meet the idea ↗\": \"アイデアを見る ↗\",\n      \"The product\": \"プロダクト\",\n      \"Our approach\": \"私たちの考え方\",\n      \"About\": \"概要\",\n      \"Sign in\": \"ログイン\",\n      \"Create account\": \"アカウント作成\",\n      \"HUMAN IDEAS, MEET VC\": \"人のアイデアと VC が出会う\",\n      \"Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.\": \"ChatDOG は、考えを整理し、新しいものをつくり、前へ進むのを手伝う AI パートナーです。\",\n      \"Meet your new sidekick\": \"新しい相棒に会う\",\n      \"See what we believe\": \"私たちの大切にすること\",\n      \"Made for curious minds\": \"好奇心あふれる人のために\",\n      \"A good idea\": \"いいアイデアには\",\n      \"likes\": \"\",\n      \"company.\": \"仲間がいる。\",\n      \"Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.\": \"「質問がある」から「できたよ」まで、探求する余地はたくさんあります。ChatDOG はそのすべてに寄り添います。\",\n      \"YOUR SPACE\": \"あなたのスペース\",\n      \"Curious by nature\": \"好奇心のままに\",\n      \"PREVIEW\": \"プレビュー\",\n      \"Hey there, curious human.\": \"こんにちは、好奇心いっぱいのあなた。\",\n      \"What’s on your mind?\": \"何を考えていますか？\",\n      \"Pick a starting point, or bring your own big idea.\": \"きっかけを選ぶか、自分の大きなアイデアを持ち込んでください。\",\n      \"Make it make sense\": \"わかりやすく整理\",\n      \"Turn a tricky topic into a clear explanation\": \"難しいテーマをわかりやすく説明\",\n      \"Find a fresh angle\": \"新しい視点を見つける\",\n      \"Get unstuck and explore a new direction\": \"行き詰まりを抜け、新しい方向を探る\",\n      \"A NOTE FROM CHATDOG\": \"CHATDOG からひとこと\",\n      \"Good questions make great starting points. Tap a prompt above and let’s see where it takes us.\": \"いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。\",\n      \"Write a message for ChatDOG\": \"ChatDOG にメッセージを書く\",\n      \"Ask anything. Start anywhere.\": \"何でも聞いてください。どこからでも始められます。\",\n      \"A demo of the idea · sample replies only\": \"アイデアのデモ · 回答例のみ\",\n      \"Send message\": \"メッセージを送信\",\n      \"A first look at the ChatDOG experience. Sample responses are illustrative.\": \"ChatDOG の体験を少しご紹介します。回答例はイメージです。\",\n      \"THE WAY WE SEE IT\": \"私たちの考え\",\n      \"Make room\": \"余白をつくろう\",\n      \"for wonder.\": \"好奇心のために。\",\n      \"01 — STAY CURIOUS\": \"01 — 好奇心を大切に\",\n      \"The best conversations leave you with more good questions than you came in with.\": \"いい会話は、始める前よりも多くの問いを残してくれます。\",\n      \"Clarity is\": \"わかりやすさは\",\n      \"a kindness.\": \"思いやりです。\",\n      \"02 — KEEP IT CLEAR\": \"02 — 明快に伝える\",\n      \"Useful ideas should feel easy to understand, easy to shape, and yours to take forward.\": \"役立つアイデアは、理解しやすく、形にしやすく、自分のものとして前に進めるものです。\",\n      \"Trust comes\": \"信頼を\",\n      \"first.\": \"第一に。\",\n      \"03 — BUILD WITH CARE\": \"03 — 心を込めてつくる\",\n      \"Thoughtful AI starts with thoughtful choices about how it helps and who it helps.\": \"思いやりのある AI は、誰にどう役立てるかを慎重に考えることから始まります。\",\n      \"SMALL TEAM. BIG QUESTIONS.\": \"小さなチーム。大きな問い。\",\n      \"We’re building\": \"私たちは作っています\",\n      \"a friendlier kind\": \"もっと親しみやすい\",\n      \"of\": \"\",\n      \"intelligence.\": \"知性を。\",\n      \"ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.\": \"ChatDOG は、AI が日常でどんな存在になれるかを考える初期のアイデアです。頼もしく、好奇心があり、本当に役立つ存在を目指しています。まだ始まったばかりです。\",\n      \"Back to the beginning ↗\": \"最初に戻る ↗\",\n      \"THERE’S A LOT TO THINK ABOUT\": \"考えることはたくさんある\",\n      \"Let’s see where\": \"あなたの考えが\",\n      \"your mind\": \"どこへ向かうか\",\n      \"goes.\": \"見てみましょう。\",\n      \"Try the little demo\": \"デモを試す\",\n      \"Good company for good ideas.\": \"いいアイデアに、いい仲間を。\",\n      \"An early-stage concept · © ChatDOG 2026\": \"初期コンセプト · © ChatDOG 2026\"\n    }\n  };\n\n  const UI_COPY = {\n    \"zh-Hant\": {\n      language: \"語言\",\n      selectLanguage: \"選擇語言\",\n      accountTag: \"CHATDOG 帳戶\",\n      sideBadge: \"帳戶存取 · 雲端同步\",\n      sideSubtitle: \"登入或建立 ChatDOG 帳戶，無需電郵。\",\n      signIn: \"登入\",\n      createAccount: \"建立帳戶\",\n      signInTitle: \"登入\",\n      createTitle: \"建立你的帳戶\",\n      signInIntro: \"登入 ChatDOG 工作區。\",\n      createIntro: \"選擇用戶名稱和密碼，加入 ChatDOG。\",\n      username: \"用戶名稱\",\n      usernamePlaceholder: \"3–24 個英文字母、數字、_ 或 -\",\n      password: \"密碼\",\n      passwordHint: \"（至少 8 個字元）\",\n      passwordPlaceholderLogin: \"輸入密碼\",\n      passwordPlaceholderCreate: \"建立密碼\",\n      confirmPassword: \"確認密碼\",\n      show: \"顯示\",\n      hide: \"隱藏\",\n      adminCodeLabel: \"管理員確認密碼\",\n      adminCodePlaceholder: \"管理員專用確認密碼\",\n      signingIn: \"登入中…\",\n      creating: \"建立中…\",\n      accountNote: \"ChatDOG 會在 Cloudflare 安全同步你的帳戶及對話紀錄。\",\n      forgot: \"忘記密碼？\",\n      forgotHelp: \"請聯絡管理員協助處理帳戶存取；目前未提供自動電郵重設功能。\",\n      errMissingFields: \"請輸入用戶名和密碼。\",\n      errInvalidUsername: \"用 3–24 個英文字母、數字、底線或連字號作為用戶名。\",\n      errInvalidPassword: \"密碼至少需要 8 個字元，且不可超過 1024 個字元。\",\n      errPasswordMismatch: \"兩次輸入嘅密碼唔一致。\",\n      errInvalidCredentials: \"用戶名或密碼不正確。\",\n      errAccountNotFound: \"搵唔到呢個帳戶，請先建立帳戶。\",\n      errUsernameExists: \"呢個用戶名已經存在。\",\n      errAccountDisabled: \"呢個帳戶暫時未能使用，請聯絡管理員。\",\n      errAdminCode: \"管理員確認密碼不正確。\",\n      errRateLimited: \"操作太頻繁，請稍候再試。\",\n      errGeneric: \"AI 而家忙緊，陣間再試吓。\",\n      errOffline: \"網絡已中斷，連線後可以再試。\",\n      errSaveWarning: \"已收到 AI 回覆，但雲端儲存暫時失敗。\",\n      signedOutNotice: \"你已登出；帳戶與紀錄安全儲存在 Cloudflare。\",\n      upgradePrefix: \"此帳戶需先升級密碼，\",\n      upgradeLink: \"立即升級密碼\",\n      upgradeSuffix: \"。\",\n      roleAdmin: \"管理員\",\n      roleMember: \"會員\",\n      adminPortal: \"管理後台\",\n      security: \"安全性\",\n      signOut: \"登出\",\n      cloudBadge: \"雲端同步\",\n      idleStatus: \"雲端同步 · AI 會回覆你\",\n      workspaceNote: \"帳戶與對話紀錄安全儲存於 Cloudflare；請勿輸入極度敏感私密資料\",\n      chatModeName: \"對話\",\n      chatModeDesc: \"自由傾下想法\",\n      taskModeName: \"任務\",\n      taskModeDesc: \"分步完成目標\",\n      newChat: \"新對話\",\n      newTask: \"新任務\",\n      recentChats: \"最近對話\",\n      recentTasks: \"最近任務\",\n      searchChats: \"搜尋對話\",\n      searchTasks: \"搜尋任務\",\n      emptyChats: \"你嘅對話會顯示喺呢度。\",\n      emptyTasks: \"你嘅任務紀錄會顯示喺呢度。\",\n      emptySearch: \"找不到相關紀錄。\",\n      homeModeChat: \"CHATDOG · 對話\",\n      homeModeTask: \"CHATDOG · 任務\",\n      greetingChat: \"你好，\",\n      greetingTask: \"準備好，\",\n      subtitleChat: \"今日想由咩開始？\",\n      subtitleTask: \"寫低目標，ChatDOG 會幫你拆成清晰步驟。\",\n      composerHintChat: \"直接問 ChatDOG 任何問題\",\n      composerHintTask: \"先講目標，ChatDOG 會逐步協助\",\n      promptChat: \"問 ChatDOG 任何問題…\",\n      promptTask: \"描述一件想完成嘅事…\",\n      thinkingChat: \"諗緊\",\n      thinkingTask: \"整理步驟中\",\n      waitingChat: \"正在等候 AI 回覆…\",\n      waitingTask: \"正在整理任務步驟…\",\n      retryBtn: \"再試一次\",\n      retryStatus: \"未收到回覆，可以再試一次。\",\n      deleteConfirm: \"確定要永久刪除呢段對話嗎？\",\n      deleteAria: \"刪除對話\",\n      pwTitle: \"更改密碼\",\n      pwOld: \"舊密碼\",\n      pwNext: \"新密碼\",\n      pwConfirm: \"確認新密碼\",\n      pwSave: \"更新密碼\",\n      pwCancel: \"取消\",\n      pwSuccess: \"密碼已更新，其他登入工作階段已登出。\",\n      pwInvalidOld: \"舊密碼不正確。\",\n      pwSignedOut: \"請先登入。\",\n      pwError: \"暫時無法更改密碼，請稍後再試。\",\n      resetTitle: \"忘記密碼／重設密碼\",\n      resetDesc: \"ChatDOG 無需電郵。你可以提交重設申請俾管理員審批，取得一次性重設碼後即可自行設定新密碼。\",\n      resetTabRequest: \"提交重設申請\",\n      resetTabRedeem: \"我有重設碼\",\n      resetNoteLabel: \"身份核實備註（選填）\",\n      resetNotePlaceholder: \"例如你嘅名字、WhatsApp 或聯絡方法，方便管理員確認身份\",\n      resetSubmitReq: \"送出申請俾管理員\",\n      resetSending: \"處理中…\",\n      resetReqSent: \"已送出重設密碼申請！請聯絡管理員核實身份並領取 30 分鐘一次性重設碼。\",\n      resetCodeLabel: \"一次性重設碼\",\n      resetCodePlaceholder: \"例如 ABCD-EFGH-2345\",\n      resetApplyBtn: \"重設密碼並登入\",\n      resetInvalidCode: \"用戶名或一次性重設碼無效／已過期。\",\n      resetClose: \"關閉\",\n      errPromptTooLong: `每則提問不可超過 ${MAX_USER_CHARS} 個字。`,\n      emptyFallback: \"（此段對話暫時未有可顯示的訊息內容。）\",\n      historyFallback: \"對話記錄\",\n      wsAriaLabel: \"ChatDOG 工作區\",\n      navAriaLabel: \"選擇工作區\",\n      sidebarCloseAria: \"收合側欄\",\n      sidebarOpenAria: \"開啟側欄\",\n      promptLabelAria: \"輸入訊息\"\n    },\n    \"zh-Hans\": {\n      language: \"语言\",\n      selectLanguage: \"选择语言\",\n      accountTag: \"CHATDOG 账户\",\n      sideBadge: \"账户访问 · 云端同步\",\n      sideSubtitle: \"登录或创建 ChatDOG 账户，无需邮箱。\",\n      signIn: \"登录\",\n      createAccount: \"创建账户\",\n      signInTitle: \"登录\",\n      createTitle: \"创建你的账户\",\n      signInIntro: \"登录 ChatDOG 工作区。\",\n      createIntro: \"选择用户名和密码，加入 ChatDOG。\",\n      username: \"用户名\",\n      usernamePlaceholder: \"3–24 个英文字母、数字、_ 或 -\",\n      password: \"密码\",\n      passwordHint: \"（至少 8 个字符）\",\n      passwordPlaceholderLogin: \"输入密码\",\n      passwordPlaceholderCreate: \"创建密码\",\n      confirmPassword: \"确认密码\",\n      show: \"显示\",\n      hide: \"隐藏\",\n      adminCodeLabel: \"管理员确认密码\",\n      adminCodePlaceholder: \"管理员专用确认密码\",\n      signingIn: \"登录中…\",\n      creating: \"创建中…\",\n      accountNote: \"ChatDOG 会在 Cloudflare 安全同步你的账户和对话记录。\",\n      forgot: \"忘记密码？\",\n      forgotHelp: \"请联系管理员协助处理账户访问；目前未提供自动邮件重置功能。\",\n      errMissingFields: \"请输入用户名和密码。\",\n      errInvalidUsername: \"请使用 3–24 个英文字母、数字、下划线或连字符作为用户名。\",\n      errInvalidPassword: \"密码至少需要 8 个字符，且不可超过 1024 个字符。\",\n      errPasswordMismatch: \"两次输入的密码不一致。\",\n      errInvalidCredentials: \"用户名或密码不正确。\",\n      errAccountNotFound: \"找不到该账户，请先创建账户。\",\n      errUsernameExists: \"该用户名已存在。\",\n      errAccountDisabled: \"该账户暂时无法使用，请联系管理员。\",\n      errAdminCode: \"管理员确认密码不正确。\",\n      errRateLimited: \"操作过于频繁，请稍后再试。\",\n      errGeneric: \"AI 暂时繁忙，请稍后再试。\",\n      errOffline: \"网络已断开，连接后可以重试。\",\n      errSaveWarning: \"已收到 AI 回复，但云端保存暂时失败。\",\n      signedOutNotice: \"你已退出登录；账户与记录安全保存在 Cloudflare。\",\n      upgradePrefix: \"此账户需先升级密码，\",\n      upgradeLink: \"立即升级密码\",\n      upgradeSuffix: \"。\",\n      roleAdmin: \"管理员\",\n      roleMember: \"会员\",\n      adminPortal: \"管理后台\",\n      security: \"安全性\",\n      signOut: \"登出\",\n      cloudBadge: \"云端同步\",\n      idleStatus: \"云端同步 · AI 会回复你\",\n      workspaceNote: \"账户与对话记录安全存储于 Cloudflare；请勿输入高度敏感私密信息\",\n      chatModeName: \"对话\",\n      chatModeDesc: \"自由交流想法\",\n      taskModeName: \"任务\",\n      taskModeDesc: \"分步完成目标\",\n      newChat: \"新对话\",\n      newTask: \"新任务\",\n      recentChats: \"最近对话\",\n      recentTasks: \"最近任务\",\n      searchChats: \"搜索对话\",\n      searchTasks: \"搜索任务\",\n      emptyChats: \"你的对话会显示在这里。\",\n      emptyTasks: \"你的任务记录会显示在这里。\",\n      emptySearch: \"找不到相关记录。\",\n      homeModeChat: \"CHATDOG · 对话\",\n      homeModeTask: \"CHATDOG · 任务\",\n      greetingChat: \"你好，\",\n      greetingTask: \"准备好，\",\n      subtitleChat: \"今天想从哪里开始？\",\n      subtitleTask: \"写下目标，ChatDOG 会帮你拆成清晰步骤。\",\n      composerHintChat: \"直接向 ChatDOG 提问\",\n      composerHintTask: \"先说目标，ChatDOG 会逐步协助\",\n      promptChat: \"问 ChatDOG 任何问题…\",\n      promptTask: \"描述一件想完成的事…\",\n      thinkingChat: \"思考中\",\n      thinkingTask: \"整理步骤中\",\n      waitingChat: \"正在等待 AI 回复…\",\n      waitingTask: \"正在整理任务步骤…\",\n      retryBtn: \"重试\",\n      retryStatus: \"未收到回复，可以重试。\",\n      deleteConfirm: \"确定要永久删除这段对话吗？\",\n      deleteAria: \"删除对话\",\n      pwTitle: \"修改密码\",\n      pwOld: \"当前密码\",\n      pwNext: \"新密码\",\n      pwConfirm: \"确认新密码\",\n      pwSave: \"更新密码\",\n      pwCancel: \"取消\",\n      pwSuccess: \"密码已更新，其他登录会话已退出。\",\n      pwInvalidOld: \"当前密码不正确。\",\n      pwSignedOut: \"请先登录。\",\n      pwError: \"暂时无法修改密码，请稍后再试。\",\n      resetTitle: \"忘记密码／重置密码\",\n      resetDesc: \"ChatDOG 无需邮箱。你可以向管理员提交重置申请，获取一次性重置码后即可自行设置新密码。\",\n      resetTabRequest: \"提交重置申请\",\n      resetTabRedeem: \"我有重置码\",\n      resetNoteLabel: \"身份核实备注（选填）\",\n      resetNotePlaceholder: \"例如你的名字或联系方式，方便管理员确认身份\",\n      resetSubmitReq: \"提交申请给管理员\",\n      resetSending: \"处理中…\",\n      resetReqSent: \"已提交重置密码申请！请联系管理员核实身份并领取 30 分钟一次性重置码。\",\n      resetCodeLabel: \"一次性重置码\",\n      resetCodePlaceholder: \"例如 ABCD-EFGH-2345\",\n      resetApplyBtn: \"重置密码并登录\",\n      resetInvalidCode: \"用户名或一次性重置码无效／已过期。\",\n      resetClose: \"关闭\",\n      errPromptTooLong: `每条提问不可超过 ${MAX_USER_CHARS} 个字。`,\n      emptyFallback: \"（此段对话暂时没有可显示的消息内容。）\",\n      historyFallback: \"对话记录\",\n      wsAriaLabel: \"ChatDOG 工作区\",\n      navAriaLabel: \"选择工作区\",\n      sidebarCloseAria: \"收起侧栏\",\n      sidebarOpenAria: \"打开侧栏\",\n      promptLabelAria: \"输入消息\"\n    },\n    en: {\n      language: \"Language\",\n      selectLanguage: \"Select language\",\n      accountTag: \"CHATDOG ACCOUNT\",\n      sideBadge: \"ACCOUNT ACCESS · CLOUD SYNC\",\n      sideSubtitle: \"Sign in or create your ChatDOG account. No email needed.\",\n      signIn: \"Sign in\",\n      createAccount: \"Create account\",\n      signInTitle: \"Sign in\",\n      createTitle: \"Create your account\",\n      signInIntro: \"Sign in to your ChatDOG workspace.\",\n      createIntro: \"Choose a username and password to join ChatDOG.\",\n      username: \"Username\",\n      usernamePlaceholder: \"3–24 letters, numbers, _ or -\",\n      password: \"Password\",\n      passwordHint: \"(8 characters or more)\",\n      passwordPlaceholderLogin: \"Enter your password\",\n      passwordPlaceholderCreate: \"Create a password\",\n      confirmPassword: \"Confirm password\",\n      show: \"Show\",\n      hide: \"Hide\",\n      adminCodeLabel: \"Admin confirmation password\",\n      adminCodePlaceholder: \"Required for administrator access\",\n      signingIn: \"Signing in…\",\n      creating: \"Creating…\",\n      accountNote: \"ChatDOG syncs your account and conversations securely in Cloudflare.\",\n      forgot: \"Forgot password?\",\n      forgotHelp: \"Contact an administrator for help with account access. Automatic email recovery is not available.\",\n      errMissingFields: \"Please enter your username and password.\",\n      errInvalidUsername: \"Use 3–24 letters, numbers, underscores, or hyphens.\",\n      errInvalidPassword: \"Password must be 8–1024 characters.\",\n      errPasswordMismatch: \"Passwords do not match.\",\n      errInvalidCredentials: \"Incorrect username or password.\",\n      errAccountNotFound: \"Account not found. Please create an account first.\",\n      errUsernameExists: \"That username is already taken.\",\n      errAccountDisabled: \"This account is disabled. Please contact an administrator.\",\n      errAdminCode: \"Incorrect admin confirmation password.\",\n      errRateLimited: \"Too many requests. Please wait a moment and try again.\",\n      errGeneric: \"ChatDOG is busy right now. Please try again shortly.\",\n      errOffline: \"You appear to be offline. Reconnect and try again.\",\n      errSaveWarning: \"Reply received, but cloud save failed temporarily.\",\n      signedOutNotice: \"You have signed out. Your account and conversations remain safe in Cloudflare.\",\n      upgradePrefix: \"This account requires a password upgrade. \",\n      upgradeLink: \"Upgrade password now\",\n      upgradeSuffix: \".\",\n      roleAdmin: \"Admin\",\n      roleMember: \"Member\",\n      adminPortal: \"Admin Portal\",\n      security: \"Security\",\n      signOut: \"Sign out\",\n      cloudBadge: \"Cloud Sync\",\n      idleStatus: \"Cloud Sync · AI ready\",\n      workspaceNote: \"Account & conversations sync in Cloudflare; avoid sharing highly sensitive secrets\",\n      chatModeName: \"Chat\",\n      chatModeDesc: \"Explore ideas freely\",\n      taskModeName: \"Task\",\n      taskModeDesc: \"Step-by-step action plan\",\n      newChat: \"New chat\",\n      newTask: \"New task\",\n      recentChats: \"Recent chats\",\n      recentTasks: \"Recent tasks\",\n      searchChats: \"Search chats\",\n      searchTasks: \"Search tasks\",\n      emptyChats: \"Your conversations will appear here.\",\n      emptyTasks: \"Your task sessions will appear here.\",\n      emptySearch: \"No matching conversations.\",\n      homeModeChat: \"CHATDOG · CHAT\",\n      homeModeTask: \"CHATDOG · TASK\",\n      greetingChat: \"Hello, \",\n      greetingTask: \"Ready, \",\n      subtitleChat: \"What would you like to start with today?\",\n      subtitleTask: \"Describe your goal and ChatDOG will break it into clear steps.\",\n      composerHintChat: \"Ask ChatDOG anything\",\n      composerHintTask: \"Share your goal for step-by-step help\",\n      promptChat: \"Ask ChatDOG anything…\",\n      promptTask: \"Describe a task you want to complete…\",\n      thinkingChat: \"Thinking\",\n      thinkingTask: \"Planning steps\",\n      waitingChat: \"Waiting for AI reply…\",\n      waitingTask: \"Preparing task steps…\",\n      retryBtn: \"Try again\",\n      retryStatus: \"No reply received. You can try again.\",\n      deleteConfirm: \"Permanently delete this conversation?\",\n      deleteAria: \"Delete conversation\",\n      pwTitle: \"Change password\",\n      pwOld: \"Current password\",\n      pwNext: \"New password\",\n      pwConfirm: \"Confirm new password\",\n      pwSave: \"Update password\",\n      pwCancel: \"Cancel\",\n      pwSuccess: \"Password updated. Other sessions have been signed out.\",\n      pwInvalidOld: \"The current password is incorrect.\",\n      pwSignedOut: \"Please sign in first.\",\n      pwError: \"Password could not be changed. Please try again later.\",\n      resetTitle: \"Forgot / Reset password\",\n      resetDesc: \"ChatDOG doesn't use email. Submit a reset request to an administrator, then use the one-time 30-minute reset code to choose a new password.\",\n      resetTabRequest: \"Request reset\",\n      resetTabRedeem: \"I have a code\",\n      resetNoteLabel: \"Verification note (optional)\",\n      resetNotePlaceholder: \"Your name or how the admin can verify your identity\",\n      resetSubmitReq: \"Send request to admin\",\n      resetSending: \"Processing…\",\n      resetReqSent: \"Reset request submitted! Contact an administrator to verify your identity and receive a 30-minute one-time reset code.\",\n      resetCodeLabel: \"One-time reset code\",\n      resetCodePlaceholder: \"e.g. ABCD-EFGH-2345\",\n      resetApplyBtn: \"Reset password & sign in\",\n      resetInvalidCode: \"Invalid or expired username or reset code.\",\n      resetClose: \"Close\",\n      errPromptTooLong: `Each message cannot exceed ${MAX_USER_CHARS} characters.`,\n      emptyFallback: \"(No visible messages in this conversation yet.)\",\n      historyFallback: \"Conversation\",\n      wsAriaLabel: \"ChatDOG workspace\",\n      navAriaLabel: \"Choose workspace\",\n      sidebarCloseAria: \"Collapse sidebar\",\n      sidebarOpenAria: \"Open sidebar\",\n      promptLabelAria: \"Message input\"\n    },\n    ja: {\n      language: \"言語\",\n      selectLanguage: \"言語を選択\",\n      accountTag: \"CHATDOG アカウント\",\n      sideBadge: \"アカウント · クラウド同期\",\n      sideSubtitle: \"ログインまたは ChatDOG アカウントを作成。メールは不要です。\",\n      signIn: \"ログイン\",\n      createAccount: \"アカウント作成\",\n      signInTitle: \"ログイン\",\n      createTitle: \"アカウントを作成\",\n      signInIntro: \"ChatDOG ワークスペースにログインしてください。\",\n      createIntro: \"ユーザー名とパスワードを選んで ChatDOG に参加しましょう。\",\n      username: \"ユーザー名\",\n      usernamePlaceholder: \"3〜24文字（英数字、_、-）\",\n      password: \"パスワード\",\n      passwordHint: \"（8文字以上）\",\n      passwordPlaceholderLogin: \"パスワードを入力\",\n      passwordPlaceholderCreate: \"パスワードを作成\",\n      confirmPassword: \"パスワードを確認\",\n      show: \"表示\",\n      hide: \"非表示\",\n      adminCodeLabel: \"管理者確認用パスワード\",\n      adminCodePlaceholder: \"管理者ログイン時のみ入力\",\n      signingIn: \"ログイン中…\",\n      creating: \"作成中…\",\n      accountNote: \"ChatDOG は Cloudflare にアカウントと会話を安全に同期します。\",\n      forgot: \"パスワードをお忘れですか？\",\n      forgotHelp: \"アカウントへのアクセスについては管理者に連絡してください。メールによる自動復旧は現在利用できません。\",\n      errMissingFields: \"ユーザー名とパスワードを入力してください。\",\n      errInvalidUsername: \"ユーザー名は3〜24文字の英数字、_、-で入力してください。\",\n      errInvalidPassword: \"パスワードは8〜1024文字で入力してください。\",\n      errPasswordMismatch: \"パスワードが一致しません。\",\n      errInvalidCredentials: \"ユーザー名またはパスワードが正しくありません。\",\n      errAccountNotFound: \"アカウントが見つかりません。先に作成してください。\",\n      errUsernameExists: \"そのユーザー名はすでに使われています。\",\n      errAccountDisabled: \"このアカウントは現在無効です。管理者に連絡してください。\",\n      errAdminCode: \"管理者確認用パスワードが正しくありません。\",\n      errRateLimited: \"リクエストが多すぎます。しばらくしてから再試行してください。\",\n      errGeneric: \"AI が混み合っています。しばらくしてからお試しください。\",\n      errOffline: \"オフラインのようです。接続を確認して再試行してください。\",\n      errSaveWarning: \"回答を受信しましたが、クラウド保存に一時的に失敗しました。\",\n      signedOutNotice: \"ログアウトしました。アカウントと履歴は Cloudflare に安全に保存されています。\",\n      upgradePrefix: \"このアカウントはパスワードの更新が必要です。\",\n      upgradeLink: \"今すぐ更新\",\n      upgradeSuffix: \"\",\n      roleAdmin: \"管理者\",\n      roleMember: \"会員\",\n      adminPortal: \"管理画面\",\n      security: \"セキュリティ\",\n      signOut: \"ログアウト\",\n      cloudBadge: \"クラウド同期\",\n      idleStatus: \"クラウド同期 · AI 準備完了\",\n      workspaceNote: \"アカウントと会話履歴は Cloudflare に保存されます。機密情報の入力はお控えください\",\n      chatModeName: \"チャット\",\n      chatModeDesc: \"自由にアイデアを話す\",\n      taskModeName: \"タスク\",\n      taskModeDesc: \"手順ごとに目標を達成\",\n      newChat: \"新しいチャット\",\n      newTask: \"新しいタスク\",\n      recentChats: \"最近のチャット\",\n      recentTasks: \"最近のタスク\",\n      searchChats: \"チャットを検索\",\n      searchTasks: \"タスクを検索\",\n      emptyChats: \"ここに会話履歴が表示されます。\",\n      emptyTasks: \"ここにタスク履歴が表示されます。\",\n      emptySearch: \"該当する履歴がありません。\",\n      homeModeChat: \"CHATDOG · チャット\",\n      homeModeTask: \"CHATDOG · タスク\",\n      greetingChat: \"こんにちは、\",\n      greetingTask: \"準備OK、\",\n      subtitleChat: \"今日は何から始めましょうか？\",\n      subtitleTask: \"目標を書くと、ChatDOG が手順を整理します。\",\n      composerHintChat: \"ChatDOG に何でも聞いてください\",\n      composerHintTask: \"目標を入力すると手順ごとに支援します\",\n      promptChat: \"ChatDOG に何でも聞いてください…\",\n      promptTask: \"達成したいタスクを入力…\",\n      thinkingChat: \"考え中\",\n      thinkingTask: \"手順を整理中\",\n      waitingChat: \"AI の応答を待っています…\",\n      waitingTask: \"タスク手順を整理しています…\",\n      retryBtn: \"もう一度試す\",\n      retryStatus: \"応答を受信できませんでした。再試行できます。\",\n      deleteConfirm: \"この会話を完全に削除しますか？\",\n      deleteAria: \"会話を削除\",\n      pwTitle: \"パスワードを変更\",\n      pwOld: \"現在のパスワード\",\n      pwNext: \"新しいパスワード\",\n      pwConfirm: \"新しいパスワードを確認\",\n      pwSave: \"パスワードを更新\",\n      pwCancel: \"キャンセル\",\n      pwSuccess: \"パスワードを更新しました。他のセッションからログアウトしました。\",\n      pwInvalidOld: \"現在のパスワードが正しくありません。\",\n      pwSignedOut: \"先にログインしてください。\",\n      pwError: \"パスワードを変更できませんでした。後でもう一度お試しください。\",\n      resetTitle: \"パスワードの再設定\",\n      resetDesc: \"ChatDOG はメール不要です。管理者に再設定を申請し、30分間有効なワンタイムコードを受け取って新しいパスワードを設定してください。\",\n      resetTabRequest: \"再設定を申請\",\n      resetTabRedeem: \"コードを入力\",\n      resetNoteLabel: \"本人確認メモ（任意）\",\n      resetNotePlaceholder: \"お名前や連絡先など、管理者が本人確認できる情報\",\n      resetSubmitReq: \"管理者に申請を送信\",\n      resetSending: \"処理中…\",\n      resetReqSent: \"申請を送信しました！管理者に本人確認の上、30分間有効なワンタイムコードを受け取ってください。\",\n      resetCodeLabel: \"ワンタイム再設定コード\",\n      resetCodePlaceholder: \"例: ABCD-EFGH-2345\",\n      resetApplyBtn: \"パスワードを再設定してログイン\",\n      resetInvalidCode: \"ユーザー名または再設定コードが無効か期限切れです。\",\n      resetClose: \"閉じる\",\n      errPromptTooLong: `1回の質問は ${MAX_USER_CHARS} 文字以内にしてください。`,\n      emptyFallback: \"（表示できるメッセージがまだありません。）\",\n      historyFallback: \"会話履歴\",\n      wsAriaLabel: \"ChatDOG ワークスペース\",\n      navAriaLabel: \"ワークスペースを選択\",\n      sidebarCloseAria: \"サイドバーを閉じる\",\n      sidebarOpenAria: \"サイドバーを開く\",\n      promptLabelAria: \"メッセージ入力\"\n    }\n  };\n\n  let currentLanguage = \"zh-Hant\";\n  try {\n    const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY);\n    if (savedLang && UI_COPY[savedLang]) currentLanguage = savedLang;\n  } catch {}\n\n  const t = key => (UI_COPY[currentLanguage] || UI_COPY[\"zh-Hant\"])[key] || UI_COPY.en[key] || key;\n\n  // Store original English strings for landing page nodes only (never overlay/workspace!)\n  const landingAttrOriginals = new WeakMap();\n  const landingRoots = () =>\n    [q(\".announcement\"), q(\"header.nav-wrap\"), q(\"main#top\"), q(\"footer.footer\")].filter(Boolean);\n\n  function translateLandingPage(langCode) {\n    const dict = LANDING_TRANSLATIONS[langCode] || {};\n    document.documentElement.lang = langCode;\n\n    for (const root of landingRoots()) {\n      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);\n      let node;\n      while ((node = walker.nextNode())) {\n        if (node.parentElement?.closest(\"#chatdog-language-control\")) continue;\n        if (node.__origText === undefined) node.__origText = node.nodeValue;\n        const orig = node.__origText;\n        const trimmed = orig.trim();\n        if (!trimmed) continue;\n        if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {\n          const next = orig.replace(trimmed, dict[trimmed]);\n          if (node.nodeValue !== next) node.nodeValue = next;\n        } else if (node.nodeValue !== orig) {\n          node.nodeValue = orig;\n        }\n      }\n\n      qa(\"[placeholder], [aria-label], [title]\", root).forEach(el => {\n        if (el.closest(\"#chatdog-language-control\")) return;\n        if (!landingAttrOriginals.has(el)) {\n          landingAttrOriginals.set(el, {\n            placeholder: el.getAttribute(\"placeholder\"),\n            \"aria-label\": el.getAttribute(\"aria-label\"),\n            title: el.getAttribute(\"title\")\n          });\n        }\n        const origs = landingAttrOriginals.get(el);\n        for (const attr of [\"placeholder\", \"aria-label\", \"title\"]) {\n          const orig = origs[attr];\n          if (orig === null) continue;\n          const next = dict[orig.trim()] || orig;\n          if (el.getAttribute(attr) !== next) el.setAttribute(attr, next);\n        }\n      });\n    }\n\n    const langLabel = q(\"#chatdog-language-control span\");\n    if (langLabel) langLabel.textContent = t(\"language\");\n    const langSelect = q(\"#chatdog-language-control select\");\n    if (langSelect) langSelect.setAttribute(\"aria-label\", t(\"selectLanguage\"));\n  }\n\n  function mountLanguagePicker() {\n    const nav = q(\"nav[aria-label='Main navigation'], header nav, nav\");\n    if (!nav || q(\"#chatdog-language-control\")) return;\n    const control = document.createElement(\"label\");\n    control.id = \"chatdog-language-control\";\n    const span = document.createElement(\"span\");\n    span.textContent = t(\"language\");\n    const select = document.createElement(\"select\");\n    select.setAttribute(\"aria-label\", t(\"selectLanguage\"));\n    for (const [value, label] of LANG_CHOICES) {\n      const option = document.createElement(\"option\");\n      option.value = value;\n      option.textContent = label;\n      select.append(option);\n    }\n    select.value = currentLanguage;\n    select.addEventListener(\"change\", () => {\n      currentLanguage = UI_COPY[select.value] ? select.value : \"zh-Hant\";\n      try {\n        localStorage.setItem(LANGUAGE_STORAGE_KEY, currentLanguage);\n      } catch {}\n      applyAllTranslations();\n    });\n    control.append(span, select);\n    const signInLink = qa(\"a\", nav).find(a => a.dataset.accountMode === \"signin\" || /sign in/i.test(a.textContent || \"\"));\n    if (signInLink) signInLink.before(control);\n    else nav.append(control);\n  }\n\n  // =========================================================================\n  // 3. DOM references & Compatibility Patching for legacy static HTML\n  // =========================================================================\n  const overlay = q(\"#account-overlay\");\n  const workspace = q(\"#account-workspace\");\n  const authForm = q(\"#account-form\") || overlay?.querySelector(\"form\");\n  if (!overlay || !workspace || !authForm) {\n    mountLanguagePicker();\n    translateLandingPage(currentLanguage);\n    return;\n  }\n\n  // Clean up any legacy local-demo UI remnants if running on old static HTML via Quick Edit\n  q(\"#account-reset\")?.remove();\n  qa(\"button\", overlay).forEach(btn => {\n    if ((btn.textContent || \"\").includes(\"Reset local accounts\")) btn.remove();\n  });\n  // Ensure page is never stuck with premature scroll lock on initial load\n  document.documentElement.classList.remove(\"chatdog-ui-open\");\n  document.body.classList.remove(\"chatdog-ui-open\");\n\n  const loginTab = q(\"#account-login-tab\");\n  const createTab = q(\"#account-create-tab\");\n  const closeAuthBtn = q(\"#account-close\");\n  const authTitle = q(\"#account-title\");\n  const authIntro = q(\"#account-intro\");\n  const authSubmit = q(\"#account-submit\") || authForm.querySelector('button[type=\"submit\"]');\n  const authMessage = q(\"#account-message\") || overlay.querySelector(\".account-message\");\n  const usernameInput = q(\"#admin-username\") || authForm.querySelector('input[autocomplete=\"username\"]');\n  const passwordInput = q(\"#admin-password\") || authForm.querySelectorAll('input[type=\"password\"]')[0];\n  const confirmRow = q(\"#admin-confirm-row\");\n  const confirmInput = q(\"#admin-confirm\") || authForm.querySelectorAll('input[type=\"password\"]')[1] || null;\n  const passHint = q(\"#admin-pass-hint\");\n\n  // Ensure admin code row exists\n  let adminCodeRow = q(\"#chatdog-admin-code-row\");\n  let adminCodeInput = q(\"#chatdog-admin-code\");\n  let adminCodeLabel = q(\"#chatdog-admin-code-label\");\n  if (!adminCodeRow) {\n    adminCodeRow = document.createElement(\"div\");\n    adminCodeRow.className = \"account-field\";\n    adminCodeRow.id = \"chatdog-admin-code-row\";\n    adminCodeRow.hidden = true;\n    adminCodeLabel = document.createElement(\"label\");\n    adminCodeLabel.htmlFor = \"chatdog-admin-code\";\n    adminCodeLabel.id = \"chatdog-admin-code-label\";\n    adminCodeInput = document.createElement(\"input\");\n    adminCodeInput.id = \"chatdog-admin-code\";\n    adminCodeInput.type = \"password\";\n    adminCodeInput.autocomplete = \"off\";\n    adminCodeRow.append(adminCodeLabel, adminCodeInput);\n    authSubmit?.before(adminCodeRow);\n  }\n\n  // Ensure forgot password button + help exist\n  let forgotBtn = q(\"#account-forgot-password\");\n  let forgotHelp = q(\"#account-forgot-help\");\n  if (!forgotBtn && authSubmit) {\n    forgotBtn = document.createElement(\"button\");\n    forgotBtn.type = \"button\";\n    forgotBtn.id = \"account-forgot-password\";\n    forgotBtn.className = \"account-forgot-btn\";\n    forgotBtn.setAttribute(\"aria-expanded\", \"false\");\n    forgotHelp = document.createElement(\"p\");\n    forgotHelp.id = \"account-forgot-help\";\n    forgotHelp.className = \"account-forgot-help\";\n    forgotHelp.setAttribute(\"role\", \"status\");\n    forgotHelp.hidden = true;\n    authSubmit.after(forgotBtn, forgotHelp);\n  }\n\n  // Ensure Security button exists cleanly grouped with Sign Out\n  const signoutBtn = q(\"#account-signout\");\n  let securityBtn = q(\"#account-security\");\n  if (signoutBtn && !securityBtn) {\n    const actionsWrap = document.createElement(\"span\");\n    actionsWrap.className = \"account-profile-actions\";\n    securityBtn = document.createElement(\"button\");\n    securityBtn.type = \"button\";\n    securityBtn.id = \"account-security\";\n    securityBtn.className = \"account-signout\";\n    signoutBtn.before(actionsWrap);\n    actionsWrap.append(securityBtn, signoutBtn);\n  }\n\n  // Workspace elements\n  const sidebar = q(\"#account-sidebar\");\n  const topToggle = q(\"#account-top-toggle\");\n  const sideToggle = q(\"#account-sidebar-toggle\");\n  const sidebarBackdrop = q(\"#account-sidebar-backdrop\");\n  const homeSection = q(\"#account-home\");\n  const threadSection = q(\"#account-thread\");\n  const historyList = q(\"#account-history\");\n  const searchInput = q(\"#account-search\");\n  const newChatBtn = q(\"#account-new-chat\");\n  const chatForm = q(\"#account-chat-form\");\n  const promptInput = q(\"#account-prompt\");\n  const sendBtn = q(\".account-send\", workspace);\n  const chatStatus = q(\"#account-chat-status\");\n\n  // =========================================================================\n  // 4. State\n  // =========================================================================\n  let authMode = \"login\"; // \"login\" | \"create\"\n  let currentUser = null;\n  let chatMode = workspace.dataset.mode === \"task\" ? \"task\" : \"chat\";\n  let cachedConversations = [];\n  let activeConversation = null; // { id, mode, title, messages: [{role, content, at}], createdAt, updatedAt }\n  let pendingTurn = null; // { prompt, failed, errorText }\n  const failedTurns = new Map(); // key -> { prompt, failed: true, errorText }\n  const deletingIds = new Set();\n  let activeSend = null; // { controller, saving, mode, convId, isNew, prompt }\n  let isSending = false;\n  let forceShowAdminField = false;\n  let historyRequestSeq = 0;\n  let isAuthSubmitting = false;\n  let isResetSubmitting = false;\n  let lastFocusedBeforeOverlay = null;\n  let lastCompositionEndAt = 0;\n  const modeDrafts = { chat: \"\", task: \"\" };\n\n  function getPendingKey(mode, convId, isNew) {\n    return `${mode}:${isNew || !convId ? \"__new__\" : String(convId)}`;\n  }\n\n  function getCurrentPendingTurn() {\n    if (isViewingActiveSend()) {\n      return { prompt: activeSend.prompt, failed: false, errorText: \"\" };\n    }\n    if (pendingTurn) return pendingTurn;\n    return failedTurns.get(getPendingKey(chatMode, activeConversation?.id, !activeConversation)) || null;\n  }\n\n  function clearAllFailedTurns() {\n    failedTurns.clear();\n    pendingTurn = null;\n  }\n\n  // =========================================================================\n  // 5. Security Dialog (Change Password)\n  // =========================================================================\n  const securityDialog = document.createElement(\"dialog\");\n  securityDialog.id = \"account-security-dialog\";\n  securityDialog.setAttribute(\"aria-labelledby\", \"account-security-title\");\n\n  const secTitle = document.createElement(\"h2\");\n  secTitle.id = \"account-security-title\";\n\n  const secForm = document.createElement(\"form\");\n  secForm.id = \"account-security-form\";\n  secForm.noValidate = true;\n\n  const makePwField = (id, autocomplete, minLength) => {\n    const label = document.createElement(\"label\");\n    label.htmlFor = id;\n    const caption = document.createElement(\"span\");\n    const input = document.createElement(\"input\");\n    input.id = id;\n    input.name = id;\n    input.type = \"password\";\n    input.autocomplete = autocomplete;\n    input.required = true;\n    input.maxLength = 1024;\n    if (minLength) input.minLength = minLength;\n    label.append(caption, input);\n    return { label, caption, input };\n  };\n\n  const secCurrent = makePwField(\"account-current-password\", \"current-password\", 0);\n  const secNew = makePwField(\"account-new-password\", \"new-password\", 8);\n  const secConfirm = makePwField(\"account-confirm-password\", \"new-password\", 8);\n  const secStatus = document.createElement(\"p\");\n  secStatus.id = \"account-security-status\";\n  secStatus.setAttribute(\"role\", \"status\");\n  secStatus.setAttribute(\"aria-live\", \"polite\");\n\n  const secActions = document.createElement(\"div\");\n  secActions.id = \"account-security-actions\";\n  const secCancel = document.createElement(\"button\");\n  secCancel.type = \"button\";\n  const secSave = document.createElement(\"button\");\n  secSave.type = \"submit\";\n  secActions.append(secCancel, secSave);\n\n  secForm.append(secCurrent.label, secNew.label, secConfirm.label, secStatus, secActions);\n  securityDialog.append(secTitle, secForm);\n  document.body.append(securityDialog);\n\n  // =========================================================================\n  // 5b. Admin-Assisted Forgot / Reset Password Dialog\n  // =========================================================================\n  const resetDialog = document.createElement(\"dialog\");\n  resetDialog.id = \"account-reset-dialog\";\n  resetDialog.setAttribute(\"aria-labelledby\", \"account-reset-title\");\n\n  const resetTitle = document.createElement(\"h2\");\n  resetTitle.id = \"account-reset-title\";\n\n  const resetDesc = document.createElement(\"p\");\n  resetDesc.className = \"account-reset-desc\";\n\n  const resetTabBar = document.createElement(\"div\");\n  resetTabBar.className = \"account-reset-tabs\";\n  resetTabBar.setAttribute(\"role\", \"tablist\");\n  const resetTabReq = document.createElement(\"button\");\n  resetTabReq.type = \"button\";\n  resetTabReq.className = \"account-reset-tab\";\n  resetTabReq.setAttribute(\"role\", \"tab\");\n  resetTabReq.setAttribute(\"aria-selected\", \"true\");\n  const resetTabRedeem = document.createElement(\"button\");\n  resetTabRedeem.type = \"button\";\n  resetTabRedeem.className = \"account-reset-tab\";\n  resetTabRedeem.setAttribute(\"role\", \"tab\");\n  resetTabRedeem.setAttribute(\"aria-selected\", \"false\");\n  resetTabBar.append(resetTabReq, resetTabRedeem);\n\n  // Tab 1: Submit reset request to Admin\n  const resetReqForm = document.createElement(\"form\");\n  resetReqForm.className = \"account-reset-form\";\n  resetReqForm.id = \"account-reset-request-form\";\n  resetReqForm.noValidate = true;\n\n  const resetReqUserLabel = document.createElement(\"label\");\n  const resetReqUserCaption = document.createElement(\"span\");\n  const resetReqUserInput = document.createElement(\"input\");\n  resetReqUserInput.type = \"text\";\n  resetReqUserInput.autocomplete = \"username\";\n  resetReqUserInput.autocapitalize = \"none\";\n  resetReqUserInput.autocorrect = \"off\";\n  resetReqUserInput.spellcheck = false;\n  resetReqUserInput.minLength = 3;\n  resetReqUserInput.maxLength = 64;\n  resetReqUserInput.required = true;\n  resetReqUserLabel.append(resetReqUserCaption, resetReqUserInput);\n\n  const resetNoteLabel = document.createElement(\"label\");\n  const resetNoteCaption = document.createElement(\"span\");\n  const resetNoteInput = document.createElement(\"textarea\");\n  resetNoteInput.maxLength = 200;\n  resetNoteLabel.append(resetNoteCaption, resetNoteInput);\n\n  const resetReqActions = document.createElement(\"div\");\n  resetReqActions.className = \"account-reset-actions\";\n  const resetReqClose = document.createElement(\"button\");\n  resetReqClose.type = \"button\";\n  const resetReqSubmit = document.createElement(\"button\");\n  resetReqSubmit.type = \"submit\";\n  resetReqActions.append(resetReqClose, resetReqSubmit);\n  resetReqForm.append(resetReqUserLabel, resetNoteLabel, resetReqActions);\n\n  // Tab 2: Redeem admin-issued one-time code\n  const resetRedeemForm = document.createElement(\"form\");\n  resetRedeemForm.className = \"account-reset-form\";\n  resetRedeemForm.id = \"account-reset-redeem-form\";\n  resetRedeemForm.hidden = true;\n  resetRedeemForm.noValidate = true;\n\n  const resetRedeemUserLabel = document.createElement(\"label\");\n  const resetRedeemUserCaption = document.createElement(\"span\");\n  const resetRedeemUserInput = document.createElement(\"input\");\n  resetRedeemUserInput.type = \"text\";\n  resetRedeemUserInput.autocomplete = \"username\";\n  resetRedeemUserInput.autocapitalize = \"none\";\n  resetRedeemUserInput.autocorrect = \"off\";\n  resetRedeemUserInput.spellcheck = false;\n  resetRedeemUserInput.maxLength = 64;\n  resetRedeemUserInput.required = true;\n  resetRedeemUserLabel.append(resetRedeemUserCaption, resetRedeemUserInput);\n\n  const resetCodeLabel = document.createElement(\"label\");\n  const resetCodeCaption = document.createElement(\"span\");\n  const resetCodeInput = document.createElement(\"input\");\n  resetCodeInput.type = \"text\";\n  resetCodeInput.autocomplete = \"one-time-code\";\n  resetCodeInput.autocapitalize = \"characters\";\n  resetCodeInput.autocorrect = \"off\";\n  resetCodeInput.spellcheck = false;\n  resetCodeInput.className = \"account-reset-code-input\";\n  resetCodeInput.maxLength = 24;\n  resetCodeInput.required = true;\n  resetCodeLabel.append(resetCodeCaption, resetCodeInput);\n\n  const resetNewPw = makePwField(\"account-reset-new-password\", \"new-password\", 8);\n  const resetConfirmPw = makePwField(\"account-reset-confirm-password\", \"new-password\", 8);\n\n  const resetRedeemActions = document.createElement(\"div\");\n  resetRedeemActions.className = \"account-reset-actions\";\n  const resetRedeemClose = document.createElement(\"button\");\n  resetRedeemClose.type = \"button\";\n  const resetRedeemSubmit = document.createElement(\"button\");\n  resetRedeemSubmit.type = \"submit\";\n  resetRedeemActions.append(resetRedeemClose, resetRedeemSubmit);\n  resetRedeemForm.append(\n    resetRedeemUserLabel,\n    resetCodeLabel,\n    resetNewPw.label,\n    resetConfirmPw.label,\n    resetRedeemActions\n  );\n\n  const resetStatus = document.createElement(\"p\");\n  resetStatus.id = \"account-reset-status\";\n  resetStatus.setAttribute(\"role\", \"status\");\n  resetStatus.setAttribute(\"aria-live\", \"polite\");\n\n  resetDialog.append(resetTitle, resetDesc, resetTabBar, resetReqForm, resetRedeemForm, resetStatus);\n  document.body.append(resetDialog);\n\n  function setResetTab(tab) {\n    const isRedeem = tab === \"redeem\";\n    resetTabReq.setAttribute(\"aria-selected\", String(!isRedeem));\n    resetTabRedeem.setAttribute(\"aria-selected\", String(isRedeem));\n    resetReqForm.hidden = isRedeem;\n    resetRedeemForm.hidden = !isRedeem;\n    resetStatus.textContent = \"\";\n    if (isRedeem && resetReqUserInput.value.trim() && !resetRedeemUserInput.value.trim()) {\n      resetRedeemUserInput.value = resetReqUserInput.value.trim();\n    } else if (!isRedeem && resetRedeemUserInput.value.trim() && !resetReqUserInput.value.trim()) {\n      resetReqUserInput.value = resetRedeemUserInput.value.trim();\n    }\n  }\n\n  // =========================================================================\n  // 6. API Helper\n  // =========================================================================\n  function handleSessionExpired() {\n    if (!currentUser) return;\n    if (activeSend) {\n      activeSend.controller.abort();\n      activeSend = null;\n      setSendingState(false);\n    }\n    if (securityDialog.open) securityDialog.close();\n    if (resetDialog.open) resetDialog.close();\n    currentUser = null;\n    resetSessionWorkspaceState();\n    closeDrawer(false);\n    openAuthOverlay(\"login\", t(\"pwSignedOut\"));\n  }\n\n  async function apiRequest(path, options = {}) {\n    const { suppressSessionRedirect = false, ...fetchOptions } = options;\n    const response = await fetch(path, {\n      credentials: \"same-origin\",\n      ...fetchOptions,\n      headers: {\n        \"Content-Type\": \"application/json\",\n        Accept: \"application/json\",\n        ...(fetchOptions.headers || {})\n      }\n    });\n    const data = await response.json().catch(() => ({}));\n    if (!response.ok) {\n      const code = data?.error?.code || \"request_failed\";\n      const err = new Error(mapServerError(code, data?.error?.message));\n      err.code = code;\n      err.status = response.status;\n      err.rawMessage = data?.error?.message || \"\";\n      if (\n        !suppressSessionRedirect &&\n        (response.status === 401 || code === \"not_signed_in\") &&\n        currentUser\n      ) {\n        handleSessionExpired();\n      }\n      throw err;\n    }\n    return data;\n  }\n\n  function mapServerError(code, fallback) {\n    const map = {\n      invalid_credentials: t(\"errInvalidCredentials\"),\n      account_not_found: t(\"errAccountNotFound\"),\n      username_exists: t(\"errUsernameExists\"),\n      account_disabled: t(\"errAccountDisabled\"),\n      admin_verification_failed: t(\"errAdminCode\"),\n      invalid_username: t(\"errInvalidUsername\"),\n      invalid_password: t(\"errInvalidPassword\"),\n      password_mismatch: t(\"errPasswordMismatch\"),\n      invalid_reset_code: t(\"resetInvalidCode\"),\n      not_signed_in: t(\"pwSignedOut\"),\n      rate_limited: t(\"errRateLimited\")\n    };\n    return map[code] || fallback || t(\"errGeneric\");\n  }\n\n  // =========================================================================\n  // 7. UI Locking & Sidebar Drawer\n  // =========================================================================\n  function setBackgroundLock(locked) {\n    document.documentElement.classList.toggle(\"chatdog-ui-open\", locked);\n    document.body.classList.toggle(\"chatdog-ui-open\", locked);\n    for (const el of qa(\".announcement,.nav-wrap,#top,.footer\")) {\n      el.inert = locked;\n    }\n    workspace.inert = false;\n  }\n\n  const narrowScreen = matchMedia(\"(max-width: 720px)\");\n  function syncSidebar() {\n    if (!sidebar) return;\n    const isDrawer = narrowScreen.matches && workspace.classList.contains(\"sidebar-open\");\n    const isVisible = narrowScreen.matches ? isDrawer : !workspace.classList.contains(\"sidebar-collapsed\");\n    sidebar.inert = !isVisible;\n    const main = q(\".account-main\", workspace);\n    if (main) main.inert = isDrawer;\n    topToggle?.setAttribute(\"aria-expanded\", String(isVisible));\n    sideToggle?.setAttribute(\"aria-expanded\", String(isVisible));\n  }\n\n  function closeDrawer(restoreFocus = false) {\n    workspace.classList.remove(\"sidebar-open\");\n    syncSidebar();\n    if (restoreFocus) topToggle?.focus({ preventScroll: true });\n  }\n\n  topToggle?.addEventListener(\"click\", () => {\n    workspace.classList.remove(\"sidebar-collapsed\");\n    if (narrowScreen.matches) workspace.classList.add(\"sidebar-open\");\n    syncSidebar();\n    requestAnimationFrame(() => sideToggle?.focus({ preventScroll: true }));\n  });\n\n  sideToggle?.addEventListener(\"click\", () => {\n    if (!narrowScreen.matches) workspace.classList.add(\"sidebar-collapsed\");\n    closeDrawer(true);\n  });\n\n  sidebarBackdrop?.addEventListener(\"click\", () => closeDrawer(true));\n  narrowScreen.addEventListener(\"change\", () => closeDrawer(false));\n  window.addEventListener(\"resize\", syncSidebar);\n  window.addEventListener(\"pageshow\", syncSidebar);\n  syncSidebar();\n\n  // =========================================================================\n  // 8. Safe DOM Markdown Renderer (zero innerHTML)\n  // =========================================================================\n  function appendInlineMarkdown(parent, text) {\n    for (const part of String(text || \"\").split(/(\\*\\*[^*\\n]+\\*\\*|`[^`\\n]+`)/g)) {\n      if (part.startsWith(\"**\") && part.endsWith(\"**\") && part.length > 4) {\n        const strong = document.createElement(\"strong\");\n        strong.textContent = part.slice(2, -2);\n        parent.append(strong);\n      } else if (part.startsWith(\"`\") && part.endsWith(\"`\") && part.length > 2) {\n        const code = document.createElement(\"code\");\n        code.textContent = part.slice(1, -1);\n        parent.append(code);\n      } else if (part) {\n        parent.append(document.createTextNode(part));\n      }\n    }\n  }\n\n  function renderMarkdownReply(source) {\n    const root = document.createElement(\"div\");\n    root.className = \"account-reply\";\n    let paragraph = null;\n    let codeBlock = null;\n    const listStack = [];\n\n    for (const line of String(source || \"\").split(/\\r?\\n/)) {\n      const trimmed = line.trim();\n      if (/^```/.test(trimmed)) {\n        if (codeBlock) {\n          codeBlock = null;\n          continue;\n        }\n        paragraph = null;\n        listStack.length = 0;\n        const pre = document.createElement(\"pre\");\n        codeBlock = document.createElement(\"code\");\n        pre.append(codeBlock);\n        root.append(pre);\n        continue;\n      }\n\n      if (codeBlock) {\n        codeBlock.append(document.createTextNode(line + \"\\n\"));\n        continue;\n      }\n\n      if (!trimmed) {\n        paragraph = null;\n        continue;\n      }\n\n      const bullet = /^(\\s*)([-*+] |\\d+[.)] )(.+)$/.exec(line);\n      if (bullet) {\n        paragraph = null;\n        const indent = bullet[1].length;\n        const listTag = /^\\d/.test(bullet[2]) ? \"ol\" : \"ul\";\n        while (listStack.length && listStack[listStack.length - 1].indent > indent) {\n          listStack.pop();\n        }\n        const top = listStack[listStack.length - 1];\n        if (top && top.indent === indent && top.type !== listTag) {\n          listStack.pop();\n        }\n        if (!listStack.length || listStack[listStack.length - 1].indent !== indent) {\n          const listEl = document.createElement(listTag);\n          if (listTag === \"ol\") listEl.start = parseInt(bullet[2], 10);\n          const parentContainer = listStack.length\n            ? listStack[listStack.length - 1].element.lastElementChild || root\n            : root;\n          parentContainer.append(listEl);\n          listStack.push({ indent, type: listTag, element: listEl });\n        }\n        const li = document.createElement(\"li\");\n        appendInlineMarkdown(li, bullet[3]);\n        listStack[listStack.length - 1].element.append(li);\n        continue;\n      }\n\n      listStack.length = 0;\n      if (/^---+$/.test(trimmed)) {\n        root.append(document.createElement(\"hr\"));\n        paragraph = null;\n        continue;\n      }\n      if (/^#{1,6}\\s/.test(trimmed)) {\n        const heading = document.createElement(\"h3\");\n        appendInlineMarkdown(heading, trimmed.replace(/^#{1,6}\\s+/, \"\"));\n        root.append(heading);\n        paragraph = null;\n        continue;\n      }\n\n      if (!paragraph) {\n        paragraph = document.createElement(\"p\");\n        root.append(paragraph);\n      } else {\n        paragraph.append(document.createTextNode(\"\\n\"));\n      }\n      appendInlineMarkdown(paragraph, line);\n    }\n\n    return root;\n  }\n\n  // =========================================================================\n  // 9. UI Synchronization (Translations + Mode Labels)\n  // =========================================================================\n  function updateAdminFieldVisibility() {\n    if (!adminCodeRow) return;\n    const isHayden = (usernameInput?.value || \"\").trim().toLowerCase() === \"hayden\";\n    adminCodeRow.hidden = !(isHayden || forceShowAdminField);\n  }\n\n  function updateAuthModalCopy() {\n    const creating = authMode === \"create\";\n    loginTab?.setAttribute(\"aria-selected\", String(!creating));\n    createTab?.setAttribute(\"aria-selected\", String(creating));\n    if (loginTab) loginTab.textContent = t(\"signIn\");\n    if (createTab) createTab.textContent = t(\"createAccount\");\n    if (authTitle) authTitle.textContent = creating ? t(\"createTitle\") : t(\"signInTitle\");\n    if (authIntro) authIntro.textContent = creating ? t(\"createIntro\") : t(\"signInIntro\");\n    if (authSubmit && !authSubmit.disabled) {\n      authSubmit.textContent = creating ? t(\"createAccount\") : t(\"signIn\");\n    }\n    const tagEl = q(\".account-tag\", overlay);\n    if (tagEl) tagEl.textContent = t(\"accountTag\");\n    const sideBadge = q(\"#account-side-badge\") || q(\".account-side small\", overlay);\n    if (sideBadge) sideBadge.textContent = t(\"sideBadge\");\n    const sideP = q(\".account-side p\", overlay);\n    if (sideP) sideP.textContent = t(\"sideSubtitle\");\n    const noteEl = q(\"#account-note\") || q(\".account-note\", overlay);\n    if (noteEl) noteEl.textContent = t(\"accountNote\");\n\n    const userLabel = q('label[for=\"admin-username\"]', overlay);\n    if (userLabel) userLabel.textContent = t(\"username\");\n    if (usernameInput) usernameInput.placeholder = t(\"usernamePlaceholder\");\n\n    const passLabel = q('label[for=\"admin-password\"]', overlay);\n    if (passLabel && passHint) {\n      passLabel.textContent = t(\"password\") + \" \";\n      passHint.textContent = creating ? t(\"passwordHint\") : \"\";\n      passLabel.append(passHint);\n    }\n    if (passwordInput) {\n      passwordInput.autocomplete = creating ? \"new-password\" : \"current-password\";\n      passwordInput.placeholder = creating ? t(\"passwordPlaceholderCreate\") : t(\"passwordPlaceholderLogin\");\n      if (creating) passwordInput.minLength = 8;\n      else passwordInput.removeAttribute(\"minlength\");\n    }\n\n    const confirmLabel = q('label[for=\"admin-confirm\"]', overlay);\n    if (confirmLabel) confirmLabel.textContent = t(\"confirmPassword\");\n    if (confirmRow) confirmRow.hidden = !creating;\n    if (confirmInput) {\n      confirmInput.required = creating;\n      confirmInput.minLength = 8;\n    }\n\n    if (adminCodeLabel) adminCodeLabel.textContent = t(\"adminCodeLabel\");\n    if (adminCodeInput) adminCodeInput.placeholder = t(\"adminCodePlaceholder\");\n\n    qa(\".account-show\", overlay).forEach(btn => {\n      const target = document.getElementById(btn.dataset.show || \"\");\n      const visible = target?.type === \"text\";\n      btn.textContent = visible ? t(\"hide\") : t(\"show\");\n    });\n\n    if (forgotBtn) forgotBtn.textContent = t(\"forgot\");\n    if (forgotHelp) forgotHelp.textContent = t(\"forgotHelp\");\n    updateAdminFieldVisibility();\n  }\n\n  function updateWorkspaceCopy() {\n    const isTask = chatMode === \"task\";\n    workspace.dataset.mode = chatMode;\n    workspace.lang = currentLanguage;\n\n    const setText = (selector, text) => {\n      const el = q(selector);\n      if (el) el.textContent = text;\n    };\n\n    const chatModeBtn = q('[data-chat-mode=\"chat\"]', workspace);\n    const taskModeBtn = q('[data-chat-mode=\"task\"]', workspace);\n    if (chatModeBtn) {\n      const b = q(\"b\", chatModeBtn);\n      const small = q(\"small\", chatModeBtn);\n      if (b) b.textContent = t(\"chatModeName\");\n      if (small) small.textContent = t(\"chatModeDesc\");\n    }\n    if (taskModeBtn) {\n      const b = q(\"b\", taskModeBtn);\n      const small = q(\"small\", taskModeBtn);\n      if (b) b.textContent = t(\"taskModeName\");\n      if (small) small.textContent = t(\"taskModeDesc\");\n    }\n\n    qa(\"[data-chat-mode]\", workspace).forEach(btn => {\n      const active = btn.dataset.chatMode === chatMode;\n      btn.classList.toggle(\"active\", active);\n      btn.setAttribute(\"aria-pressed\", String(active));\n      btn.disabled = false;\n    });\n\n    setText(\"#account-mode-title\", isTask ? t(\"taskModeName\") : t(\"chatModeName\"));\n    setText(\"#account-new-chat-label\", isTask ? t(\"newTask\") : t(\"newChat\"));\n    setText(\"#account-side-label\", isTask ? t(\"recentTasks\") : t(\"recentChats\"));\n    setText(\"#account-home-mode\", isTask ? t(\"homeModeTask\") : t(\"homeModeChat\"));\n    setText(\"#account-greeting-prefix\", isTask ? t(\"greetingTask\") : t(\"greetingChat\"));\n    setText(\"#account-home-subtitle\", isTask ? t(\"subtitleTask\") : t(\"subtitleChat\"));\n    setText(\"#account-composer-mode\", isTask ? t(\"taskModeName\") : t(\"chatModeName\"));\n    setText(\"#account-composer-hint\", isTask ? t(\"composerHintTask\") : t(\"composerHintChat\"));\n    setText(\"#account-cloud-badge-text\", t(\"cloudBadge\"));\n    setText(\"#account-sidebar-footer-note\", t(\"idleStatus\"));\n    setText(\"#account-workspace-note\", t(\"workspaceNote\"));\n\n    // Legacy static HTML badge fallback\n    const legacyBadge = q(\".account-local-badge\", workspace);\n    if (legacyBadge && !q(\"#account-cloud-badge-text\", legacyBadge)) {\n      legacyBadge.replaceChildren(document.createElement(\"i\"), document.createTextNode(t(\"cloudBadge\")));\n    }\n    const legacyFooterNote = q(\".account-sidebar-bottom > p\", workspace);\n    if (legacyFooterNote) legacyFooterNote.textContent = t(\"idleStatus\");\n    const legacyWsNote = q(\".account-workspace-note\", workspace);\n    if (legacyWsNote) legacyWsNote.textContent = t(\"workspaceNote\");\n\n    if (searchInput) {\n      const sp = isTask ? t(\"searchTasks\") : t(\"searchChats\");\n      searchInput.placeholder = sp;\n      searchInput.setAttribute(\"aria-label\", sp);\n    }\n    if (promptInput) {\n      promptInput.placeholder = isTask ? t(\"promptTask\") : t(\"promptChat\");\n    }\n    workspace.setAttribute(\"aria-label\", t(\"wsAriaLabel\"));\n    q(\".account-mode-nav\", workspace)?.setAttribute(\"aria-label\", t(\"navAriaLabel\"));\n    sideToggle?.setAttribute(\"aria-label\", t(\"sidebarCloseAria\"));\n    topToggle?.setAttribute(\"aria-label\", t(\"sidebarOpenAria\"));\n    q('label[for=\"account-prompt\"]', workspace)?.setAttribute(\"aria-label\", t(\"promptLabelAria\"));\n    if (sendBtn) {\n      sendBtn.setAttribute(\"aria-label\", isTask ? t(\"taskModeName\") : t(\"chatModeName\"));\n    }\n    if (securityBtn) securityBtn.textContent = t(\"security\");\n    if (signoutBtn) signoutBtn.textContent = t(\"signOut\");\n    const adminLink = q(\"#chatdog-admin-link\");\n    if (adminLink) adminLink.textContent = t(\"adminPortal\");\n    if (currentUser) {\n      setText(\"#account-role-label\", currentUser.role === \"admin\" ? t(\"roleAdmin\") : t(\"roleMember\"));\n    }\n    if (chatStatus) {\n      if (isSending && activeSend && !activeSend.saving) {\n        chatStatus.textContent = activeSend.mode === \"task\" ? t(\"waitingTask\") : t(\"waitingChat\");\n      } else {\n        chatStatus.textContent = t(\"idleStatus\");\n      }\n    }\n\n    // Security dialog labels\n    secTitle.textContent = t(\"pwTitle\");\n    secCurrent.caption.textContent = t(\"pwOld\");\n    secNew.caption.textContent = t(\"pwNext\");\n    secConfirm.caption.textContent = t(\"pwConfirm\");\n    secCancel.textContent = t(\"pwCancel\");\n    secSave.textContent = t(\"pwSave\");\n\n    // Forgot / Reset password dialog labels\n    resetTitle.textContent = t(\"resetTitle\");\n    resetDesc.textContent = t(\"resetDesc\");\n    resetTabReq.textContent = t(\"resetTabRequest\");\n    resetTabRedeem.textContent = t(\"resetTabRedeem\");\n    resetReqUserCaption.textContent = t(\"username\");\n    resetReqUserInput.placeholder = t(\"usernamePlaceholder\");\n    resetNoteCaption.textContent = t(\"resetNoteLabel\");\n    resetNoteInput.placeholder = t(\"resetNotePlaceholder\");\n    resetReqClose.textContent = t(\"resetClose\");\n    if (!resetReqSubmit.disabled) resetReqSubmit.textContent = t(\"resetSubmitReq\");\n    resetRedeemUserCaption.textContent = t(\"username\");\n    resetRedeemUserInput.placeholder = t(\"usernamePlaceholder\");\n    resetCodeCaption.textContent = t(\"resetCodeLabel\");\n    resetCodeInput.placeholder = t(\"resetCodePlaceholder\");\n    resetNewPw.caption.textContent = t(\"pwNext\");\n    resetConfirmPw.caption.textContent = t(\"pwConfirm\");\n    resetRedeemClose.textContent = t(\"resetClose\");\n    if (!resetRedeemSubmit.disabled) resetRedeemSubmit.textContent = t(\"resetApplyBtn\");\n  }\n\n  function applyAllTranslations() {\n    translateLandingPage(currentLanguage);\n    updateAuthModalCopy();\n    updateWorkspaceCopy();\n    if (currentUser) renderHistoryList();\n  }\n\n  // =========================================================================\n  // 10. Auth Flow & Legacy localStorage History Migration\n  // =========================================================================\n  function setAuthMessage(text, code = \"\") {\n    if (!authMessage) return;\n    authMessage.replaceChildren();\n    if (code === \"password_upgrade_required\" || String(text || \"\").includes(\"/api/auth/upgrade\")) {\n      const link = document.createElement(\"a\");\n      link.href = \"/api/auth/upgrade\";\n      link.textContent = t(\"upgradeLink\");\n      link.style.color = \"inherit\";\n      link.style.textDecoration = \"underline\";\n      link.style.fontWeight = \"700\";\n      authMessage.append(\n        document.createTextNode(t(\"upgradePrefix\")),\n        link,\n        document.createTextNode(t(\"upgradeSuffix\"))\n      );\n      return;\n    }\n    authMessage.textContent = String(text || \"\");\n  }\n\n  function resetPasswordInputVisibility() {\n    [passwordInput, confirmInput, adminCodeInput].forEach(el => {\n      if (el) el.type = \"password\";\n    });\n    qa(\".account-show\", overlay).forEach(btn => {\n      btn.setAttribute(\"aria-pressed\", \"false\");\n      btn.textContent = t(\"show\");\n    });\n  }\n\n  function setAuthMode(nextMode, notice = \"\") {\n    if (isAuthSubmitting) return;\n    authMode = nextMode === \"create\" ? \"create\" : \"login\";\n    forceShowAdminField = false;\n    if (usernameInput) usernameInput.value = \"\";\n    if (passwordInput) passwordInput.value = \"\";\n    if (confirmInput) confirmInput.value = \"\";\n    if (adminCodeInput) adminCodeInput.value = \"\";\n    resetPasswordInputVisibility();\n    if (forgotHelp) forgotHelp.hidden = true;\n    forgotBtn?.setAttribute(\"aria-expanded\", \"false\");\n    setAuthMessage(notice);\n    updateAuthModalCopy();\n  }\n\n  function openAuthOverlay(nextMode = \"login\", notice = \"\") {\n    if (overlay.hidden && document.activeElement instanceof HTMLElement) {\n      lastFocusedBeforeOverlay = document.activeElement;\n    }\n    setBackgroundLock(true);\n    overlay.hidden = false;\n    workspace.hidden = true;\n    setAuthMode(nextMode, notice);\n    setTimeout(() => usernameInput?.focus(), 30);\n  }\n\n  function closeAuthOverlay() {\n    if (isAuthSubmitting) return;\n    resetPasswordInputVisibility();\n    overlay.hidden = true;\n    if (!currentUser) {\n      workspace.hidden = true;\n      setBackgroundLock(false);\n      if (lastFocusedBeforeOverlay && document.contains(lastFocusedBeforeOverlay)) {\n        lastFocusedBeforeOverlay.focus();\n      }\n      lastFocusedBeforeOverlay = null;\n    }\n  }\n\n  function matchesUsernameToken(key, needle) {\n    if (!needle) return false;\n    const escaped = needle.replace(/[.*+?^${}()|[\\]\\\\]/g, \"\\\\$&\");\n    const boundaryRe = new RegExp(`(^|[^a-z0-9_-])${escaped}([^a-z0-9_-]|$)`, \"i\");\n    return boundaryRe.test(String(key || \"\"));\n  }\n\n  function collectLegacyLocalHistory(username) {\n    const needle = String(username || \"\").trim().toLowerCase();\n    if (!needle) return [];\n    const entries = [];\n    try {\n      for (const key of Object.keys(localStorage)) {\n        if (!/history/i.test(key) || !matchesUsernameToken(key, needle)) continue;\n        try {\n          entries.push({ key, value: JSON.parse(localStorage.getItem(key) || \"null\") });\n        } catch {}\n      }\n    } catch {}\n    return entries;\n  }\n\n  function clearLegacyLocalHistory(username, keysToClear = null) {\n    const needle = String(username || \"\").trim().toLowerCase();\n    if (!needle) return;\n    const allowedSet = keysToClear ? new Set(keysToClear) : null;\n    try {\n      for (const key of Object.keys(localStorage)) {\n        if (/history/i.test(key) && matchesUsernameToken(key, needle)) {\n          if (!allowedSet || allowedSet.has(key)) {\n            localStorage.removeItem(key);\n          }\n        }\n        if (/account/i.test(key)) {\n          try {\n            const value = JSON.parse(localStorage.getItem(key) || \"null\");\n            if (Array.isArray(value) && value.some(item => item?.username?.toLowerCase() === needle)) {\n              const kept = value.filter(item => item?.username?.toLowerCase() !== needle);\n              if (kept.length) localStorage.setItem(key, JSON.stringify(kept));\n              else localStorage.removeItem(key);\n            }\n          } catch {}\n        }\n      }\n    } catch {}\n  }\n\n  async function migrateLegacyHistoryIfAny(user) {\n    const legacyData = collectLegacyLocalHistory(user.username);\n    if (!legacyData.length) return;\n    try {\n      const res = await apiRequest(\"/api/auth/import-history\", {\n        method: \"POST\",\n        body: JSON.stringify({ legacyData })\n      });\n      if (res && res.ok) {\n        clearLegacyLocalHistory(\n          user.username,\n          legacyData.map(item => item.key)\n        );\n      }\n    } catch {\n      // Non-fatal\n    }\n  }\n\n  // =========================================================================\n  // 11. Workspace Thread & History Rendering (FIXES P0 #account-thread hidden!)\n  // =========================================================================\n  function formatDate(ts) {\n    const date = new Date(Number(ts) || Date.now());\n    return Number.isNaN(date.getTime()) ? \"\" : date.toLocaleDateString();\n  }\n\n  function isViewingActiveSend() {\n    if (!activeSend || activeSend.saving || activeSend.mode !== chatMode) return false;\n    if (activeConversation) return String(activeConversation.id) === String(activeSend.convId);\n    return Boolean(activeSend.isNew);\n  }\n\n  function setSendingState(sending) {\n    isSending = sending;\n    if (promptInput) promptInput.disabled = sending;\n    if (sendBtn) sendBtn.disabled = sending;\n    if (newChatBtn) newChatBtn.disabled = false;\n    qa(\"[data-chat-mode], .account-history-open\", workspace).forEach(btn => {\n      btn.disabled = false;\n    });\n    qa(\".account-history-delete\", workspace).forEach(btn => {\n      btn.disabled = sending && Boolean(activeSend && btn.dataset.convId === String(activeSend.convId));\n    });\n  }\n\n  function renderThread({ loading = false, animate = false, scrollToStart = false } = {}) {\n    if (!threadSection) return;\n    const savedMessages = Array.isArray(activeConversation?.messages) ? activeConversation.messages : [];\n    const showingActiveSend = isViewingActiveSend();\n    const effectivePending = getCurrentPendingTurn();\n    const showLoading = Boolean(loading || showingActiveSend);\n    const hasContent = savedMessages.length > 0 || Boolean(effectivePending) || Boolean(activeConversation);\n\n    // P0 FIX: explicitly toggle welcome home vs conversation thread!\n    if (homeSection) homeSection.hidden = hasContent;\n    threadSection.hidden = !hasContent;\n    threadSection.replaceChildren();\n\n    if (!hasContent) return;\n\n    const renderUserBubble = (text, withEnter) => {\n      const div = document.createElement(\"div\");\n      div.className = \"account-user-message\" + (withEnter ? \" message-enter\" : \"\");\n      div.textContent = text;\n      return div;\n    };\n\n    const renderAssistantBubble = (contentNode, withEnter) => {\n      const div = document.createElement(\"div\");\n      div.className = \"account-assistant-message\" + (withEnter ? \" message-enter\" : \"\");\n      const avatar = document.createElement(\"img\");\n      avatar.className = \"account-assistant-avatar\";\n      avatar.src = \"/avatar.jpg\";\n      avatar.alt = \"ChatDOG\";\n      div.append(avatar, contentNode);\n      return div;\n    };\n\n    if (!savedMessages.length && !effectivePending && activeConversation) {\n      const fallback = document.createElement(\"div\");\n      fallback.className = \"account-reply\";\n      const p = document.createElement(\"p\");\n      p.textContent = t(\"emptyFallback\");\n      fallback.append(p);\n      threadSection.append(renderAssistantBubble(fallback, false));\n    }\n\n    savedMessages.forEach((msg, index) => {\n      const isLast = !effectivePending && index >= savedMessages.length - 2;\n      const withEnter = animate && isLast;\n      const content = typeof msg?.content === \"string\" ? msg.content : String(msg?.content ?? \"\");\n      if (msg?.role === \"user\") {\n        threadSection.append(renderUserBubble(content, withEnter));\n      } else {\n        threadSection.append(renderAssistantBubble(renderMarkdownReply(content), withEnter));\n      }\n    });\n\n    if (effectivePending) {\n      threadSection.append(renderUserBubble(effectivePending.prompt, animate));\n      if (showLoading) {\n        const thinking = document.createElement(\"span\");\n        thinking.className = \"account-thinking\";\n        thinking.textContent = chatMode === \"task\" ? t(\"thinkingTask\") : t(\"thinkingChat\");\n        const dots = document.createElement(\"span\");\n        dots.className = \"account-thinking-dots\";\n        dots.setAttribute(\"aria-hidden\", \"true\");\n        dots.append(document.createElement(\"i\"), document.createElement(\"i\"), document.createElement(\"i\"));\n        thinking.append(dots);\n        threadSection.append(renderAssistantBubble(thinking, animate));\n      } else if (effectivePending.failed) {\n        const body = renderMarkdownReply(effectivePending.errorText || t(\"errGeneric\"));\n        const retryBtn = document.createElement(\"button\");\n        retryBtn.type = \"button\";\n        retryBtn.className = \"account-retry\";\n        retryBtn.textContent = t(\"retryBtn\");\n        retryBtn.addEventListener(\"click\", () => {\n          const retryTurn = getCurrentPendingTurn();\n          if (retryTurn?.prompt) sendChatMessage(retryTurn.prompt, true);\n        });\n        body.append(retryBtn);\n        threadSection.append(renderAssistantBubble(body, false));\n      }\n    }\n\n    if (scrollToStart) {\n      threadSection.scrollTop = 0;\n    } else {\n      threadSection.scrollTop = threadSection.scrollHeight;\n    }\n  }\n\n  function syncActiveHistorySelection() {\n    if (!historyList) return;\n    const activeId = activeConversation?.id ? String(activeConversation.id) : \"\";\n    qa(\".account-history-open\", historyList).forEach(btn => {\n      if (activeId && btn.dataset.convId === activeId) {\n        btn.setAttribute(\"aria-current\", \"true\");\n      } else {\n        btn.removeAttribute(\"aria-current\");\n      }\n    });\n  }\n\n  function openConversationById(convId) {\n    if (deletingIds.has(String(convId))) return;\n    const item = cachedConversations.find(c => String(c.id) === String(convId));\n    if (!item) return;\n    activeConversation = {\n      ...item,\n      messages: Array.isArray(item.messages) ? item.messages.slice() : []\n    };\n    pendingTurn = failedTurns.get(getPendingKey(chatMode, activeConversation.id, false)) || null;\n    const viewingSend = isViewingActiveSend();\n    if (chatStatus) {\n      if (isSending && activeSend && !activeSend.saving) {\n        chatStatus.textContent = activeSend.mode === \"task\" ? t(\"waitingTask\") : t(\"waitingChat\");\n      } else {\n        chatStatus.textContent = pendingTurn?.failed ? t(\"retryStatus\") : t(\"idleStatus\");\n      }\n    }\n    renderThread({ loading: viewingSend, scrollToStart: true });\n    syncActiveHistorySelection();\n    closeDrawer(false);\n  }\n\n  async function deleteConversationById(convId) {\n    const idStr = String(convId);\n    if ((activeSend && String(activeSend.convId) === idStr) || deletingIds.has(idStr)) return;\n    if (!window.confirm(t(\"deleteConfirm\"))) return;\n    deletingIds.add(idStr);\n    renderHistoryList();\n    try {\n      await apiRequest(\"/api/conversations/\" + encodeURIComponent(convId), { method: \"DELETE\" });\n      failedTurns.delete(getPendingKey(\"chat\", idStr, false));\n      failedTurns.delete(getPendingKey(\"task\", idStr, false));\n      cachedConversations = cachedConversations.filter(c => String(c.id) !== idStr);\n      if (activeConversation && String(activeConversation.id) === idStr) {\n        activeConversation = null;\n        pendingTurn = null;\n        renderThread();\n      }\n    } catch (error) {\n      if (chatStatus) chatStatus.textContent = error.message;\n    } finally {\n      deletingIds.delete(idStr);\n      if (currentUser) renderHistoryList();\n    }\n  }\n\n  function renderHistoryList() {\n    if (!historyList) return;\n    const prevScrollTop = historyList.scrollTop;\n    const query = (searchInput?.value || \"\").trim().toLowerCase();\n    historyList.replaceChildren();\n\n    const filtered = cachedConversations.filter(conv => {\n      if (!query) return true;\n      if ((conv.title || \"\").toLowerCase().includes(query)) return true;\n      return (conv.messages || []).some(m => String(m?.content || \"\").toLowerCase().includes(query));\n    });\n\n    if (!filtered.length) {\n      const empty = document.createElement(\"div\");\n      empty.className = \"account-empty\";\n      empty.textContent = query\n        ? t(\"emptySearch\")\n        : chatMode === \"task\"\n          ? t(\"emptyTasks\")\n          : t(\"emptyChats\");\n      historyList.append(empty);\n      return;\n    }\n\n    const fragment = document.createDocumentFragment();\n    for (const item of filtered) {\n      const itemId = String(item.id);\n      const isDeleting = deletingIds.has(itemId);\n      const isBusyConv = Boolean(activeSend && String(activeSend.convId) === itemId);\n      const row = document.createElement(\"div\");\n      row.className = \"account-history-row\";\n\n      const openBtn = document.createElement(\"button\");\n      openBtn.type = \"button\";\n      openBtn.className = \"account-history-open\";\n      openBtn.dataset.convId = itemId;\n      openBtn.disabled = isDeleting;\n      if (activeConversation && String(activeConversation.id) === itemId) {\n        openBtn.setAttribute(\"aria-current\", \"true\");\n      }\n      const label = document.createElement(\"span\");\n      label.textContent = \"◷　\" + (item.title || t(\"historyFallback\"));\n      const time = document.createElement(\"small\");\n      time.textContent = formatDate(item.updatedAt);\n      openBtn.append(label, time);\n\n      const delBtn = document.createElement(\"button\");\n      delBtn.type = \"button\";\n      delBtn.className = \"account-history-delete\";\n      delBtn.dataset.convId = itemId;\n      delBtn.textContent = \"×\";\n      delBtn.disabled = isDeleting || isBusyConv;\n      delBtn.setAttribute(\"aria-label\", t(\"deleteAria\"));\n      delBtn.title = t(\"deleteAria\");\n\n      row.append(openBtn, delBtn);\n      fragment.append(row);\n    }\n    historyList.append(fragment);\n    historyList.scrollTop = prevScrollTop;\n  }\n\n  historyList?.addEventListener(\"click\", event => {\n    const target = event.target instanceof Element ? event.target : null;\n    if (!target) return;\n    const delBtn = target.closest(\".account-history-delete\");\n    if (delBtn && historyList.contains(delBtn)) {\n      event.stopPropagation();\n      const convId = delBtn.dataset.convId;\n      if (convId) deleteConversationById(convId);\n      return;\n    }\n    const openBtn = target.closest(\".account-history-open\");\n    if (openBtn && historyList.contains(openBtn)) {\n      const convId = openBtn.dataset.convId;\n      if (convId) openConversationById(convId);\n    }\n  });\n\n  async function refreshHistory() {\n    if (!currentUser) return;\n    const reqSeq = ++historyRequestSeq;\n    const requestedMode = chatMode;\n    try {\n      const data = await apiRequest(\"/api/conversations?mode=\" + encodeURIComponent(requestedMode));\n      if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;\n      cachedConversations = Array.isArray(data.conversations) ? data.conversations : [];\n      renderHistoryList();\n    } catch (error) {\n      if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;\n      cachedConversations = [];\n      renderHistoryList();\n      if (chatStatus) chatStatus.textContent = error.message;\n    }\n  }\n\n  function startNewConversation() {\n    activeConversation = null;\n    pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;\n    const viewingSend = isViewingActiveSend();\n    if (chatStatus) {\n      if (isSending && activeSend && !activeSend.saving) {\n        chatStatus.textContent = activeSend.mode === \"task\" ? t(\"waitingTask\") : t(\"waitingChat\");\n      } else {\n        chatStatus.textContent = pendingTurn?.failed ? t(\"retryStatus\") : t(\"idleStatus\");\n      }\n    }\n    renderThread({ loading: viewingSend });\n    syncActiveHistorySelection();\n    if (promptInput) {\n      promptInput.value = \"\";\n      promptInput.style.height = \"auto\";\n      if (!matchMedia(\"(pointer: coarse)\").matches && !promptInput.disabled) promptInput.focus();\n    }\n    closeDrawer(false);\n  }\n\n  function switchChatMode(nextMode) {\n    if ((nextMode !== \"chat\" && nextMode !== \"task\") || nextMode === chatMode) return;\n    if (promptInput) modeDrafts[chatMode] = promptInput.value;\n    chatMode = nextMode;\n    activeConversation = null;\n    pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;\n    if (searchInput) searchInput.value = \"\";\n    if (promptInput) {\n      promptInput.value = modeDrafts[chatMode] || \"\";\n      resizePrompt();\n    }\n    updateWorkspaceCopy();\n    renderThread({ loading: isViewingActiveSend() });\n    closeDrawer(false);\n    refreshHistory();\n  }\n\n  function resetSessionWorkspaceState() {\n    chatMode = \"chat\";\n    modeDrafts.chat = \"\";\n    modeDrafts.task = \"\";\n    if (promptInput) {\n      promptInput.value = \"\";\n      promptInput.style.height = \"auto\";\n    }\n    if (searchInput) searchInput.value = \"\";\n    activeConversation = null;\n    clearAllFailedTurns();\n    cachedConversations = [];\n    deletingIds.clear();\n  }\n\n  function activateWorkspace(user) {\n    currentUser = user;\n    overlay.hidden = true;\n    workspace.hidden = false;\n    setBackgroundLock(true);\n    resetSessionWorkspaceState();\n    syncSidebar();\n\n    const setText = (selector, value) => {\n      const el = q(selector);\n      if (el) el.textContent = value;\n    };\n    const initial = user.username.slice(0, 1).toUpperCase();\n    setText(\"#account-user-label\", user.username);\n    setText(\"#account-greeting\", user.username);\n    setText(\"#account-avatar\", initial);\n    setText(\"#account-avatar-top\", initial);\n\n    const sidebarBottom = q(\".account-sidebar-bottom\");\n    let adminLink = q(\"#chatdog-admin-link\");\n    if (user.role === \"admin\") {\n      if (!adminLink && sidebarBottom) {\n        adminLink = document.createElement(\"a\");\n        adminLink.id = \"chatdog-admin-link\";\n        adminLink.className = \"account-admin-link\";\n        adminLink.href = location.pathname.startsWith(\"/api/app\") ? \"/api/admin\" : \"/admin\";\n        sidebarBottom.insertBefore(adminLink, sidebarBottom.firstChild);\n      }\n    } else if (adminLink) {\n      adminLink.remove();\n    }\n\n    updateWorkspaceCopy();\n    renderThread();\n    refreshHistory();\n    workspace.scrollTop = 0;\n  }\n\n  // =========================================================================\n  // 12. Chat Request Packing & Sending\n  // =========================================================================\n  function buildChatPayloadMessages(promptText, mode, baseMessages = null) {\n    const packed = [{ role: \"user\", content: promptText }];\n    const encoder = new TextEncoder();\n    const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();\n\n    // Walk backward in complete valid user+assistant pairs so history ALWAYS starts on a \"user\" turn\n    for (let i = history.length - 1; i >= 1; i -= 1) {\n      if (packed.length + 2 > MAX_CONTEXT_MESSAGES) break;\n      const assistantMsg = history[i];\n      const userMsg = history[i - 1];\n      if (assistantMsg?.role === \"assistant\" && userMsg?.role === \"user\") {\n        const userText = typeof userMsg.content === \"string\" ? userMsg.content.trim() : \"\";\n        const assistantText = typeof assistantMsg.content === \"string\" ? assistantMsg.content.trim() : \"\";\n        if (!userText || !assistantText || [...userText].length > MAX_USER_CHARS || [...assistantText].length > 32000) {\n          break;\n        }\n        const candidate = [\n          { role: \"user\", content: userText },\n          { role: \"assistant\", content: assistantText },\n          ...packed\n        ];\n        const size = encoder.encode(JSON.stringify({ mode, messages: candidate })).byteLength;\n        if (size > MAX_CHAT_PAYLOAD_BYTES) break;\n        packed.unshift(candidate[0], candidate[1]);\n        i -= 1;\n      }\n    }\n    return packed;\n  }\n\n  function resizePrompt() {\n    if (!promptInput) return;\n    promptInput.style.height = \"auto\";\n    promptInput.style.height = Math.min(promptInput.scrollHeight, 110) + \"px\";\n  }\n\n  async function sendChatMessage(rawText, isRetry = false) {\n    if (isSending || !currentUser || !promptInput) return;\n    const text = String(rawText || \"\").trim();\n    if (!text) return;\n    if ([...text].length > MAX_USER_CHARS) {\n      if (chatStatus) chatStatus.textContent = t(\"errPromptTooLong\");\n      return;\n    }\n\n    const requestMode = chatMode;\n    const isNewConv = !activeConversation;\n    const baseConversation = activeConversation\n      ? {\n          ...activeConversation,\n          messages: Array.isArray(activeConversation.messages) ? activeConversation.messages.slice() : []\n        }\n      : null;\n    if (baseConversation && deletingIds.has(String(baseConversation.id))) return;\n    const targetConvId = baseConversation?.id || crypto.randomUUID();\n    const pendingKey = getPendingKey(requestMode, targetConvId, isNewConv);\n\n    const controller = new AbortController();\n    const sendJob = {\n      controller,\n      saving: false,\n      mode: requestMode,\n      convId: targetConvId,\n      isNew: isNewConv,\n      prompt: text\n    };\n    activeSend = sendJob;\n    const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);\n\n    if (!isRetry) {\n      promptInput.value = \"\";\n      promptInput.style.height = \"auto\";\n      modeDrafts[requestMode] = \"\";\n    }\n\n    pendingTurn = null;\n    failedTurns.delete(pendingKey);\n    setSendingState(true);\n    if (chatStatus) {\n      chatStatus.textContent = requestMode === \"task\" ? t(\"waitingTask\") : t(\"waitingChat\");\n    }\n    renderThread({ loading: true, animate: true });\n\n    try {\n      const payloadMessages = buildChatPayloadMessages(text, requestMode, baseConversation?.messages || []);\n      const answer = await apiRequest(\"/api/chat\", {\n        method: \"POST\",\n        body: JSON.stringify({ mode: requestMode, messages: payloadMessages }),\n        signal: controller.signal\n      });\n\n      if (activeSend !== sendJob || !currentUser) return;\n      if (typeof answer.reply !== \"string\" || !answer.reply.trim()) {\n        throw new Error(t(\"errGeneric\"));\n      }\n\n      const now = Date.now();\n      const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];\n      const updatedMessages = existingMessages.concat([\n        { role: \"user\", content: text, at: now },\n        { role: \"assistant\", content: answer.reply.trim(), at: Date.now() }\n      ]);\n\n      const savedConversation = baseConversation\n        ? {\n            ...baseConversation,\n            messages: updatedMessages,\n            updatedAt: Date.now()\n          }\n        : {\n            id: targetConvId,\n            mode: requestMode,\n            title: text.slice(0, 120),\n            messages: updatedMessages,\n            createdAt: now,\n            updatedAt: Date.now()\n          };\n\n      const wasViewing = isViewingActiveSend();\n      sendJob.saving = true;\n\n      if (requestMode === chatMode) {\n        cachedConversations = [\n          savedConversation,\n          ...cachedConversations.filter(c => String(c.id) !== String(savedConversation.id))\n        ];\n      }\n\n      if (wasViewing) {\n        activeConversation = {\n          ...savedConversation,\n          messages: savedConversation.messages.slice()\n        };\n        pendingTurn = null;\n        renderThread({ animate: true });\n      }\n      if (requestMode === chatMode) {\n        renderHistoryList();\n      }\n\n      // Keep activeSend alive through D1 persistence so Delete / Signout cannot race with save\n      try {\n        await apiRequest(\"/api/conversations\", {\n          method: \"POST\",\n          body: JSON.stringify(savedConversation),\n          signal: controller.signal\n        });\n        if (activeSend !== sendJob || !currentUser) return;\n        if (requestMode === chatMode) {\n          cachedConversations = [\n            savedConversation,\n            ...cachedConversations.filter(c => String(c.id) !== String(savedConversation.id))\n          ];\n          renderHistoryList();\n        }\n        if (chatStatus) chatStatus.textContent = t(\"idleStatus\");\n      } catch (saveErr) {\n        if (saveErr?.name === \"AbortError\" || !currentUser) return;\n        // Keep AI reply visible even if cloud save transiently fails\n        if (chatStatus) chatStatus.textContent = t(\"errSaveWarning\");\n      }\n    } catch (error) {\n      if (activeSend !== sendJob || !currentUser) return;\n      const errorText =\n        navigator.onLine === false\n          ? t(\"errOffline\")\n          : error?.name === \"AbortError\"\n            ? t(\"errGeneric\")\n            : error?.message || t(\"errGeneric\");\n      const failedEntry = { prompt: text, failed: true, errorText };\n      failedTurns.set(pendingKey, failedEntry);\n      if (isViewingActiveSend()) {\n        pendingTurn = failedEntry;\n        activeSend = null;\n        renderThread({ animate: false });\n        if (chatStatus) chatStatus.textContent = t(\"retryStatus\");\n      }\n    } finally {\n      clearTimeout(timer);\n      const finishedCurrent = activeSend === sendJob;\n      if (finishedCurrent) {\n        activeSend = null;\n      }\n      if (!activeSend) {\n        setSendingState(false);\n        if (finishedCurrent && currentUser && sendJob.mode === chatMode) {\n          renderHistoryList();\n        }\n        if (\n          currentUser &&\n          !workspace.hidden &&\n          !securityDialog.open &&\n          !resetDialog.open &&\n          !matchMedia(\"(pointer: coarse)\").matches &&\n          !promptInput.disabled\n        ) {\n          promptInput.focus({ preventScroll: true });\n        }\n      }\n    }\n  }\n\n  // =========================================================================\n  // 13. Event Listeners\n  // =========================================================================\n  qa(\"[data-account-mode]\").forEach(link => {\n    link.addEventListener(\"click\", event => {\n      event.preventDefault();\n      openAuthOverlay(link.dataset.accountMode === \"create\" ? \"create\" : \"login\");\n    });\n  });\n\n  q(\".account-side a[href='#top']\", overlay)?.addEventListener(\"click\", () => {\n    closeAuthOverlay();\n  });\n\n  loginTab?.addEventListener(\"click\", () => setAuthMode(\"login\"));\n  createTab?.addEventListener(\"click\", () => setAuthMode(\"create\"));\n  closeAuthBtn?.addEventListener(\"click\", closeAuthOverlay);\n  overlay.addEventListener(\"click\", event => {\n    if (event.target === overlay) closeAuthOverlay();\n  });\n\n  document.addEventListener(\"keydown\", event => {\n    if (event.key === \"Escape\" && !event.defaultPrevented) {\n      if (securityDialog.open || resetDialog.open) return;\n      if (!overlay.hidden) closeAuthOverlay();\n      else if (workspace.classList.contains(\"sidebar-open\")) closeDrawer(true);\n    }\n  });\n\n  securityDialog.addEventListener(\"cancel\", event => {\n    event.stopPropagation();\n  });\n  resetDialog.addEventListener(\"cancel\", event => {\n    event.stopPropagation();\n    if (isResetSubmitting) event.preventDefault();\n  });\n\n  qa(\".account-show\", overlay).forEach(btn => {\n    btn.addEventListener(\"click\", () => {\n      const target = document.getElementById(btn.dataset.show || \"\");\n      if (!target) return;\n      const show = target.type === \"password\";\n      target.type = show ? \"text\" : \"password\";\n      btn.textContent = show ? t(\"hide\") : t(\"show\");\n      btn.setAttribute(\"aria-pressed\", String(show));\n    });\n  });\n\n  usernameInput?.addEventListener(\"input\", updateAdminFieldVisibility);\n\n  forgotBtn?.addEventListener(\"click\", () => {\n    if (isAuthSubmitting) return;\n    resetReqForm.reset();\n    resetRedeemForm.reset();\n    const typedUsername = (usernameInput?.value || \"\").trim();\n    if (typedUsername) {\n      resetReqUserInput.value = typedUsername;\n      resetRedeemUserInput.value = typedUsername;\n    }\n    setResetTab(\"request\");\n    resetDialog.showModal();\n    resetReqUserInput.focus();\n  });\n\n  resetTabReq.addEventListener(\"click\", () => {\n    if (!isResetSubmitting) setResetTab(\"request\");\n  });\n  resetTabRedeem.addEventListener(\"click\", () => {\n    if (!isResetSubmitting) setResetTab(\"redeem\");\n  });\n  resetReqClose.addEventListener(\"click\", () => {\n    if (!isResetSubmitting) resetDialog.close();\n  });\n  resetRedeemClose.addEventListener(\"click\", () => {\n    if (!isResetSubmitting) resetDialog.close();\n  });\n\n  resetReqForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    if (isResetSubmitting) return;\n    resetStatus.textContent = \"\";\n    const uname = resetReqUserInput.value.trim();\n    if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {\n      resetStatus.textContent = t(\"errInvalidUsername\");\n      return;\n    }\n    isResetSubmitting = true;\n    resetReqSubmit.disabled = true;\n    resetReqClose.disabled = true;\n    resetTabRedeem.disabled = true;\n    resetReqSubmit.textContent = t(\"resetSending\");\n    try {\n      await apiRequest(\"/api/auth/reset-requests\", {\n        method: \"POST\",\n        suppressSessionRedirect: true,\n        body: JSON.stringify({ username: uname, note: resetNoteInput.value.trim() })\n      });\n      resetNoteInput.value = \"\";\n      resetRedeemUserInput.value = uname;\n      resetStatus.textContent = t(\"resetReqSent\");\n    } catch (error) {\n      resetStatus.textContent = error?.message || t(\"errGeneric\");\n    } finally {\n      isResetSubmitting = false;\n      resetReqSubmit.disabled = false;\n      resetReqClose.disabled = false;\n      resetTabRedeem.disabled = false;\n      resetReqSubmit.textContent = t(\"resetSubmitReq\");\n    }\n  });\n\n  resetRedeemForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    if (isResetSubmitting) return;\n    resetStatus.textContent = \"\";\n    const uname = resetRedeemUserInput.value.trim();\n    const code = resetCodeInput.value.trim();\n    const nextPw = resetNewPw.input.value;\n    const confirmPw = resetConfirmPw.input.value;\n    if (!uname || uname.length > 64) {\n      resetStatus.textContent = t(\"errInvalidUsername\");\n      return;\n    }\n    if (!code) {\n      resetStatus.textContent = t(\"resetInvalidCode\");\n      return;\n    }\n    if ([...nextPw].length < 8 || nextPw.length > 1024 || !nextPw.trim()) {\n      resetStatus.textContent = t(\"errInvalidPassword\");\n      return;\n    }\n    if (nextPw !== confirmPw) {\n      resetStatus.textContent = t(\"errPasswordMismatch\");\n      return;\n    }\n    isResetSubmitting = true;\n    resetRedeemSubmit.disabled = true;\n    resetRedeemClose.disabled = true;\n    resetTabReq.disabled = true;\n    resetRedeemSubmit.textContent = t(\"resetSending\");\n    try {\n      const result = await apiRequest(\"/api/auth/reset-password\", {\n        method: \"POST\",\n        suppressSessionRedirect: true,\n        body: JSON.stringify({\n          username: uname,\n          resetCode: code,\n          newPassword: nextPw,\n          confirmPassword: confirmPw\n        })\n      });\n      resetRedeemForm.reset();\n      if (resetDialog.open) resetDialog.close();\n      await migrateLegacyHistoryIfAny(result.user);\n      activateWorkspace(result.user);\n    } catch (error) {\n      resetStatus.textContent = error?.message || t(\"resetInvalidCode\");\n    } finally {\n      isResetSubmitting = false;\n      resetRedeemSubmit.disabled = false;\n      resetRedeemClose.disabled = false;\n      resetTabReq.disabled = false;\n      resetRedeemSubmit.textContent = t(\"resetApplyBtn\");\n    }\n  });\n\n  authForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    if (isAuthSubmitting) return;\n    setAuthMessage(\"\");\n    const username = (usernameInput?.value || \"\").trim();\n    const password = passwordInput?.value || \"\";\n    const confirmPassword = confirmInput?.value || \"\";\n    const adminCode = adminCodeInput?.value || \"\";\n\n    if (!username || !password) {\n      setAuthMessage(t(\"errMissingFields\"));\n      return;\n    }\n    const isCreate = authMode === \"create\";\n    if (isCreate) {\n      if (!/^[A-Za-z0-9_-]{3,24}$/.test(username)) {\n        setAuthMessage(t(\"errInvalidUsername\"));\n        return;\n      }\n      if ([...password].length < 8 || password.length > 1024 || !password.trim()) {\n        setAuthMessage(t(\"errInvalidPassword\"));\n        return;\n      }\n      if (password !== confirmPassword) {\n        setAuthMessage(t(\"errPasswordMismatch\"));\n        return;\n      }\n    } else {\n      if (username.length > 64 || password.length > 1024) {\n        setAuthMessage(t(\"errInvalidCredentials\"));\n        return;\n      }\n    }\n\n    isAuthSubmitting = true;\n    if (loginTab) loginTab.disabled = true;\n    if (createTab) createTab.disabled = true;\n    if (closeAuthBtn) closeAuthBtn.disabled = true;\n    if (forgotBtn) forgotBtn.disabled = true;\n    if (authSubmit) {\n      authSubmit.disabled = true;\n      authSubmit.textContent = isCreate ? t(\"creating\") : t(\"signingIn\");\n    }\n\n    let authSucceeded = false;\n    try {\n      const result = await apiRequest(isCreate ? \"/api/auth/register\" : \"/api/auth/login\", {\n        method: \"POST\",\n        suppressSessionRedirect: true,\n        body: JSON.stringify({ username, password, adminCode })\n      });\n      authSucceeded = true;\n      await migrateLegacyHistoryIfAny(result.user);\n      activateWorkspace(result.user);\n    } catch (error) {\n      if (error?.code === \"admin_verification_failed\" || error?.code === \"admin_setup_required\") {\n        forceShowAdminField = true;\n        updateAdminFieldVisibility();\n        if (adminCodeInput) adminCodeInput.value = \"\";\n      }\n      setAuthMessage(error?.message || t(\"errGeneric\"), error?.code || \"\");\n    } finally {\n      isAuthSubmitting = false;\n      if (loginTab) loginTab.disabled = false;\n      if (createTab) createTab.disabled = false;\n      if (closeAuthBtn) closeAuthBtn.disabled = false;\n      if (forgotBtn) forgotBtn.disabled = false;\n      if (authSubmit) {\n        authSubmit.disabled = false;\n        authSubmit.textContent = authMode === \"create\" ? t(\"createAccount\") : t(\"signIn\");\n      }\n      if (authSucceeded) {\n        if (passwordInput) passwordInput.value = \"\";\n        if (confirmInput) confirmInput.value = \"\";\n        if (adminCodeInput) adminCodeInput.value = \"\";\n        resetPasswordInputVisibility();\n      }\n    }\n  });\n\n  // Security / Change password modal\n  securityBtn?.addEventListener(\"click\", () => {\n    secStatus.textContent = \"\";\n    secForm.reset();\n    securityDialog.showModal();\n    secCurrent.input.focus();\n  });\n\n  secCancel.addEventListener(\"click\", () => securityDialog.close());\n\n  secForm.addEventListener(\"submit\", async event => {\n    event.preventDefault();\n    secStatus.textContent = \"\";\n    const oldPw = secCurrent.input.value;\n    const newPw = secNew.input.value;\n    const confirmPw = secConfirm.input.value;\n\n    if ([...newPw].length < 8 || newPw.length > 1024 || !newPw.trim()) {\n      secStatus.textContent = t(\"errInvalidPassword\");\n      return;\n    }\n    if (newPw !== confirmPw) {\n      secStatus.textContent = t(\"errPasswordMismatch\");\n      return;\n    }\n\n    secSave.disabled = true;\n    try {\n      await apiRequest(\"/api/auth/change-password\", {\n        method: \"POST\",\n        body: JSON.stringify({\n          currentPassword: oldPw,\n          newPassword: newPw,\n          confirmPassword: confirmPw\n        })\n      });\n      secForm.reset();\n      secStatus.textContent = t(\"pwSuccess\");\n    } catch (error) {\n      const codeMap = {\n        invalid_current_password: t(\"pwInvalidOld\"),\n        invalid_password: t(\"errInvalidPassword\"),\n        password_mismatch: t(\"errPasswordMismatch\"),\n        not_signed_in: t(\"pwSignedOut\")\n      };\n      secStatus.textContent = codeMap[error?.code] || t(\"pwError\");\n    } finally {\n      secSave.disabled = false;\n    }\n  });\n\n  // Workspace controls\n  qa(\"[data-chat-mode]\", workspace).forEach(btn => {\n    btn.addEventListener(\"click\", () => switchChatMode(btn.dataset.chatMode));\n  });\n\n  newChatBtn?.addEventListener(\"click\", startNewConversation);\n\n  // Instant client-side search (zero network requests per keystroke!)\n  searchInput?.addEventListener(\"input\", renderHistoryList);\n\n  // Sign out (keeps background inert while login overlay stays open!)\n  signoutBtn?.addEventListener(\"click\", async () => {\n    if (signoutBtn.disabled) return;\n    signoutBtn.disabled = true;\n    try {\n      if (activeSend) {\n        activeSend.controller.abort();\n        activeSend = null;\n        setSendingState(false);\n      }\n      await apiRequest(\"/api/auth/logout\", { method: \"POST\", body: \"{}\", suppressSessionRedirect: true }).catch(() => {});\n      currentUser = null;\n      resetSessionWorkspaceState();\n      closeDrawer(false);\n      openAuthOverlay(\"login\", t(\"signedOutNotice\"));\n    } finally {\n      signoutBtn.disabled = false;\n    }\n  });\n\n  // Composer submit & Safari/CJK IME-safe Enter handling\n  chatForm?.addEventListener(\"submit\", event => {\n    event.preventDefault();\n    sendChatMessage(promptInput ? promptInput.value : \"\");\n  });\n\n  let isImeComposing = false;\n  promptInput?.addEventListener(\"compositionstart\", () => {\n    isImeComposing = true;\n  });\n  promptInput?.addEventListener(\"compositionend\", () => {\n    isImeComposing = false;\n    lastCompositionEndAt = Date.now();\n  });\n  promptInput?.addEventListener(\"input\", resizePrompt);\n  promptInput?.addEventListener(\"keydown\", event => {\n    if (\n      event.key !== \"Enter\" ||\n      event.shiftKey ||\n      isImeComposing ||\n      event.isComposing ||\n      event.keyCode === 229 ||\n      Date.now() - lastCompositionEndAt < 80\n    ) {\n      return;\n    }\n    event.preventDefault();\n    if (!event.repeat) {\n      if (chatForm?.requestSubmit) chatForm.requestSubmit();\n      else sendChatMessage(promptInput.value);\n    }\n  });\n\n  // =========================================================================\n  // 14. Boot\n  // =========================================================================\n  mountLanguagePicker();\n  applyAllTranslations();\n\n  async function boot() {\n    try {\n      const data = await apiRequest(\"/api/auth/me\", { suppressSessionRedirect: true });\n      if (data?.user && !currentUser && overlay.hidden) {\n        await migrateLegacyHistoryIfAny(data.user);\n        if (!currentUser && overlay.hidden) {\n          activateWorkspace(data.user);\n        }\n        return;\n      }\n    } catch {\n      // Signed out — landing page remains scrollable and interactive!\n    }\n    if (location.hash === \"#account\" && !currentUser && overlay.hidden) {\n      openAuthOverlay(\"login\");\n    }\n  }\n\n  boot();\n})();\n";
 
 function withSecurityHeaders(response, { isHtml = false } = {}) {
   const headers = new Headers(response.headers);
@@ -3485,6 +4068,17 @@ function withSecurityHeaders(response, { isHtml = false } = {}) {
   });
 }
 
+function redirectWithSecurityHeaders(targetUrl, status) {
+  return new Response(null, {
+    status,
+    headers: {
+      ...SECURITY_HEADERS,
+      Location: String(targetUrl),
+      "Cache-Control": "no-store"
+    }
+  });
+}
+
 function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
   let html = rawHtml;
   const isV2 = html.includes('data-chatdog-version="2"');
@@ -3500,8 +4094,8 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
       .replaceAll("color:var(--green)", "color:var(--lime)")
       .replaceAll(".account-account-note", ".account-note")
       .replaceAll("12 characters or more", "8 characters or more")
-      .replace(/\bminlength=(["'])12\1/gi, 'minlength=$18$1');
-    if (!html.includes("/api/chatdog-cloud.js") && !html.includes('src="/app.js"')) {
+      .replace(/\bminlength=(["'])12\1/gi, (_m, q) => `minlength=${q}8${q}`);
+    if (!html.includes("/api/chatdog-cloud.js") && !/src=["']\/app\.js(?:\?|["'])/.test(html)) {
       html = html.replace(/<\/body>/i, '<script src="/api/chatdog-cloud.js" defer></script></body>');
     }
   }
@@ -3514,20 +4108,9 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
 }
 
 async function serveAppClientJs(request, env) {
-  if (env?.ASSETS) {
-    const assetUrl = new URL("/app.js", request.url);
-    const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET" }));
-    const contentType = asset.headers.get("content-type") || "";
-    if (asset.ok && contentType.includes("javascript")) {
-      const headers = new Headers(asset.headers);
-      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
-      headers.set("Cache-Control", "no-store");
-      return new Response(asset.body, { status: 200, headers });
-    }
-  }
-
+  const isHead = request.method === "HEAD";
   if (typeof EMBEDDED_APP_JS === "string" && EMBEDDED_APP_JS.length > 0) {
-    return new Response(EMBEDDED_APP_JS, {
+    return new Response(isHead ? null : EMBEDDED_APP_JS, {
       status: 200,
       headers: {
         ...SECURITY_HEADERS,
@@ -3537,10 +4120,31 @@ async function serveAppClientJs(request, env) {
     });
   }
 
+  if (env?.ASSETS) {
+    const assetUrl = new URL("/app.js", request.url);
+    const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET" }));
+    const contentType = asset.headers.get("content-type") || "";
+    if (asset.ok && contentType.includes("javascript")) {
+      const headers = new Headers(asset.headers);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+      headers.set("Cache-Control", "no-store");
+      headers.delete("ETag");
+      if (isHead) {
+        asset.body?.cancel?.().catch(() => {});
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(asset.body, { status: 200, headers });
+    }
+    asset.body?.cancel?.().catch(() => {});
+  }
+
   return failResponse("not_found", "找不到前端應用程式檔案。", 404);
 }
 
 async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {}) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return failResponse("method_not_allowed", "只接受 GET 或 HEAD 請求。", 405, { Allow: "GET, HEAD" });
+  }
   if (!env?.ASSETS) {
     return failResponse("assets_unavailable", "靜態資源尚未連接。", 503);
   }
@@ -3548,92 +4152,127 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
   // Cloudflare Static Assets (auto-trailing-slash) 307-redirects /index.html -> /,
   // so always fetch "/" to avoid redirect loops.
   assetUrl.pathname = assetPath === "/index.html" ? "/" : assetPath;
-  const asset = await env.ASSETS.fetch(new Request(assetUrl, request));
+  const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET", headers: request.headers }));
   const contentType = asset.headers.get("content-type") || "";
-  if (request.method === "GET" && asset.ok && contentType.includes("text/html")) {
+  if (asset.ok && contentType.includes("text/html")) {
     const upgraded = upgradeHtmlDocument(await asset.text(), { baseHref });
-    return htmlResponse(upgraded, asset.status);
+    const resp = htmlResponse(upgraded, asset.status);
+    return request.method === "HEAD" ? new Response(null, { status: resp.status, headers: resp.headers }) : resp;
   }
-  return withSecurityHeaders(asset);
+  const out = withSecurityHeaders(asset);
+  if (request.method === "HEAD") {
+    out.body?.cancel?.().catch(() => {});
+    return new Response(null, { status: out.status, headers: out.headers });
+  }
+  return out;
 }
 
-async function handleFetch(request, env, fetchImpl = fetch) {
+async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
   const url = new URL(request.url);
   const { pathname } = url;
 
-  // 1. Admin portal (/admin, /admin/, /api/admin)
-  if (pathname === "/api/admin" || pathname === "/admin" || pathname === "/admin/") {
-    const user = await getSessionUser(request, env);
-    if (!user) {
-      const loginTarget = pathname.startsWith("/api/") ? "/api/app/#account" : "/#account";
-      return Response.redirect(new URL(loginTarget, request.url), 302);
+  try {
+    // 1. Admin portal (/admin, /admin/, /api/admin)
+    if (pathname === "/api/admin" || pathname === "/admin" || pathname === "/admin/") {
+      const user = await getSessionUser(request, env);
+      if (!user) {
+        const loginTarget = pathname.startsWith("/api/") ? "/api/app/#account" : "/#account";
+        return redirectWithSecurityHeaders(new URL(loginTarget, request.url), 302);
+      }
+      if (user.role !== "admin") {
+        return new Response("只有管理員可以使用後台。", {
+          status: 403,
+          headers: {
+            ...SECURITY_HEADERS,
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store"
+          }
+        });
+      }
+      return renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/");
     }
-    if (user.role !== "admin") {
-      return new Response("只有管理員可以使用後台。", {
-        status: 403,
-        headers: {
-          ...SECURITY_HEADERS,
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
+
+    // 2. Unified frontend JS endpoint (compatible with both /app.js and legacy /api/chatdog-cloud.js)
+    if (
+      (pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      return serveAppClientJs(request, env);
+    }
+
+    // 3. Backwards-compatible /api/app/* route (also ensures Quick Edit works out of the box)
+    if (pathname === "/api/app" || pathname === "/api/app/" || pathname.startsWith("/api/app/")) {
+      if (pathname === "/api/app") {
+        return redirectWithSecurityHeaders(new URL("/api/app/", request.url), 301);
+      }
+      const subPath = pathname.slice("/api/app".length) || "/";
+      const isHtmlRoute = subPath === "/" || subPath === "/index.html" || !/\.[a-z0-9]{1,8}$/i.test(subPath);
+      return serveHtmlAsset(request, env, subPath, {
+        baseHref: isHtmlRoute ? "/api/app/" : null
       });
     }
-    return renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/");
-  }
 
-  // 2. Unified frontend JS endpoint (compatible with both /app.js and legacy /api/chatdog-cloud.js)
-  if ((pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") && request.method === "GET") {
-    return serveAppClientJs(request, env);
-  }
-
-  // 3. Backwards-compatible /api/app/* route (also ensures Quick Edit works out of the box)
-  if (pathname === "/api/app" || pathname === "/api/app/" || pathname.startsWith("/api/app/")) {
-    if (pathname === "/api/app") {
-      return Response.redirect(new URL("/api/app/", request.url), 301);
+    // 4. AI Chat endpoint
+    if (pathname === "/api/chat") {
+      return handleChatRequest(request, env, fetchImpl, ctx);
     }
-    const subPath = pathname.slice("/api/app".length) || "/";
-    return serveHtmlAsset(request, env, subPath, {
-      baseHref: subPath === "/" || subPath === "/index.html" ? "/api/app/" : null
+
+    // 5. Cloud Auth, Conversations & Admin JSON API
+    if (
+      pathname.startsWith("/api/auth/") ||
+      pathname === "/api/conversations" ||
+      pathname.startsWith("/api/conversations/") ||
+      pathname.startsWith("/api/admin/")
+    ) {
+      return handleApiRequest(request, env, ctx);
+    }
+
+    // 6. Unknown /api/* path
+    if (pathname === "/api" || pathname.startsWith("/api/")) {
+      return failResponse("not_found", "找不到呢個 API 路徑。", 404);
+    }
+
+    // 7. Root HTML / SPA / Static Assets
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (pathname === "/" || pathname === "/index.html" || !/\.[a-z0-9]{1,8}$/i.test(pathname)) {
+        return serveHtmlAsset(request, env, "/");
+      }
+    }
+
+    if (env?.ASSETS) {
+      const asset = await env.ASSETS.fetch(request);
+      return withSecurityHeaders(asset, {
+        isHtml: (asset.headers.get("content-type") || "").includes("text/html")
+      });
+    }
+
+    return failResponse("not_found", "找不到請求的資源。", 404);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "worker_unhandled_error",
+        method: request.method,
+        path: pathname,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    );
+    if (pathname.startsWith("/api/")) {
+      return failResponse("server_error", "Cloudflare 暫時未能處理，請稍後再試。", 500);
+    }
+    return new Response("服務暫時忙碌，請稍後再試。", {
+      status: 503,
+      headers: {
+        ...SECURITY_HEADERS,
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store"
+      }
     });
   }
-
-  // 4. AI Chat endpoint
-  if (pathname === "/api/chat") {
-    return handleChatRequest(request, env, fetchImpl);
-  }
-
-  // 5. Cloud Auth, Conversations & Admin JSON API
-  if (
-    pathname.startsWith("/api/auth/") ||
-    pathname === "/api/conversations" ||
-    pathname.startsWith("/api/conversations/") ||
-    pathname.startsWith("/api/admin/")
-  ) {
-    return handleApiRequest(request, env);
-  }
-
-  // 6. Unknown /api/* path
-  if (pathname === "/api" || pathname.startsWith("/api/")) {
-    return failResponse("not_found", "找不到呢個 API 路徑。", 404);
-  }
-
-  // 7. Root HTML / Static Assets
-  if (request.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-    return serveHtmlAsset(request, env, "/");
-  }
-
-  if (env?.ASSETS) {
-    const asset = await env.ASSETS.fetch(request);
-    return withSecurityHeaders(asset, {
-      isHtml: (asset.headers.get("content-type") || "").includes("text/html")
-    });
-  }
-
-  return failResponse("not_found", "找不到請求的資源。", 404);
 }
 
 export default {
-  fetch(request, env) {
-    return handleFetch(request, env);
+  fetch(request, env, ctx) {
+    return handleFetch(request, env, fetch, ctx);
   }
 };

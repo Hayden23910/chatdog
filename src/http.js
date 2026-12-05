@@ -11,15 +11,17 @@ export const PAGE_CSP =
   "font-src 'self' https://fonts.gstatic.com data:; " +
   "img-src 'self' data: blob:; " +
   "connect-src 'self'; " +
+  "form-action 'self'; " +
   "frame-ancestors 'none'; " +
   "base-uri 'self'";
 
 export class AppError extends Error {
-  constructor(code, message, status = 400) {
+  constructor(code, message, status = 400, headers = null) {
     super(message);
     this.name = "AppError";
     this.code = code;
     this.status = status;
+    this.headers = headers;
   }
 }
 
@@ -68,9 +70,17 @@ export function isSameOriginRequest(request, { requireOrigin = false } = {}) {
   return true;
 }
 
+export function decodePathSegment(raw) {
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    throw new AppError("invalid_request", "請求路徑參數無效。", 400);
+  }
+}
+
 export async function readJsonBody(request, maxBytes = 512 * 1024) {
-  const contentType = request.headers.get("Content-Type") || "";
-  if (!contentType.toLowerCase().startsWith("application/json")) {
+  const mediaType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
     throw new AppError("unsupported_media_type", "請使用 JSON 格式送出請求。", 415);
   }
 
@@ -79,15 +89,38 @@ export async function readJsonBody(request, maxBytes = 512 * 1024) {
     throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
   }
 
-  let raw;
-  try {
-    raw = await request.text();
-  } catch {
-    throw new AppError("invalid_json", "請求格式無效，請重新送出。", 400);
-  }
-
-  if (new TextEncoder().encode(raw).byteLength > maxBytes) {
-    throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
+  let raw = "";
+  if (request.body && typeof request.body.getReader === "function") {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
+          }
+          raw += decoder.decode(value, { stream: true });
+        }
+      }
+      raw += decoder.decode();
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError("invalid_json", "請求格式無效，請重新送出。", 400);
+    }
+  } else {
+    try {
+      raw = await request.text();
+    } catch {
+      throw new AppError("invalid_json", "請求格式無效，請重新送出。", 400);
+    }
+    if (new TextEncoder().encode(raw).byteLength > maxBytes) {
+      throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
+    }
   }
 
   try {
@@ -103,9 +136,8 @@ export async function readJsonBody(request, maxBytes = 512 * 1024) {
 }
 
 export function getClientIp(request) {
-  return (
-    request.headers.get("CF-Connecting-IP") ||
-    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "local"
-  );
+  const cfIp = request.headers.get("CF-Connecting-IP");
+  if (cfIp && cfIp.trim()) return cfIp.trim().slice(0, 64);
+  const xff = request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim();
+  return xff ? xff.slice(0, 64) : "local";
 }

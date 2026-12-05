@@ -1,5 +1,6 @@
 const buckets = new Map();
 const MAX_KEYS_PER_BUCKET = 2000;
+const EVICT_TARGET_SIZE = Math.floor(MAX_KEYS_PER_BUCKET * 0.9);
 
 export function checkRateLimit(bucketName, key, limit, windowMs) {
   const now = Date.now();
@@ -9,18 +10,22 @@ export function checkRateLimit(bucketName, key, limit, windowMs) {
     buckets.set(bucketName, store);
   }
 
-  if (store.size > MAX_KEYS_PER_BUCKET) {
+  if (store.size >= MAX_KEYS_PER_BUCKET) {
     for (const [k, entry] of store.entries()) {
       if (entry.resetAt <= now) store.delete(k);
     }
-    if (store.size > MAX_KEYS_PER_BUCKET) {
-      const oldestKey = store.keys().next().value;
-      if (oldestKey !== undefined) store.delete(oldestKey);
+    if (store.size >= MAX_KEYS_PER_BUCKET) {
+      for (const k of store.keys()) {
+        store.delete(k);
+        if (store.size <= EVICT_TARGET_SIZE) break;
+      }
     }
   }
 
   const existing = store.get(key);
   if (!existing || existing.resetAt <= now) {
+    // Re-insert so active keys move to the tail of Map iteration order
+    store.delete(key);
     store.set(key, { count: 1, resetAt: now + windowMs });
     return { allowed: true, remaining: limit - 1, retryAfterSeconds: 0 };
   }

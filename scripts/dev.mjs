@@ -63,16 +63,25 @@ class LocalD1 {
     return build([]);
   }
 
-  async batch(statements) {
-    this.db.exec("BEGIN");
+  batch(statements) {
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       const results = [];
-      for (const s of statements) results.push(await s.run());
+      for (const s of statements) {
+        const stmt = this.db.prepare(s.sql);
+        if (/^\s*(SELECT|WITH|PRAGMA)\b/i.test(s.sql)) {
+          const rows = stmt.all(...s.params).map(r => ({ ...r }));
+          results.push({ results: rows, meta: { changes: 0 } });
+        } else {
+          const info = stmt.run(...s.params);
+          results.push({ results: [], meta: { changes: Number(info.changes || 0) } });
+        }
+      }
       this.db.exec("COMMIT");
-      return results;
+      return Promise.resolve(results);
     } catch (error) {
       this.db.exec("ROLLBACK");
-      throw error;
+      return Promise.reject(error);
     }
   }
 }
@@ -89,22 +98,42 @@ const MIME_TYPES = {
   ".ico": "image/x-icon"
 };
 
+const PUBLIC_PREFIX = `${PUBLIC_DIR}${path.sep}`;
+
 const localAssets = {
   async fetch(request) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
     const url = new URL(request.url);
-    let relPath = decodeURIComponent(url.pathname);
+    let relPath;
+    try {
+      relPath = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+    if (relPath === "/index.html") {
+      return Response.redirect(new URL("/", request.url), 307);
+    }
     if (relPath === "/" || relPath === "") relPath = "/index.html";
-    const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, "");
-    let fullPath = path.join(PUBLIC_DIR, safePath);
+    const safePath = path.posix.normalize(relPath).replace(/^(\.\.[/\\])+/, "").replace(/^\/+/, "");
+    let fullPath = path.resolve(PUBLIC_DIR, safePath);
 
-    if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+    if (
+      (fullPath !== PUBLIC_DIR && !fullPath.startsWith(PUBLIC_PREFIX)) ||
+      !fs.existsSync(fullPath) ||
+      fs.statSync(fullPath).isDirectory()
+    ) {
       fullPath = path.join(PUBLIC_DIR, "index.html");
     }
 
     const ext = path.extname(fullPath).toLowerCase();
     const contentType = MIME_TYPES[ext] || "application/octet-stream";
     const data = fs.readFileSync(fullPath);
-    return new Response(data, { status: 200, headers: { "Content-Type": contentType } });
+    return new Response(request.method === "HEAD" ? null : data, {
+      status: 200,
+      headers: { "Content-Type": contentType }
+    });
   }
 };
 
@@ -130,6 +159,9 @@ function createLocalMockGeminiFetch() {
 const devVars = loadDevVars();
 const hasRealGeminiKey = Boolean(process.env.GEMINI_API_KEY || devVars.GEMINI_API_KEY);
 const dbPath = path.join(ROOT, ".wrangler", "local-dev.sqlite");
+const hasExplicitAdminPw = Boolean(process.env.CHATDOG_ADMIN_PASSWORD || devVars.CHATDOG_ADMIN_PASSWORD);
+const MAX_LOCAL_BODY_BYTES = 1200 * 1024;
+
 const env = {
   DB: new LocalD1(dbPath),
   ASSETS: localAssets,
@@ -140,7 +172,8 @@ const fetchImpl = hasRealGeminiKey ? fetch : createLocalMockGeminiFetch();
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = `http://${HOST}:${PORT}${req.url || "/"}`;
+    const hostHeader = req.headers.host || `${HOST}:${PORT}`;
+    const url = `http://${hostHeader}${req.url || "/"}`;
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) {
       if (Array.isArray(v)) {
@@ -151,8 +184,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     const chunks = [];
+    let bodyBytes = 0;
     if (req.method !== "GET" && req.method !== "HEAD") {
-      for await (const chunk of req) chunks.push(chunk);
+      for await (const chunk of req) {
+        bodyBytes += chunk.byteLength;
+        if (bodyBytes > MAX_LOCAL_BODY_BYTES) {
+          res.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ ok: false, error: { code: "request_too_large", message: "請求內容太長，請縮短內容再試。" } }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      }
     }
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
 
@@ -184,9 +227,18 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+server.on("error", error => {
+  console.error("[local-dev] server error:", error.message);
+  process.exitCode = 1;
+});
+
 server.listen(PORT, HOST, () => {
   console.log(`ChatDOG v2.0 local preview running at http://${HOST}:${PORT}/`);
   console.log(`Database: ${dbPath}`);
   console.log(`AI mode: ${hasRealGeminiKey ? "Real Gemini API" : "Local mock replies (set GEMINI_API_KEY in .dev.vars for real AI)"}`);
-  console.log(`Local admin confirmation password (for Hayden): ${env.CHATDOG_ADMIN_PASSWORD}`);
+  console.log(
+    hasExplicitAdminPw
+      ? "Admin confirmation password loaded from environment/.dev.vars"
+      : `Local admin confirmation password (for Hayden): ${env.CHATDOG_ADMIN_PASSWORD}`
+  );
 });

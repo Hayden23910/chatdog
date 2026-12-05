@@ -34,8 +34,12 @@
       ".account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}" +
       "@media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}" +
       ".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}" +
+      "@media(prefers-color-scheme:light){.account-reply pre{background:#e9eee6;color:#202820;border:1px solid #d4ddd1}.account-reply hr{border-top-color:#d4ddd1}}" +
+      ".account-message{font-size:12px;line-height:1.45}" +
+      "@media(prefers-color-scheme:dark){.account-message{color:#b8df9e}}" +
       ".account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}" +
       ".account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}" +
+      "@media(pointer:coarse),(max-width:720px){.composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input{font-size:16px!important}}" +
       ".account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}" +
       "@media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}" +
       "#account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}" +
@@ -68,10 +72,13 @@
       ".nav-wrap{position:relative}" +
       ".menu{cursor:pointer;border-radius:8px;transition:background .2s ease}" +
       ".menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}" +
+      ".menu:focus-visible{outline:2px solid var(--lime);outline-offset:2px}" +
       ".menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}" +
       ".nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}" +
       ".nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}" +
-      "@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .34s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .36s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>*{opacity:1;transform:translateY(0)}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}";
+      "@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .34s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .36s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>*{opacity:1;transform:translateY(0)}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}" +
+      "@media(max-width:650px) and (prefers-color-scheme:dark){.nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}}" +
+      "@media(prefers-reduced-motion:reduce){.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}}";
     document.head.append(style);
   }
 
@@ -83,7 +90,7 @@
     const field = q("#prompt");
     const composerForm = q(".composer");
     const menu = q(".menu");
-    if (composerForm && !composerForm.dataset.chatdogDemoBound && !document.querySelector("script:not([src])")) {
+    if (composerForm && !composerForm.dataset.chatdogDemoBound) {
       composerForm.dataset.chatdogDemoBound = "1";
       const replies = [
         "I like that starting point. Let’s make the tricky part smaller: what’s one piece you already understand? We can build from there.",
@@ -138,7 +145,7 @@
         });
       }
     }
-    if (menu && !menu.dataset.chatdogMenuBound && !document.querySelector("script:not([src])")) {
+    if (menu && !menu.dataset.chatdogMenuBound) {
       menu.dataset.chatdogMenuBound = "1";
       const navWrap = q(".nav-wrap");
       const setNavOpen = open => {
@@ -475,7 +482,15 @@
       resetCodePlaceholder: "例如 ABCD-EFGH-2345",
       resetApplyBtn: "重設密碼並登入",
       resetInvalidCode: "用戶名或一次性重設碼無效／已過期。",
-      resetClose: "關閉"
+      resetClose: "關閉",
+      errPromptTooLong: `每則提問不可超過 ${MAX_USER_CHARS} 個字。`,
+      emptyFallback: "（此段對話暫時未有可顯示的訊息內容。）",
+      historyFallback: "對話記錄",
+      wsAriaLabel: "ChatDOG 工作區",
+      navAriaLabel: "選擇工作區",
+      sidebarCloseAria: "收合側欄",
+      sidebarOpenAria: "開啟側欄",
+      promptLabelAria: "輸入訊息"
     },
     "zh-Hans": {
       language: "语言",
@@ -584,7 +599,15 @@
       resetCodePlaceholder: "例如 ABCD-EFGH-2345",
       resetApplyBtn: "重置密码并登录",
       resetInvalidCode: "用户名或一次性重置码无效／已过期。",
-      resetClose: "关闭"
+      resetClose: "关闭",
+      errPromptTooLong: `每条提问不可超过 ${MAX_USER_CHARS} 个字。`,
+      emptyFallback: "（此段对话暂时没有可显示的消息内容。）",
+      historyFallback: "对话记录",
+      wsAriaLabel: "ChatDOG 工作区",
+      navAriaLabel: "选择工作区",
+      sidebarCloseAria: "收起侧栏",
+      sidebarOpenAria: "打开侧栏",
+      promptLabelAria: "输入消息"
     },
     en: {
       language: "Language",
@@ -693,7 +716,15 @@
       resetCodePlaceholder: "e.g. ABCD-EFGH-2345",
       resetApplyBtn: "Reset password & sign in",
       resetInvalidCode: "Invalid or expired username or reset code.",
-      resetClose: "Close"
+      resetClose: "Close",
+      errPromptTooLong: `Each message cannot exceed ${MAX_USER_CHARS} characters.`,
+      emptyFallback: "(No visible messages in this conversation yet.)",
+      historyFallback: "Conversation",
+      wsAriaLabel: "ChatDOG workspace",
+      navAriaLabel: "Choose workspace",
+      sidebarCloseAria: "Collapse sidebar",
+      sidebarOpenAria: "Open sidebar",
+      promptLabelAria: "Message input"
     },
     ja: {
       language: "言語",
@@ -802,7 +833,15 @@
       resetCodePlaceholder: "例: ABCD-EFGH-2345",
       resetApplyBtn: "パスワードを再設定してログイン",
       resetInvalidCode: "ユーザー名または再設定コードが無効か期限切れです。",
-      resetClose: "閉じる"
+      resetClose: "閉じる",
+      errPromptTooLong: `1回の質問は ${MAX_USER_CHARS} 文字以内にしてください。`,
+      emptyFallback: "（表示できるメッセージがまだありません。）",
+      historyFallback: "会話履歴",
+      wsAriaLabel: "ChatDOG ワークスペース",
+      navAriaLabel: "ワークスペースを選択",
+      sidebarCloseAria: "サイドバーを閉じる",
+      sidebarOpenAria: "サイドバーを開く",
+      promptLabelAria: "メッセージ入力"
     }
   };
 
@@ -1003,10 +1042,34 @@
   let cachedConversations = [];
   let activeConversation = null; // { id, mode, title, messages: [{role, content, at}], createdAt, updatedAt }
   let pendingTurn = null; // { prompt, failed, errorText }
-  let activeSend = null; // { controller, mode, convId, isNew, prompt }
+  const failedTurns = new Map(); // key -> { prompt, failed: true, errorText }
+  const deletingIds = new Set();
+  let activeSend = null; // { controller, saving, mode, convId, isNew, prompt }
   let isSending = false;
   let forceShowAdminField = false;
+  let historyRequestSeq = 0;
+  let isAuthSubmitting = false;
+  let isResetSubmitting = false;
+  let lastFocusedBeforeOverlay = null;
+  let lastCompositionEndAt = 0;
   const modeDrafts = { chat: "", task: "" };
+
+  function getPendingKey(mode, convId, isNew) {
+    return `${mode}:${isNew || !convId ? "__new__" : String(convId)}`;
+  }
+
+  function getCurrentPendingTurn() {
+    if (isViewingActiveSend()) {
+      return { prompt: activeSend.prompt, failed: false, errorText: "" };
+    }
+    if (pendingTurn) return pendingTurn;
+    return failedTurns.get(getPendingKey(chatMode, activeConversation?.id, !activeConversation)) || null;
+  }
+
+  function clearAllFailedTurns() {
+    failedTurns.clear();
+    pendingTurn = null;
+  }
 
   // =========================================================================
   // 5. Security Dialog (Change Password)
@@ -1020,6 +1083,7 @@
 
   const secForm = document.createElement("form");
   secForm.id = "account-security-form";
+  secForm.noValidate = true;
 
   const makePwField = (id, autocomplete, minLength) => {
     const label = document.createElement("label");
@@ -1089,14 +1153,18 @@
   const resetReqForm = document.createElement("form");
   resetReqForm.className = "account-reset-form";
   resetReqForm.id = "account-reset-request-form";
+  resetReqForm.noValidate = true;
 
   const resetReqUserLabel = document.createElement("label");
   const resetReqUserCaption = document.createElement("span");
   const resetReqUserInput = document.createElement("input");
   resetReqUserInput.type = "text";
   resetReqUserInput.autocomplete = "username";
+  resetReqUserInput.autocapitalize = "none";
+  resetReqUserInput.autocorrect = "off";
+  resetReqUserInput.spellcheck = false;
   resetReqUserInput.minLength = 3;
-  resetReqUserInput.maxLength = 24;
+  resetReqUserInput.maxLength = 64;
   resetReqUserInput.required = true;
   resetReqUserLabel.append(resetReqUserCaption, resetReqUserInput);
 
@@ -1120,14 +1188,17 @@
   resetRedeemForm.className = "account-reset-form";
   resetRedeemForm.id = "account-reset-redeem-form";
   resetRedeemForm.hidden = true;
+  resetRedeemForm.noValidate = true;
 
   const resetRedeemUserLabel = document.createElement("label");
   const resetRedeemUserCaption = document.createElement("span");
   const resetRedeemUserInput = document.createElement("input");
   resetRedeemUserInput.type = "text";
   resetRedeemUserInput.autocomplete = "username";
-  resetRedeemUserInput.minLength = 3;
-  resetRedeemUserInput.maxLength = 24;
+  resetRedeemUserInput.autocapitalize = "none";
+  resetRedeemUserInput.autocorrect = "off";
+  resetRedeemUserInput.spellcheck = false;
+  resetRedeemUserInput.maxLength = 64;
   resetRedeemUserInput.required = true;
   resetRedeemUserLabel.append(resetRedeemUserCaption, resetRedeemUserInput);
 
@@ -1136,6 +1207,9 @@
   const resetCodeInput = document.createElement("input");
   resetCodeInput.type = "text";
   resetCodeInput.autocomplete = "one-time-code";
+  resetCodeInput.autocapitalize = "characters";
+  resetCodeInput.autocorrect = "off";
+  resetCodeInput.spellcheck = false;
   resetCodeInput.className = "account-reset-code-input";
   resetCodeInput.maxLength = 24;
   resetCodeInput.required = true;
@@ -1184,14 +1258,30 @@
   // =========================================================================
   // 6. API Helper
   // =========================================================================
+  function handleSessionExpired() {
+    if (!currentUser) return;
+    if (activeSend) {
+      activeSend.controller.abort();
+      activeSend = null;
+      setSendingState(false);
+    }
+    if (securityDialog.open) securityDialog.close();
+    if (resetDialog.open) resetDialog.close();
+    currentUser = null;
+    resetSessionWorkspaceState();
+    closeDrawer(false);
+    openAuthOverlay("login", t("pwSignedOut"));
+  }
+
   async function apiRequest(path, options = {}) {
+    const { suppressSessionRedirect = false, ...fetchOptions } = options;
     const response = await fetch(path, {
       credentials: "same-origin",
-      ...options,
+      ...fetchOptions,
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        ...(options.headers || {})
+        ...(fetchOptions.headers || {})
       }
     });
     const data = await response.json().catch(() => ({}));
@@ -1201,6 +1291,13 @@
       err.code = code;
       err.status = response.status;
       err.rawMessage = data?.error?.message || "";
+      if (
+        !suppressSessionRedirect &&
+        (response.status === 401 || code === "not_signed_in") &&
+        currentUser
+      ) {
+        handleSessionExpired();
+      }
       throw err;
     }
     return data;
@@ -1217,6 +1314,7 @@
       invalid_password: t("errInvalidPassword"),
       password_mismatch: t("errPasswordMismatch"),
       invalid_reset_code: t("resetInvalidCode"),
+      not_signed_in: t("pwSignedOut"),
       rate_limited: t("errRateLimited")
     };
     return map[code] || fallback || t("errGeneric");
@@ -1345,7 +1443,6 @@
         }
         const li = document.createElement("li");
         appendInlineMarkdown(li, bullet[3]);
-        if (listTag === "ol") li.value = parseInt(bullet[2], 10);
         listStack[listStack.length - 1].element.append(li);
         continue;
       }
@@ -1418,7 +1515,8 @@
     if (passwordInput) {
       passwordInput.autocomplete = creating ? "new-password" : "current-password";
       passwordInput.placeholder = creating ? t("passwordPlaceholderCreate") : t("passwordPlaceholderLogin");
-      passwordInput.minLength = 8;
+      if (creating) passwordInput.minLength = 8;
+      else passwordInput.removeAttribute("minlength");
     }
 
     const confirmLabel = q('label[for="admin-confirm"]', overlay);
@@ -1505,6 +1603,11 @@
     if (promptInput) {
       promptInput.placeholder = isTask ? t("promptTask") : t("promptChat");
     }
+    workspace.setAttribute("aria-label", t("wsAriaLabel"));
+    q(".account-mode-nav", workspace)?.setAttribute("aria-label", t("navAriaLabel"));
+    sideToggle?.setAttribute("aria-label", t("sidebarCloseAria"));
+    topToggle?.setAttribute("aria-label", t("sidebarOpenAria"));
+    q('label[for="account-prompt"]', workspace)?.setAttribute("aria-label", t("promptLabelAria"));
     if (sendBtn) {
       sendBtn.setAttribute("aria-label", isTask ? t("taskModeName") : t("chatModeName"));
     }
@@ -1515,8 +1618,12 @@
     if (currentUser) {
       setText("#account-role-label", currentUser.role === "admin" ? t("roleAdmin") : t("roleMember"));
     }
-    if (!isSending && chatStatus) {
-      chatStatus.textContent = t("idleStatus");
+    if (chatStatus) {
+      if (isSending && activeSend && !activeSend.saving) {
+        chatStatus.textContent = activeSend.mode === "task" ? t("waitingTask") : t("waitingChat");
+      } else {
+        chatStatus.textContent = t("idleStatus");
+      }
     }
 
     // Security dialog labels
@@ -1578,13 +1685,25 @@
     authMessage.textContent = String(text || "");
   }
 
+  function resetPasswordInputVisibility() {
+    [passwordInput, confirmInput, adminCodeInput].forEach(el => {
+      if (el) el.type = "password";
+    });
+    qa(".account-show", overlay).forEach(btn => {
+      btn.setAttribute("aria-pressed", "false");
+      btn.textContent = t("show");
+    });
+  }
+
   function setAuthMode(nextMode, notice = "") {
+    if (isAuthSubmitting) return;
     authMode = nextMode === "create" ? "create" : "login";
     forceShowAdminField = false;
     if (usernameInput) usernameInput.value = "";
     if (passwordInput) passwordInput.value = "";
     if (confirmInput) confirmInput.value = "";
     if (adminCodeInput) adminCodeInput.value = "";
+    resetPasswordInputVisibility();
     if (forgotHelp) forgotHelp.hidden = true;
     forgotBtn?.setAttribute("aria-expanded", "false");
     setAuthMessage(notice);
@@ -1592,6 +1711,9 @@
   }
 
   function openAuthOverlay(nextMode = "login", notice = "") {
+    if (overlay.hidden && document.activeElement instanceof HTMLElement) {
+      lastFocusedBeforeOverlay = document.activeElement;
+    }
     setBackgroundLock(true);
     overlay.hidden = false;
     workspace.hidden = true;
@@ -1600,19 +1722,33 @@
   }
 
   function closeAuthOverlay() {
+    if (isAuthSubmitting) return;
+    resetPasswordInputVisibility();
     overlay.hidden = true;
     if (!currentUser) {
       workspace.hidden = true;
       setBackgroundLock(false);
+      if (lastFocusedBeforeOverlay && document.contains(lastFocusedBeforeOverlay)) {
+        lastFocusedBeforeOverlay.focus();
+      }
+      lastFocusedBeforeOverlay = null;
     }
   }
 
+  function matchesUsernameToken(key, needle) {
+    if (!needle) return false;
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const boundaryRe = new RegExp(`(^|[^a-z0-9_-])${escaped}([^a-z0-9_-]|$)`, "i");
+    return boundaryRe.test(String(key || ""));
+  }
+
   function collectLegacyLocalHistory(username) {
-    const needle = String(username || "").toLowerCase();
+    const needle = String(username || "").trim().toLowerCase();
+    if (!needle) return [];
     const entries = [];
     try {
       for (const key of Object.keys(localStorage)) {
-        if (!/history/i.test(key) || !key.toLowerCase().includes(needle)) continue;
+        if (!/history/i.test(key) || !matchesUsernameToken(key, needle)) continue;
         try {
           entries.push({ key, value: JSON.parse(localStorage.getItem(key) || "null") });
         } catch {}
@@ -1621,12 +1757,16 @@
     return entries;
   }
 
-  function clearLegacyLocalHistory(username) {
-    const needle = String(username || "").toLowerCase();
+  function clearLegacyLocalHistory(username, keysToClear = null) {
+    const needle = String(username || "").trim().toLowerCase();
+    if (!needle) return;
+    const allowedSet = keysToClear ? new Set(keysToClear) : null;
     try {
       for (const key of Object.keys(localStorage)) {
-        if (/history/i.test(key) && key.toLowerCase().includes(needle)) {
-          localStorage.removeItem(key);
+        if (/history/i.test(key) && matchesUsernameToken(key, needle)) {
+          if (!allowedSet || allowedSet.has(key)) {
+            localStorage.removeItem(key);
+          }
         }
         if (/account/i.test(key)) {
           try {
@@ -1646,11 +1786,16 @@
     const legacyData = collectLegacyLocalHistory(user.username);
     if (!legacyData.length) return;
     try {
-      await apiRequest("/api/auth/import-history", {
+      const res = await apiRequest("/api/auth/import-history", {
         method: "POST",
         body: JSON.stringify({ legacyData })
       });
-      clearLegacyLocalHistory(user.username);
+      if (res && res.ok) {
+        clearLegacyLocalHistory(
+          user.username,
+          legacyData.map(item => item.key)
+        );
+      }
     } catch {
       // Non-fatal
     }
@@ -1665,7 +1810,7 @@
   }
 
   function isViewingActiveSend() {
-    if (!activeSend || activeSend.mode !== chatMode) return false;
+    if (!activeSend || activeSend.saving || activeSend.mode !== chatMode) return false;
     if (activeConversation) return String(activeConversation.id) === String(activeSend.convId);
     return Boolean(activeSend.isNew);
   }
@@ -1687,14 +1832,13 @@
     if (!threadSection) return;
     const savedMessages = Array.isArray(activeConversation?.messages) ? activeConversation.messages : [];
     const showingActiveSend = isViewingActiveSend();
-    const effectivePending = showingActiveSend ? { prompt: activeSend.prompt, failed: false, errorText: "" } : pendingTurn;
+    const effectivePending = getCurrentPendingTurn();
     const showLoading = Boolean(loading || showingActiveSend);
     const hasContent = savedMessages.length > 0 || Boolean(effectivePending) || Boolean(activeConversation);
 
     // P0 FIX: explicitly toggle welcome home vs conversation thread!
     if (homeSection) homeSection.hidden = hasContent;
     threadSection.hidden = !hasContent;
-    workspace.classList.toggle("has-thread", hasContent);
     threadSection.replaceChildren();
 
     if (!hasContent) return;
@@ -1721,7 +1865,7 @@
       const fallback = document.createElement("div");
       fallback.className = "account-reply";
       const p = document.createElement("p");
-      p.textContent = "（呢段對話暫時未有可顯示嘅訊息內容。）";
+      p.textContent = t("emptyFallback");
       fallback.append(p);
       threadSection.append(renderAssistantBubble(fallback, false));
     }
@@ -1756,7 +1900,8 @@
         retryBtn.className = "account-retry";
         retryBtn.textContent = t("retryBtn");
         retryBtn.addEventListener("click", () => {
-          if (pendingTurn?.prompt) sendChatMessage(pendingTurn.prompt, true);
+          const retryTurn = getCurrentPendingTurn();
+          if (retryTurn?.prompt) sendChatMessage(retryTurn.prompt, true);
         });
         body.append(retryBtn);
         threadSection.append(renderAssistantBubble(body, false));
@@ -1783,42 +1928,48 @@
   }
 
   function openConversationById(convId) {
+    if (deletingIds.has(String(convId))) return;
     const item = cachedConversations.find(c => String(c.id) === String(convId));
     if (!item) return;
     activeConversation = {
       ...item,
       messages: Array.isArray(item.messages) ? item.messages.slice() : []
     };
-    pendingTurn = null;
+    pendingTurn = failedTurns.get(getPendingKey(chatMode, activeConversation.id, false)) || null;
     const viewingSend = isViewingActiveSend();
     if (chatStatus) {
-      chatStatus.textContent = viewingSend
-        ? activeSend.mode === "task"
-          ? t("waitingTask")
-          : t("waitingChat")
-        : t("idleStatus");
+      if (isSending && activeSend && !activeSend.saving) {
+        chatStatus.textContent = activeSend.mode === "task" ? t("waitingTask") : t("waitingChat");
+      } else {
+        chatStatus.textContent = pendingTurn?.failed ? t("retryStatus") : t("idleStatus");
+      }
     }
     renderThread({ loading: viewingSend, scrollToStart: true });
     syncActiveHistorySelection();
     closeDrawer(false);
   }
 
-  async function deleteConversationById(convId, triggerBtn) {
-    if (activeSend && String(activeSend.convId) === String(convId)) return;
+  async function deleteConversationById(convId) {
+    const idStr = String(convId);
+    if ((activeSend && String(activeSend.convId) === idStr) || deletingIds.has(idStr)) return;
     if (!window.confirm(t("deleteConfirm"))) return;
-    if (triggerBtn) triggerBtn.disabled = true;
+    deletingIds.add(idStr);
+    renderHistoryList();
     try {
       await apiRequest("/api/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
-      cachedConversations = cachedConversations.filter(c => String(c.id) !== String(convId));
-      if (activeConversation && String(activeConversation.id) === String(convId)) {
+      failedTurns.delete(getPendingKey("chat", idStr, false));
+      failedTurns.delete(getPendingKey("task", idStr, false));
+      cachedConversations = cachedConversations.filter(c => String(c.id) !== idStr);
+      if (activeConversation && String(activeConversation.id) === idStr) {
         activeConversation = null;
         pendingTurn = null;
         renderThread();
       }
-      renderHistoryList();
     } catch (error) {
       if (chatStatus) chatStatus.textContent = error.message;
-      if (triggerBtn) triggerBtn.disabled = false;
+    } finally {
+      deletingIds.delete(idStr);
+      if (currentUser) renderHistoryList();
     }
   }
 
@@ -1849,6 +2000,8 @@
     const fragment = document.createDocumentFragment();
     for (const item of filtered) {
       const itemId = String(item.id);
+      const isDeleting = deletingIds.has(itemId);
+      const isBusyConv = Boolean(activeSend && String(activeSend.convId) === itemId);
       const row = document.createElement("div");
       row.className = "account-history-row";
 
@@ -1856,12 +2009,12 @@
       openBtn.type = "button";
       openBtn.className = "account-history-open";
       openBtn.dataset.convId = itemId;
-      openBtn.disabled = false;
+      openBtn.disabled = isDeleting;
       if (activeConversation && String(activeConversation.id) === itemId) {
         openBtn.setAttribute("aria-current", "true");
       }
       const label = document.createElement("span");
-      label.textContent = "◷　" + (item.title || "對話記錄");
+      label.textContent = "◷　" + (item.title || t("historyFallback"));
       const time = document.createElement("small");
       time.textContent = formatDate(item.updatedAt);
       openBtn.append(label, time);
@@ -1871,7 +2024,7 @@
       delBtn.className = "account-history-delete";
       delBtn.dataset.convId = itemId;
       delBtn.textContent = "×";
-      delBtn.disabled = Boolean(activeSend && String(activeSend.convId) === itemId);
+      delBtn.disabled = isDeleting || isBusyConv;
       delBtn.setAttribute("aria-label", t("deleteAria"));
       delBtn.title = t("deleteAria");
 
@@ -1889,7 +2042,7 @@
     if (delBtn && historyList.contains(delBtn)) {
       event.stopPropagation();
       const convId = delBtn.dataset.convId;
-      if (convId) deleteConversationById(convId, delBtn);
+      if (convId) deleteConversationById(convId);
       return;
     }
     const openBtn = target.closest(".account-history-open");
@@ -1901,14 +2054,15 @@
 
   async function refreshHistory() {
     if (!currentUser) return;
+    const reqSeq = ++historyRequestSeq;
     const requestedMode = chatMode;
     try {
       const data = await apiRequest("/api/conversations?mode=" + encodeURIComponent(requestedMode));
-      if (requestedMode !== chatMode) return;
+      if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
       cachedConversations = Array.isArray(data.conversations) ? data.conversations : [];
       renderHistoryList();
     } catch (error) {
-      if (requestedMode !== chatMode) return;
+      if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
       cachedConversations = [];
       renderHistoryList();
       if (chatStatus) chatStatus.textContent = error.message;
@@ -1917,14 +2071,14 @@
 
   function startNewConversation() {
     activeConversation = null;
-    pendingTurn = null;
+    pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;
     const viewingSend = isViewingActiveSend();
     if (chatStatus) {
-      chatStatus.textContent = viewingSend
-        ? activeSend.mode === "task"
-          ? t("waitingTask")
-          : t("waitingChat")
-        : t("idleStatus");
+      if (isSending && activeSend && !activeSend.saving) {
+        chatStatus.textContent = activeSend.mode === "task" ? t("waitingTask") : t("waitingChat");
+      } else {
+        chatStatus.textContent = pendingTurn?.failed ? t("retryStatus") : t("idleStatus");
+      }
     }
     renderThread({ loading: viewingSend });
     syncActiveHistorySelection();
@@ -1941,7 +2095,7 @@
     if (promptInput) modeDrafts[chatMode] = promptInput.value;
     chatMode = nextMode;
     activeConversation = null;
-    pendingTurn = null;
+    pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;
     if (searchInput) searchInput.value = "";
     if (promptInput) {
       promptInput.value = modeDrafts[chatMode] || "";
@@ -1953,11 +2107,27 @@
     refreshHistory();
   }
 
+  function resetSessionWorkspaceState() {
+    chatMode = "chat";
+    modeDrafts.chat = "";
+    modeDrafts.task = "";
+    if (promptInput) {
+      promptInput.value = "";
+      promptInput.style.height = "auto";
+    }
+    if (searchInput) searchInput.value = "";
+    activeConversation = null;
+    clearAllFailedTurns();
+    cachedConversations = [];
+    deletingIds.clear();
+  }
+
   function activateWorkspace(user) {
     currentUser = user;
     overlay.hidden = true;
     workspace.hidden = false;
     setBackgroundLock(true);
+    resetSessionWorkspaceState();
     syncSidebar();
 
     const setText = (selector, value) => {
@@ -1984,9 +2154,6 @@
       adminLink.remove();
     }
 
-    activeConversation = null;
-    pendingTurn = null;
-    cachedConversations = [];
     updateWorkspaceCopy();
     renderThread();
     refreshHistory();
@@ -2001,15 +2168,20 @@
     const encoder = new TextEncoder();
     const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();
 
-    // Walk backward in complete user+assistant pairs so history ALWAYS starts on a "user" turn
+    // Walk backward in complete valid user+assistant pairs so history ALWAYS starts on a "user" turn
     for (let i = history.length - 1; i >= 1; i -= 1) {
       if (packed.length + 2 > MAX_CONTEXT_MESSAGES) break;
       const assistantMsg = history[i];
       const userMsg = history[i - 1];
       if (assistantMsg?.role === "assistant" && userMsg?.role === "user") {
+        const userText = typeof userMsg.content === "string" ? userMsg.content.trim() : "";
+        const assistantText = typeof assistantMsg.content === "string" ? assistantMsg.content.trim() : "";
+        if (!userText || !assistantText || [...userText].length > MAX_USER_CHARS || [...assistantText].length > 32000) {
+          break;
+        }
         const candidate = [
-          { role: "user", content: userMsg.content },
-          { role: "assistant", content: assistantMsg.content },
+          { role: "user", content: userText },
+          { role: "assistant", content: assistantText },
           ...packed
         ];
         const size = encoder.encode(JSON.stringify({ mode, messages: candidate })).byteLength;
@@ -2032,7 +2204,7 @@
     const text = String(rawText || "").trim();
     if (!text) return;
     if ([...text].length > MAX_USER_CHARS) {
-      if (chatStatus) chatStatus.textContent = `每則提問唔可以多過 ${MAX_USER_CHARS} 個字。`;
+      if (chatStatus) chatStatus.textContent = t("errPromptTooLong");
       return;
     }
 
@@ -2044,11 +2216,14 @@
           messages: Array.isArray(activeConversation.messages) ? activeConversation.messages.slice() : []
         }
       : null;
+    if (baseConversation && deletingIds.has(String(baseConversation.id))) return;
     const targetConvId = baseConversation?.id || crypto.randomUUID();
+    const pendingKey = getPendingKey(requestMode, targetConvId, isNewConv);
 
     const controller = new AbortController();
     const sendJob = {
       controller,
+      saving: false,
       mode: requestMode,
       convId: targetConvId,
       isNew: isNewConv,
@@ -2064,6 +2239,7 @@
     }
 
     pendingTurn = null;
+    failedTurns.delete(pendingKey);
     setSendingState(true);
     if (chatStatus) {
       chatStatus.textContent = requestMode === "task" ? t("waitingTask") : t("waitingChat");
@@ -2078,7 +2254,7 @@
         signal: controller.signal
       });
 
-      if (activeSend !== sendJob) return;
+      if (activeSend !== sendJob || !currentUser) return;
       if (typeof answer.reply !== "string" || !answer.reply.trim()) {
         throw new Error(t("errGeneric"));
       }
@@ -2105,9 +2281,17 @@
             updatedAt: Date.now()
           };
 
-      const stillViewing = isViewingActiveSend();
-      activeSend = null;
-      if (stillViewing) {
+      const wasViewing = isViewingActiveSend();
+      sendJob.saving = true;
+
+      if (requestMode === chatMode) {
+        cachedConversations = [
+          savedConversation,
+          ...cachedConversations.filter(c => String(c.id) !== String(savedConversation.id))
+        ];
+      }
+
+      if (wasViewing) {
         activeConversation = {
           ...savedConversation,
           messages: savedConversation.messages.slice()
@@ -2115,12 +2299,18 @@
         pendingTurn = null;
         renderThread({ animate: true });
       }
+      if (requestMode === chatMode) {
+        renderHistoryList();
+      }
 
+      // Keep activeSend alive through D1 persistence so Delete / Signout cannot race with save
       try {
         await apiRequest("/api/conversations", {
           method: "POST",
-          body: JSON.stringify(savedConversation)
+          body: JSON.stringify(savedConversation),
+          signal: controller.signal
         });
+        if (activeSend !== sendJob || !currentUser) return;
         if (requestMode === chatMode) {
           cachedConversations = [
             savedConversation,
@@ -2129,33 +2319,46 @@
           renderHistoryList();
         }
         if (chatStatus) chatStatus.textContent = t("idleStatus");
-      } catch {
+      } catch (saveErr) {
+        if (saveErr?.name === "AbortError" || !currentUser) return;
         // Keep AI reply visible even if cloud save transiently fails
         if (chatStatus) chatStatus.textContent = t("errSaveWarning");
       }
     } catch (error) {
-      if (activeSend !== sendJob) return;
-      const stillViewing = isViewingActiveSend();
-      activeSend = null;
+      if (activeSend !== sendJob || !currentUser) return;
       const errorText =
         navigator.onLine === false
           ? t("errOffline")
           : error?.name === "AbortError"
             ? t("errGeneric")
             : error?.message || t("errGeneric");
-      if (stillViewing) {
-        pendingTurn = { prompt: text, failed: true, errorText };
+      const failedEntry = { prompt: text, failed: true, errorText };
+      failedTurns.set(pendingKey, failedEntry);
+      if (isViewingActiveSend()) {
+        pendingTurn = failedEntry;
+        activeSend = null;
         renderThread({ animate: false });
         if (chatStatus) chatStatus.textContent = t("retryStatus");
       }
     } finally {
       clearTimeout(timer);
-      if (activeSend === sendJob) {
+      const finishedCurrent = activeSend === sendJob;
+      if (finishedCurrent) {
         activeSend = null;
       }
       if (!activeSend) {
         setSendingState(false);
-        if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) {
+        if (finishedCurrent && currentUser && sendJob.mode === chatMode) {
+          renderHistoryList();
+        }
+        if (
+          currentUser &&
+          !workspace.hidden &&
+          !securityDialog.open &&
+          !resetDialog.open &&
+          !matchMedia("(pointer: coarse)").matches &&
+          !promptInput.disabled
+        ) {
           promptInput.focus({ preventScroll: true });
         }
       }
@@ -2184,10 +2387,19 @@
   });
 
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
-      if (!overlay.hidden && !resetDialog.open) closeAuthOverlay();
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      if (securityDialog.open || resetDialog.open) return;
+      if (!overlay.hidden) closeAuthOverlay();
       else if (workspace.classList.contains("sidebar-open")) closeDrawer(true);
     }
+  });
+
+  securityDialog.addEventListener("cancel", event => {
+    event.stopPropagation();
+  });
+  resetDialog.addEventListener("cancel", event => {
+    event.stopPropagation();
+    if (isResetSubmitting) event.preventDefault();
   });
 
   qa(".account-show", overlay).forEach(btn => {
@@ -2204,6 +2416,7 @@
   usernameInput?.addEventListener("input", updateAdminFieldVisibility);
 
   forgotBtn?.addEventListener("click", () => {
+    if (isAuthSubmitting) return;
     resetReqForm.reset();
     resetRedeemForm.reset();
     const typedUsername = (usernameInput?.value || "").trim();
@@ -2216,24 +2429,37 @@
     resetReqUserInput.focus();
   });
 
-  resetTabReq.addEventListener("click", () => setResetTab("request"));
-  resetTabRedeem.addEventListener("click", () => setResetTab("redeem"));
-  resetReqClose.addEventListener("click", () => resetDialog.close());
-  resetRedeemClose.addEventListener("click", () => resetDialog.close());
+  resetTabReq.addEventListener("click", () => {
+    if (!isResetSubmitting) setResetTab("request");
+  });
+  resetTabRedeem.addEventListener("click", () => {
+    if (!isResetSubmitting) setResetTab("redeem");
+  });
+  resetReqClose.addEventListener("click", () => {
+    if (!isResetSubmitting) resetDialog.close();
+  });
+  resetRedeemClose.addEventListener("click", () => {
+    if (!isResetSubmitting) resetDialog.close();
+  });
 
   resetReqForm.addEventListener("submit", async event => {
     event.preventDefault();
+    if (isResetSubmitting) return;
     resetStatus.textContent = "";
     const uname = resetReqUserInput.value.trim();
     if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {
       resetStatus.textContent = t("errInvalidUsername");
       return;
     }
+    isResetSubmitting = true;
     resetReqSubmit.disabled = true;
+    resetReqClose.disabled = true;
+    resetTabRedeem.disabled = true;
     resetReqSubmit.textContent = t("resetSending");
     try {
       await apiRequest("/api/auth/reset-requests", {
         method: "POST",
+        suppressSessionRedirect: true,
         body: JSON.stringify({ username: uname, note: resetNoteInput.value.trim() })
       });
       resetNoteInput.value = "";
@@ -2242,19 +2468,23 @@
     } catch (error) {
       resetStatus.textContent = error?.message || t("errGeneric");
     } finally {
+      isResetSubmitting = false;
       resetReqSubmit.disabled = false;
+      resetReqClose.disabled = false;
+      resetTabRedeem.disabled = false;
       resetReqSubmit.textContent = t("resetSubmitReq");
     }
   });
 
   resetRedeemForm.addEventListener("submit", async event => {
     event.preventDefault();
+    if (isResetSubmitting) return;
     resetStatus.textContent = "";
     const uname = resetRedeemUserInput.value.trim();
     const code = resetCodeInput.value.trim();
     const nextPw = resetNewPw.input.value;
     const confirmPw = resetConfirmPw.input.value;
-    if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {
+    if (!uname || uname.length > 64) {
       resetStatus.textContent = t("errInvalidUsername");
       return;
     }
@@ -2262,7 +2492,7 @@
       resetStatus.textContent = t("resetInvalidCode");
       return;
     }
-    if ([...nextPw].length < 8 || nextPw.length > 1024) {
+    if ([...nextPw].length < 8 || nextPw.length > 1024 || !nextPw.trim()) {
       resetStatus.textContent = t("errInvalidPassword");
       return;
     }
@@ -2270,11 +2500,15 @@
       resetStatus.textContent = t("errPasswordMismatch");
       return;
     }
+    isResetSubmitting = true;
     resetRedeemSubmit.disabled = true;
+    resetRedeemClose.disabled = true;
+    resetTabReq.disabled = true;
     resetRedeemSubmit.textContent = t("resetSending");
     try {
       const result = await apiRequest("/api/auth/reset-password", {
         method: "POST",
+        suppressSessionRedirect: true,
         body: JSON.stringify({
           username: uname,
           resetCode: code,
@@ -2283,19 +2517,23 @@
         })
       });
       resetRedeemForm.reset();
-      resetDialog.close();
+      if (resetDialog.open) resetDialog.close();
       await migrateLegacyHistoryIfAny(result.user);
       activateWorkspace(result.user);
     } catch (error) {
       resetStatus.textContent = error?.message || t("resetInvalidCode");
     } finally {
+      isResetSubmitting = false;
       resetRedeemSubmit.disabled = false;
+      resetRedeemClose.disabled = false;
+      resetTabReq.disabled = false;
       resetRedeemSubmit.textContent = t("resetApplyBtn");
     }
   });
 
   authForm.addEventListener("submit", async event => {
     event.preventDefault();
+    if (isAuthSubmitting) return;
     setAuthMessage("");
     const username = (usernameInput?.value || "").trim();
     const password = passwordInput?.value || "";
@@ -2306,46 +2544,70 @@
       setAuthMessage(t("errMissingFields"));
       return;
     }
-    if (!/^[A-Za-z0-9_-]{3,24}$/.test(username)) {
-      setAuthMessage(t("errInvalidUsername"));
-      return;
-    }
-    if ([...password].length < 8 || password.length > 1024) {
-      setAuthMessage(t("errInvalidPassword"));
-      return;
-    }
     const isCreate = authMode === "create";
-    if (isCreate && password !== confirmPassword) {
-      setAuthMessage(t("errPasswordMismatch"));
-      return;
+    if (isCreate) {
+      if (!/^[A-Za-z0-9_-]{3,24}$/.test(username)) {
+        setAuthMessage(t("errInvalidUsername"));
+        return;
+      }
+      if ([...password].length < 8 || password.length > 1024 || !password.trim()) {
+        setAuthMessage(t("errInvalidPassword"));
+        return;
+      }
+      if (password !== confirmPassword) {
+        setAuthMessage(t("errPasswordMismatch"));
+        return;
+      }
+    } else {
+      if (username.length > 64 || password.length > 1024) {
+        setAuthMessage(t("errInvalidCredentials"));
+        return;
+      }
     }
 
+    isAuthSubmitting = true;
+    if (loginTab) loginTab.disabled = true;
+    if (createTab) createTab.disabled = true;
+    if (closeAuthBtn) closeAuthBtn.disabled = true;
+    if (forgotBtn) forgotBtn.disabled = true;
     if (authSubmit) {
       authSubmit.disabled = true;
       authSubmit.textContent = isCreate ? t("creating") : t("signingIn");
     }
 
+    let authSucceeded = false;
     try {
       const result = await apiRequest(isCreate ? "/api/auth/register" : "/api/auth/login", {
         method: "POST",
+        suppressSessionRedirect: true,
         body: JSON.stringify({ username, password, adminCode })
       });
+      authSucceeded = true;
       await migrateLegacyHistoryIfAny(result.user);
       activateWorkspace(result.user);
     } catch (error) {
       if (error?.code === "admin_verification_failed" || error?.code === "admin_setup_required") {
         forceShowAdminField = true;
         updateAdminFieldVisibility();
+        if (adminCodeInput) adminCodeInput.value = "";
       }
       setAuthMessage(error?.message || t("errGeneric"), error?.code || "");
     } finally {
+      isAuthSubmitting = false;
+      if (loginTab) loginTab.disabled = false;
+      if (createTab) createTab.disabled = false;
+      if (closeAuthBtn) closeAuthBtn.disabled = false;
+      if (forgotBtn) forgotBtn.disabled = false;
       if (authSubmit) {
         authSubmit.disabled = false;
-        authSubmit.textContent = isCreate ? t("createAccount") : t("signIn");
+        authSubmit.textContent = authMode === "create" ? t("createAccount") : t("signIn");
       }
-      if (passwordInput) passwordInput.value = "";
-      if (confirmInput) confirmInput.value = "";
-      if (adminCodeInput) adminCodeInput.value = "";
+      if (authSucceeded) {
+        if (passwordInput) passwordInput.value = "";
+        if (confirmInput) confirmInput.value = "";
+        if (adminCodeInput) adminCodeInput.value = "";
+        resetPasswordInputVisibility();
+      }
     }
   });
 
@@ -2366,7 +2628,7 @@
     const newPw = secNew.input.value;
     const confirmPw = secConfirm.input.value;
 
-    if ([...newPw].length < 8 || newPw.length > 1024) {
+    if ([...newPw].length < 8 || newPw.length > 1024 || !newPw.trim()) {
       secStatus.textContent = t("errInvalidPassword");
       return;
     }
@@ -2412,21 +2674,25 @@
 
   // Sign out (keeps background inert while login overlay stays open!)
   signoutBtn?.addEventListener("click", async () => {
-    if (activeSend) {
-      activeSend.controller.abort();
-      activeSend = null;
-      setSendingState(false);
+    if (signoutBtn.disabled) return;
+    signoutBtn.disabled = true;
+    try {
+      if (activeSend) {
+        activeSend.controller.abort();
+        activeSend = null;
+        setSendingState(false);
+      }
+      await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => {});
+      currentUser = null;
+      resetSessionWorkspaceState();
+      closeDrawer(false);
+      openAuthOverlay("login", t("signedOutNotice"));
+    } finally {
+      signoutBtn.disabled = false;
     }
-    await apiRequest("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
-    currentUser = null;
-    activeConversation = null;
-    pendingTurn = null;
-    cachedConversations = [];
-    closeDrawer(false);
-    openAuthOverlay("login", t("signedOutNotice"));
   });
 
-  // Composer submit & IME-safe Enter handling
+  // Composer submit & Safari/CJK IME-safe Enter handling
   chatForm?.addEventListener("submit", event => {
     event.preventDefault();
     sendChatMessage(promptInput ? promptInput.value : "");
@@ -2438,6 +2704,7 @@
   });
   promptInput?.addEventListener("compositionend", () => {
     isImeComposing = false;
+    lastCompositionEndAt = Date.now();
   });
   promptInput?.addEventListener("input", resizePrompt);
   promptInput?.addEventListener("keydown", event => {
@@ -2446,7 +2713,8 @@
       event.shiftKey ||
       isImeComposing ||
       event.isComposing ||
-      event.keyCode === 229
+      event.keyCode === 229 ||
+      Date.now() - lastCompositionEndAt < 80
     ) {
       return;
     }
@@ -2465,16 +2733,18 @@
 
   async function boot() {
     try {
-      const data = await apiRequest("/api/auth/me");
-      if (data?.user) {
+      const data = await apiRequest("/api/auth/me", { suppressSessionRedirect: true });
+      if (data?.user && !currentUser && overlay.hidden) {
         await migrateLegacyHistoryIfAny(data.user);
-        activateWorkspace(data.user);
+        if (!currentUser && overlay.hidden) {
+          activateWorkspace(data.user);
+        }
         return;
       }
     } catch {
       // Signed out — landing page remains scrollable and interactive!
     }
-    if (location.hash === "#account") {
+    if (location.hash === "#account" && !currentUser && overlay.hidden) {
       openAuthOverlay("login");
     }
   }

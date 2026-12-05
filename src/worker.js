@@ -26,6 +26,17 @@ function withSecurityHeaders(response, { isHtml = false } = {}) {
   });
 }
 
+function redirectWithSecurityHeaders(targetUrl, status) {
+  return new Response(null, {
+    status,
+    headers: {
+      ...SECURITY_HEADERS,
+      Location: String(targetUrl),
+      "Cache-Control": "no-store"
+    }
+  });
+}
+
 function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
   let html = rawHtml;
   const isV2 = html.includes('data-chatdog-version="2"');
@@ -41,8 +52,8 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
       .replaceAll("color:var(--green)", "color:var(--lime)")
       .replaceAll(".account-account-note", ".account-note")
       .replaceAll("12 characters or more", "8 characters or more")
-      .replace(/\bminlength=(["'])12\1/gi, 'minlength=$18$1');
-    if (!html.includes("/api/chatdog-cloud.js") && !html.includes('src="/app.js"')) {
+      .replace(/\bminlength=(["'])12\1/gi, (_m, q) => `minlength=${q}8${q}`);
+    if (!html.includes("/api/chatdog-cloud.js") && !/src=["']\/app\.js(?:\?|["'])/.test(html)) {
       html = html.replace(/<\/body>/i, '<script src="/api/chatdog-cloud.js" defer></script></body>');
     }
   }
@@ -55,20 +66,9 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
 }
 
 async function serveAppClientJs(request, env) {
-  if (env?.ASSETS) {
-    const assetUrl = new URL("/app.js", request.url);
-    const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET" }));
-    const contentType = asset.headers.get("content-type") || "";
-    if (asset.ok && contentType.includes("javascript")) {
-      const headers = new Headers(asset.headers);
-      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
-      headers.set("Cache-Control", "no-store");
-      return new Response(asset.body, { status: 200, headers });
-    }
-  }
-
+  const isHead = request.method === "HEAD";
   if (typeof EMBEDDED_APP_JS === "string" && EMBEDDED_APP_JS.length > 0) {
-    return new Response(EMBEDDED_APP_JS, {
+    return new Response(isHead ? null : EMBEDDED_APP_JS, {
       status: 200,
       headers: {
         ...SECURITY_HEADERS,
@@ -78,10 +78,31 @@ async function serveAppClientJs(request, env) {
     });
   }
 
+  if (env?.ASSETS) {
+    const assetUrl = new URL("/app.js", request.url);
+    const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET" }));
+    const contentType = asset.headers.get("content-type") || "";
+    if (asset.ok && contentType.includes("javascript")) {
+      const headers = new Headers(asset.headers);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+      headers.set("Cache-Control", "no-store");
+      headers.delete("ETag");
+      if (isHead) {
+        asset.body?.cancel?.().catch(() => {});
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(asset.body, { status: 200, headers });
+    }
+    asset.body?.cancel?.().catch(() => {});
+  }
+
   return failResponse("not_found", "找不到前端應用程式檔案。", 404);
 }
 
 async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {}) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return failResponse("method_not_allowed", "只接受 GET 或 HEAD 請求。", 405, { Allow: "GET, HEAD" });
+  }
   if (!env?.ASSETS) {
     return failResponse("assets_unavailable", "靜態資源尚未連接。", 503);
   }
@@ -89,92 +110,127 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
   // Cloudflare Static Assets (auto-trailing-slash) 307-redirects /index.html -> /,
   // so always fetch "/" to avoid redirect loops.
   assetUrl.pathname = assetPath === "/index.html" ? "/" : assetPath;
-  const asset = await env.ASSETS.fetch(new Request(assetUrl, request));
+  const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET", headers: request.headers }));
   const contentType = asset.headers.get("content-type") || "";
-  if (request.method === "GET" && asset.ok && contentType.includes("text/html")) {
+  if (asset.ok && contentType.includes("text/html")) {
     const upgraded = upgradeHtmlDocument(await asset.text(), { baseHref });
-    return htmlResponse(upgraded, asset.status);
+    const resp = htmlResponse(upgraded, asset.status);
+    return request.method === "HEAD" ? new Response(null, { status: resp.status, headers: resp.headers }) : resp;
   }
-  return withSecurityHeaders(asset);
+  const out = withSecurityHeaders(asset);
+  if (request.method === "HEAD") {
+    out.body?.cancel?.().catch(() => {});
+    return new Response(null, { status: out.status, headers: out.headers });
+  }
+  return out;
 }
 
-export async function handleFetch(request, env, fetchImpl = fetch) {
+export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
   const url = new URL(request.url);
   const { pathname } = url;
 
-  // 1. Admin portal (/admin, /admin/, /api/admin)
-  if (pathname === "/api/admin" || pathname === "/admin" || pathname === "/admin/") {
-    const user = await getSessionUser(request, env);
-    if (!user) {
-      const loginTarget = pathname.startsWith("/api/") ? "/api/app/#account" : "/#account";
-      return Response.redirect(new URL(loginTarget, request.url), 302);
+  try {
+    // 1. Admin portal (/admin, /admin/, /api/admin)
+    if (pathname === "/api/admin" || pathname === "/admin" || pathname === "/admin/") {
+      const user = await getSessionUser(request, env);
+      if (!user) {
+        const loginTarget = pathname.startsWith("/api/") ? "/api/app/#account" : "/#account";
+        return redirectWithSecurityHeaders(new URL(loginTarget, request.url), 302);
+      }
+      if (user.role !== "admin") {
+        return new Response("只有管理員可以使用後台。", {
+          status: 403,
+          headers: {
+            ...SECURITY_HEADERS,
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store"
+          }
+        });
+      }
+      return renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/");
     }
-    if (user.role !== "admin") {
-      return new Response("只有管理員可以使用後台。", {
-        status: 403,
-        headers: {
-          ...SECURITY_HEADERS,
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store"
-        }
+
+    // 2. Unified frontend JS endpoint (compatible with both /app.js and legacy /api/chatdog-cloud.js)
+    if (
+      (pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      return serveAppClientJs(request, env);
+    }
+
+    // 3. Backwards-compatible /api/app/* route (also ensures Quick Edit works out of the box)
+    if (pathname === "/api/app" || pathname === "/api/app/" || pathname.startsWith("/api/app/")) {
+      if (pathname === "/api/app") {
+        return redirectWithSecurityHeaders(new URL("/api/app/", request.url), 301);
+      }
+      const subPath = pathname.slice("/api/app".length) || "/";
+      const isHtmlRoute = subPath === "/" || subPath === "/index.html" || !/\.[a-z0-9]{1,8}$/i.test(subPath);
+      return serveHtmlAsset(request, env, subPath, {
+        baseHref: isHtmlRoute ? "/api/app/" : null
       });
     }
-    return renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/");
-  }
 
-  // 2. Unified frontend JS endpoint (compatible with both /app.js and legacy /api/chatdog-cloud.js)
-  if ((pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") && request.method === "GET") {
-    return serveAppClientJs(request, env);
-  }
-
-  // 3. Backwards-compatible /api/app/* route (also ensures Quick Edit works out of the box)
-  if (pathname === "/api/app" || pathname === "/api/app/" || pathname.startsWith("/api/app/")) {
-    if (pathname === "/api/app") {
-      return Response.redirect(new URL("/api/app/", request.url), 301);
+    // 4. AI Chat endpoint
+    if (pathname === "/api/chat") {
+      return handleChatRequest(request, env, fetchImpl, ctx);
     }
-    const subPath = pathname.slice("/api/app".length) || "/";
-    return serveHtmlAsset(request, env, subPath, {
-      baseHref: subPath === "/" || subPath === "/index.html" ? "/api/app/" : null
+
+    // 5. Cloud Auth, Conversations & Admin JSON API
+    if (
+      pathname.startsWith("/api/auth/") ||
+      pathname === "/api/conversations" ||
+      pathname.startsWith("/api/conversations/") ||
+      pathname.startsWith("/api/admin/")
+    ) {
+      return handleApiRequest(request, env, ctx);
+    }
+
+    // 6. Unknown /api/* path
+    if (pathname === "/api" || pathname.startsWith("/api/")) {
+      return failResponse("not_found", "找不到呢個 API 路徑。", 404);
+    }
+
+    // 7. Root HTML / SPA / Static Assets
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (pathname === "/" || pathname === "/index.html" || !/\.[a-z0-9]{1,8}$/i.test(pathname)) {
+        return serveHtmlAsset(request, env, "/");
+      }
+    }
+
+    if (env?.ASSETS) {
+      const asset = await env.ASSETS.fetch(request);
+      return withSecurityHeaders(asset, {
+        isHtml: (asset.headers.get("content-type") || "").includes("text/html")
+      });
+    }
+
+    return failResponse("not_found", "找不到請求的資源。", 404);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "worker_unhandled_error",
+        method: request.method,
+        path: pathname,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    );
+    if (pathname.startsWith("/api/")) {
+      return failResponse("server_error", "Cloudflare 暫時未能處理，請稍後再試。", 500);
+    }
+    return new Response("服務暫時忙碌，請稍後再試。", {
+      status: 503,
+      headers: {
+        ...SECURITY_HEADERS,
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store"
+      }
     });
   }
-
-  // 4. AI Chat endpoint
-  if (pathname === "/api/chat") {
-    return handleChatRequest(request, env, fetchImpl);
-  }
-
-  // 5. Cloud Auth, Conversations & Admin JSON API
-  if (
-    pathname.startsWith("/api/auth/") ||
-    pathname === "/api/conversations" ||
-    pathname.startsWith("/api/conversations/") ||
-    pathname.startsWith("/api/admin/")
-  ) {
-    return handleApiRequest(request, env);
-  }
-
-  // 6. Unknown /api/* path
-  if (pathname === "/api" || pathname.startsWith("/api/")) {
-    return failResponse("not_found", "找不到呢個 API 路徑。", 404);
-  }
-
-  // 7. Root HTML / Static Assets
-  if (request.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-    return serveHtmlAsset(request, env, "/");
-  }
-
-  if (env?.ASSETS) {
-    const asset = await env.ASSETS.fetch(request);
-    return withSecurityHeaders(asset, {
-      isHtml: (asset.headers.get("content-type") || "").includes("text/html")
-    });
-  }
-
-  return failResponse("not_found", "找不到請求的資源。", 404);
 }
 
 export default {
-  fetch(request, env) {
-    return handleFetch(request, env);
+  fetch(request, env, ctx) {
+    return handleFetch(request, env, fetch, ctx);
   }
 };

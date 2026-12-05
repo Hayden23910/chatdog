@@ -47,6 +47,9 @@ export async function sha256Base64(value) {
 
 export async function hmacSha256Bytes(secret, message) {
   const keyBytes = typeof secret === "string" ? new TextEncoder().encode(secret) : secret;
+  if (!keyBytes || keyBytes.byteLength === 0) {
+    throw new AppError("server_misconfigured", "內部驗證金鑰未設定。", 503);
+  }
   const msgBytes = typeof message === "string" ? new TextEncoder().encode(message) : message;
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
@@ -62,6 +65,9 @@ export async function hmacSha256Bytes(secret, message) {
 export function constantTimeEqualBytes(left, right) {
   const a = left instanceof Uint8Array ? left : new Uint8Array(left || []);
   const b = right instanceof Uint8Array ? right : new Uint8Array(right || []);
+  if (a.length === b.length && typeof crypto?.subtle?.timingSafeEqual === "function") {
+    return crypto.subtle.timingSafeEqual(a, b);
+  }
   let diff = a.length ^ b.length;
   const maxLen = Math.max(a.length, b.length);
   for (let i = 0; i < maxLen; i += 1) {
@@ -71,15 +77,27 @@ export function constantTimeEqualBytes(left, right) {
 }
 
 export function constantTimeEqualStrings(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
   const encoder = new TextEncoder();
-  return constantTimeEqualBytes(
-    encoder.encode(String(left ?? "")),
-    encoder.encode(String(right ?? ""))
-  );
+  return constantTimeEqualBytes(encoder.encode(left), encoder.encode(right));
+}
+
+// Hash both secrets to fixed 32-byte digests first so length differences never leak timing
+export async function constantTimeEqualSecrets(left, right) {
+  if (typeof left !== "string" || typeof right !== "string") return false;
+  const [leftDigest, rightDigest] = await Promise.all([sha256Bytes(left), sha256Bytes(right)]);
+  return constantTimeEqualBytes(leftDigest, rightDigest);
 }
 
 export function validateUsername(rawUsername) {
-  const clean = String(rawUsername ?? "").trim();
+  if (typeof rawUsername !== "string") {
+    throw new AppError(
+      "invalid_username",
+      "用 3–24 個英文字母、數字、底線或連字號作為用戶名。",
+      400
+    );
+  }
+  const clean = rawUsername.trim();
   if (!USERNAME_REGEX.test(clean)) {
     throw new AppError(
       "invalid_username",
@@ -91,7 +109,7 @@ export function validateUsername(rawUsername) {
 }
 
 export function validatePassword(rawPassword, fieldMessage = "密碼至少需要 8 個字元，且不可超過 1024 個字元。") {
-  if (typeof rawPassword !== "string") {
+  if (typeof rawPassword !== "string" || !rawPassword.trim()) {
     throw new AppError("invalid_password", fieldMessage, 400);
   }
   const codepointLength = [...rawPassword].length;
@@ -150,8 +168,10 @@ export async function createUpgradeChallengeToken(secret, username, now = Date.n
 }
 
 export async function verifyUpgradeChallengeToken(secret, username, token, now = Date.now()) {
-  if (typeof token !== "string" || !token.includes(".")) return false;
-  const [expiresRaw, sig] = token.split(".", 2);
+  if (typeof token !== "string") return false;
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [expiresRaw, sig] = parts;
   const expiresAt = Number(expiresRaw);
   if (!Number.isFinite(expiresAt) || expiresAt < now) return false;
   const normalized = String(username || "").trim().toLowerCase();

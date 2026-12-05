@@ -5,8 +5,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { handleFetch } from "../src/worker.js";
-import { resetRateLimitsForTests } from "../src/rate-limit.js";
-import { toBase64, toBase64Url } from "../src/crypto.js";
+import { checkRateLimit, resetRateLimitsForTests } from "../src/rate-limit.js";
+import { hashPasswordV2, toBase64, toBase64Url } from "../src/crypto.js";
 import quickEditWorker from "../dist/quick-edit-worker.js";
 
 const ROOT = process.cwd();
@@ -54,18 +54,25 @@ class SqliteD1Adapter {
     return makeStatement([]);
   }
 
-  async batch(statements) {
-    this.db.exec("BEGIN");
+  batch(statements) {
+    this.db.exec("BEGIN IMMEDIATE");
     try {
       const results = [];
       for (const s of statements) {
-        results.push(await s.run());
+        const stmt = this.db.prepare(s.sql);
+        if (/^\s*(SELECT|WITH|PRAGMA)\b/i.test(s.sql)) {
+          const rows = stmt.all(...s.params).map(r => ({ ...r }));
+          results.push({ results: rows, meta: { changes: 0 } });
+        } else {
+          const info = stmt.run(...s.params);
+          results.push({ results: [], meta: { changes: Number(info.changes || 0) } });
+        }
       }
       this.db.exec("COMMIT");
-      return results;
+      return Promise.resolve(results);
     } catch (error) {
       this.db.exec("ROLLBACK");
-      throw error;
+      return Promise.reject(error);
     }
   }
 }
@@ -758,3 +765,579 @@ test("Admin-assisted password reset: anti-enumeration, approval code, single-use
   );
   assert.equal(lockedTry.status, 401);
 });
+
+test("Security headers, CSRF origin checks, HEAD/SPA routing, malformed URI guards & Quick Edit precedence", async () => {
+  const env = makeEnv();
+
+  // Cross-origin POST rejected with 403
+  const evilOriginRes = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      origin: "https://evil.example",
+      body: { username: "Alice", password: "Password123!" }
+    }),
+    env
+  );
+  assert.equal(evilOriginRes.status, 403);
+  assert.equal((await evilOriginRes.json()).error.code, "forbidden_origin");
+
+  // Missing Origin + Sec-Fetch-Site on mutating POST rejected with 403
+  const missingOriginRes = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      origin: null,
+      fetchSite: null,
+      body: { username: "Alice", password: "Password123!" }
+    }),
+    env
+  );
+  assert.equal(missingOriginRes.status, 403);
+  assert.equal((await missingOriginRes.json()).error.code, "forbidden_origin");
+
+  // Malformed percent encoding in DELETE /api/conversations/%ZZ returns 400 cleanly (never 500)
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "PathGuardUser", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const memberCookie = extractCookie(regRes);
+
+  const malformedIdRes = await handleFetch(
+    makeReq("/api/conversations/%ZZ", { method: "DELETE", cookie: memberCookie }),
+    env
+  );
+  assert.equal(malformedIdRes.status, 400);
+  assert.equal((await malformedIdRes.json()).error.code, "invalid_request");
+
+  // /api/app/ rejects non-GET/HEAD with 405 and Allow header
+  const postAppRes = await handleFetch(makeReq("/api/app/", { method: "POST", body: {} }), env);
+  assert.equal(postAppRes.status, 405);
+  assert.equal(postAppRes.headers.get("Allow"), "GET, HEAD");
+
+  // HEAD /api/auth/upgrade and HEAD /app.js return 200 with security headers and empty body
+  const headUpgrade = await handleFetch(makeReq("/api/auth/upgrade", { method: "HEAD" }), env);
+  assert.equal(headUpgrade.status, 200);
+  assert.match(headUpgrade.headers.get("Content-Security-Policy") || "", /form-action 'self'/);
+  assert.equal(await headUpgrade.text(), "");
+
+  const headAppJs = await handleFetch(makeReq("/app.js", { method: "HEAD" }), env);
+  assert.equal(headAppJs.status, 200);
+  assert.match(headAppJs.headers.get("Content-Type") || "", /javascript/);
+  assert.equal(await headAppJs.text(), "");
+
+  // SPA fallback route serves HTML with hardened CSP + Cache-Control
+  const spaRes = await handleFetch(makeReq("/workspace/demo-thread"), env);
+  assert.equal(spaRes.status, 200);
+  assert.match(spaRes.headers.get("Content-Security-Policy") || "", /form-action 'self'/);
+  assert.equal(spaRes.headers.get("Cache-Control"), "no-store");
+
+  // Quick Edit worker prefers fresh EMBEDDED_APP_JS over stale ASSETS /app.js
+  const staleAssets = {
+    async fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname === "/app.js") {
+        return new Response("// stale asset version", {
+          status: 200,
+          headers: { "Content-Type": "application/javascript; charset=utf-8" }
+        });
+      }
+      return createMockAssets().fetch(req);
+    }
+  };
+  const bundleAppRes = await quickEditWorker.fetch(
+    new Request(ORIGIN + "/app.js", { method: "GET" }),
+    makeEnv({ ASSETS: staleAssets })
+  );
+  assert.equal(bundleAppRes.status, 200);
+  assert.equal(await bundleAppRes.text(), PUBLIC_APP_JS);
+});
+
+test("Rate limiting returns 429 with Retry-After and safely evicts above 2000 keys", async () => {
+  const env = makeEnv();
+  await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "RateTarget", password: "Password123!" }, ip: "198.51.100.1" }),
+    env
+  );
+
+  let rateLimitedRes = null;
+  for (let i = 0; i < 15; i += 1) {
+    const res = await handleFetch(
+      makeReq("/api/auth/login", {
+        method: "POST",
+        ip: "198.51.100.99",
+        body: { username: "RateTarget", password: "WrongPassword1!" }
+      }),
+      env
+    );
+    if (res.status === 429) {
+      rateLimitedRes = res;
+      break;
+    }
+    assert.equal(res.status, 401);
+  }
+  assert.ok(rateLimitedRes, "expected HTTP 429 after exceeding per-user login limit");
+  assert.equal((await rateLimitedRes.json()).error.code, "rate_limited");
+  const retryAfter = Number(rateLimitedRes.headers.get("Retry-After"));
+  assert.ok(Number.isInteger(retryAfter) && retryAfter >= 1);
+
+  // Eviction test across >2000 distinct keys should keep active keys functional
+  for (let i = 0; i < 2150; i += 1) {
+    const check = checkRateLimit("eviction-bucket", `key-${i}`, 5, 60_000);
+    assert.equal(check.allowed, true);
+  }
+  const latestKeyCheck = checkRateLimit("eviction-bucket", "key-2149", 5, 60_000);
+  assert.equal(latestKeyCheck.allowed, true);
+  assert.equal(latestKeyCheck.remaining, 3);
+});
+
+test("Admin auth verifies password before adminCode and serves hardened /admin console", async () => {
+  const env = makeEnv();
+
+  const regAdmin = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword123!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(regAdmin.status, 201);
+  const adminCookie = extractCookie(regAdmin);
+
+  const regMember = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "RegularUser", password: "MemberPassword1!" }
+    }),
+    env
+  );
+  assert.equal(regMember.status, 201);
+  const memberCookie = extractCookie(regMember);
+
+  // Wrong password + wrong adminCode must still fail at password check (401), never 403
+  const badPwAndCode = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      body: { username: "Hayden", password: "WrongPassword!", adminCode: "wrong-admin-code" }
+    }),
+    env
+  );
+  assert.equal(badPwAndCode.status, 401);
+  assert.equal((await badPwAndCode.json()).error.code, "invalid_credentials");
+
+  // Right password + wrong adminCode fails at admin verification (403)
+  const goodPwBadCode = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword123!", adminCode: "wrong-admin-code" }
+    }),
+    env
+  );
+  assert.equal(goodPwBadCode.status, 403);
+  assert.equal((await goodPwBadCode.json()).error.code, "admin_verification_failed");
+
+  // /admin access control & KPI role filter integrity
+  const unauthAdmin = await handleFetch(makeReq("/admin"), env);
+  assert.equal(unauthAdmin.status, 302);
+  assert.ok((unauthAdmin.headers.get("Location") || "").endsWith("/#account"));
+
+  const memberAdmin = await handleFetch(makeReq("/admin", { cookie: memberCookie }), env);
+  assert.equal(memberAdmin.status, 403);
+
+  const adminHtmlRes = await handleFetch(makeReq("/admin", { cookie: adminCookie }), env);
+  assert.equal(adminHtmlRes.status, 200);
+  const adminHtml = await adminHtmlRes.text();
+  assert.ok(adminHtml.includes("kpi-admins-card"));
+  assert.ok(adminHtml.includes('setUserFilter("admin")'));
+});
+
+test("Password reset expiration, pending note update, and revocation on password change or disable", async () => {
+  const env = makeEnv();
+
+  const regAdmin = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword123!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(regAdmin.status, 201);
+  const adminCookie = extractCookie(regAdmin);
+
+  const regMember = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "ResetLifecycleUser", password: "OldPassword1!" }
+    }),
+    env
+  );
+  assert.equal(regMember.status, 201);
+  const memberData = await regMember.json();
+  const memberCookie = extractCookie(regMember);
+
+  // Submitting two pending forgot-password requests updates the single pending record's note
+  const req1 = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "ResetLifecycleUser", note: "first note" },
+      ip: "198.51.100.10"
+    }),
+    env
+  );
+  assert.equal(req1.status, 200);
+  const req2 = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "ResetLifecycleUser", note: "updated note" },
+      ip: "198.51.100.11"
+    }),
+    env
+  );
+  assert.equal(req2.status, 200);
+
+  const listReqs = await handleFetch(makeReq("/api/admin/reset-requests", { cookie: adminCookie }), env);
+  assert.equal(listReqs.status, 200);
+  const reqsData = await listReqs.json();
+  const pendingForUser = reqsData.requests.filter(r => r.username === "ResetLifecycleUser" && r.status === "pending");
+  assert.equal(pendingForUser.length, 1);
+  assert.equal(pendingForUser[0].note, "updated note");
+
+  // Approve pending request -> open code works until expired
+  const approveRes = await handleFetch(
+    makeReq(`/api/admin/reset-requests/${pendingForUser[0].id}/approve`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: {}
+    }),
+    env
+  );
+  assert.equal(approveRes.status, 200);
+  const approved = await approveRes.json();
+  assert.ok(approved.resetCode);
+
+  // User changes password via /api/auth/change-password -> open approved reset code must be revoked AND old session invalidated
+  const changePw = await handleFetch(
+    makeReq("/api/auth/change-password", {
+      method: "POST",
+      cookie: memberCookie,
+      body: {
+        currentPassword: "OldPassword1!",
+        newPassword: "RotatedPassword2!",
+        confirmPassword: "RotatedPassword2!"
+      }
+    }),
+    env
+  );
+  assert.equal(changePw.status, 200);
+
+  const staleSessionMe = await handleFetch(makeReq("/api/auth/me", { cookie: memberCookie }), env);
+  assert.equal(staleSessionMe.status, 401);
+
+  const redeemRevoked = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "ResetLifecycleUser",
+        resetCode: approved.resetCode,
+        newPassword: "ShouldFail3!",
+        confirmPassword: "ShouldFail3!"
+      },
+      ip: "198.51.100.12"
+    }),
+    env
+  );
+  assert.equal(redeemRevoked.status, 401);
+
+  // Direct reset code that expires in DB cannot be redeemed
+  const directRes = await handleFetch(
+    makeReq(`/api/admin/users/${memberData.user.id}/reset-code`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: {}
+    }),
+    env
+  );
+  assert.equal(directRes.status, 200);
+  const directIssued = await directRes.json();
+
+  await env.DB.prepare("UPDATE password_reset_requests SET code_expires_at = ? WHERE id = ?")
+    .bind(Date.now() - 10_000, directIssued.id)
+    .run();
+
+  const redeemExpired = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "ResetLifecycleUser",
+        resetCode: directIssued.resetCode,
+        newPassword: "ExpiredShouldFail4!",
+        confirmPassword: "ExpiredShouldFail4!"
+      },
+      ip: "198.51.100.13"
+    }),
+    env
+  );
+  assert.equal(redeemExpired.status, 401);
+
+  // Disabling a member revokes any active reset code so re-enabling doesn't allow stale code redemption
+  const directRes2 = await handleFetch(
+    makeReq(`/api/admin/users/${memberData.user.id}/reset-code`, {
+      method: "POST",
+      cookie: adminCookie,
+      body: {}
+    }),
+    env
+  );
+  assert.equal(directRes2.status, 200);
+  const directIssued2 = await directRes2.json();
+
+  const disableRes = await handleFetch(
+    makeReq(`/api/admin/users/${memberData.user.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { status: "disabled" }
+    }),
+    env
+  );
+  assert.equal(disableRes.status, 200);
+
+  const enableRes = await handleFetch(
+    makeReq(`/api/admin/users/${memberData.user.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { status: "active" }
+    }),
+    env
+  );
+  assert.equal(enableRes.status, 200);
+
+  const redeemAfterDisable = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "ResetLifecycleUser",
+        resetCode: directIssued2.resetCode,
+        newPassword: "DisabledRevoked5!",
+        confirmPassword: "DisabledRevoked5!"
+      },
+      ip: "198.51.100.14"
+    }),
+    env
+  );
+  assert.equal(redeemAfterDisable.status, 401);
+});
+
+test("Chat handles missing key (503), rate limit (429), 503 failover & continuation filtering part.thought", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "ChatTester", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  // Missing GEMINI_API_KEY -> 503 service_not_configured
+  const noKeyRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "hello" }] }
+    }),
+    makeEnv({ DB: env.DB, GEMINI_API_KEY: "" })
+  );
+  assert.equal(noKeyRes.status, 503);
+  assert.equal((await noKeyRes.json()).error.code, "service_not_configured");
+
+  // Upstream 429 across models -> 429 rate_limited
+  const rateLimitFetch = async () => new Response("rate limited", { status: 429 });
+  const upstream429 = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env,
+    rateLimitFetch
+  );
+  assert.equal(upstream429.status, 429);
+  assert.equal((await upstream429.json()).error.code, "rate_limited");
+
+  // 503 on gemini-3.8-flash -> fails over to gemini-3.6-flash and filters out part.thought on MAX_TOKENS continuation
+  const seenModels = [];
+  let continuationBody = null;
+  const failoverAndContinueFetch = async (url, init) => {
+    const parsed = JSON.parse(init.body);
+    if (url.includes("/models/gemini-3.8-flash:generateContent")) {
+      seenModels.push("3.8");
+      return new Response("busy", { status: 503 });
+    }
+    if (url.includes("/models/gemini-3.6-flash:generateContent")) {
+      seenModels.push("3.6");
+      if (parsed.contents.length === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: "MAX_TOKENS",
+                content: {
+                  parts: [
+                    { text: "internal secret reasoning", thought: true },
+                    { text: "Part A " }
+                  ]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      continuationBody = parsed;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: { parts: [{ text: "Part B" }] }
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("unexpected model", { status: 500 });
+  };
+
+  const chatOk = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "task", messages: [{ role: "user", content: "Explain deployment" }] }
+    }),
+    env,
+    failoverAndContinueFetch
+  );
+  assert.equal(chatOk.status, 200);
+  const chatData = await chatOk.json();
+  assert.equal(chatData.ok, true);
+  assert.equal(chatData.model, "gemini-3.6-flash");
+  assert.equal(chatData.reply, "Part A Part B");
+  assert.deepEqual(seenModels, ["3.8", "3.8", "3.6", "3.6"]);
+  const serializedContinuation = JSON.stringify(continuationBody);
+  assert.equal(serializedContinuation.includes("internal secret reasoning"), false);
+  assert.equal(serializedContinuation.includes("Part A "), true);
+});
+
+test("Batch import prevents long-prefix ID collisions, rejects 17-byte salt, and preserves existing admin role", async () => {
+  const env = makeEnv();
+
+  const regAdmin = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword123!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(regAdmin.status, 201);
+  const adminCookie = extractCookie(regAdmin);
+
+  const salt32Bytes = crypto.getRandomValues(new Uint8Array(32));
+  const salt32 = toBase64(salt32Bytes);
+  const hash32 = toBase64(await hashPasswordV2("CoAdminPass1!", salt32Bytes));
+  const now = Date.now();
+
+  // Reject 17-byte salt
+  const badSaltRes = await handleFetch(
+    makeReq("/api/admin/import-local-batch", {
+      method: "POST",
+      cookie: adminCookie,
+      body: {
+        adminCode: env.CHATDOG_ADMIN_PASSWORD,
+        accounts: [{ username: "BadSaltUser", salt: toBase64(new Uint8Array(17)), hash: hash32, createdAt: now }],
+        histories: [],
+        localValues: [],
+        expectedConversations: 0,
+        expectedArchiveCount: 0
+      }
+    }),
+    env
+  );
+  assert.equal(badSaltRes.status, 400);
+  assert.equal((await badSaltRes.json()).error.code, "invalid_account_record");
+
+  // First import creates CoAdmin; promote CoAdmin to admin manually
+  const sharedLongPrefix = "chatdog.threads.very_long_shared_prefix_that_exceeds_36_chars_";
+  const firstImport = await handleFetch(
+    makeReq("/api/admin/import-local-batch", {
+      method: "POST",
+      cookie: adminCookie,
+      body: {
+        adminCode: env.CHATDOG_ADMIN_PASSWORD,
+        accounts: [{ username: "CoAdmin", salt: salt32, hash: hash32, createdAt: now - 5000 }],
+        histories: [
+          {
+            username: "CoAdmin",
+            entries: [
+              {
+                key: `${sharedLongPrefix}entry_alpha`,
+                value: [{ title: "Alpha", messages: [{ role: "user", content: "Hi A" }, { role: "assistant", content: "Ok A" }] }]
+              },
+              {
+                key: `${sharedLongPrefix}entry_beta`,
+                value: [{ title: "Beta", messages: [{ role: "user", content: "Hi B" }, { role: "assistant", content: "Ok B" }] }]
+              }
+            ]
+          }
+        ],
+        localValues: [],
+        expectedConversations: 2,
+        expectedArchiveCount: 0
+      }
+    }),
+    env
+  );
+  assert.equal(firstImport.status, 200);
+  const import1Data = await firstImport.json();
+  assert.equal(import1Data.imported.conversations, 2);
+  assert.equal(import1Data.verified.conversations, 2);
+
+  await env.DB.prepare("UPDATE users SET role = 'admin' WHERE username = 'CoAdmin'").run();
+
+  // Re-importing identical CoAdmin must preserve existing admin role and keep conversation count at 2 (0 new inserts)
+  resetRateLimitsForTests();
+  const secondImport = await handleFetch(
+    makeReq("/api/admin/import-local-batch", {
+      method: "POST",
+      cookie: adminCookie,
+      body: {
+        adminCode: env.CHATDOG_ADMIN_PASSWORD,
+        accounts: [{ username: "CoAdmin", salt: salt32, hash: hash32, createdAt: now - 5000 }],
+        histories: [
+          {
+            username: "CoAdmin",
+            entries: [
+              {
+                key: `${sharedLongPrefix}entry_alpha`,
+                value: [{ title: "Alpha", messages: [{ role: "user", content: "Hi A" }, { role: "assistant", content: "Ok A" }] }]
+              },
+              {
+                key: `${sharedLongPrefix}entry_beta`,
+                value: [{ title: "Beta", messages: [{ role: "user", content: "Hi B" }, { role: "assistant", content: "Ok B" }] }]
+              }
+            ]
+          }
+        ],
+        localValues: [],
+        expectedConversations: 2,
+        expectedArchiveCount: 0
+      }
+    }),
+    env
+  );
+  assert.equal(secondImport.status, 200);
+  const import2Data = await secondImport.json();
+  assert.equal(import2Data.imported.conversations, 0);
+  assert.equal(import2Data.verified.conversations, 2);
+
+  const coAdminRow = await env.DB.prepare("SELECT role FROM users WHERE username = 'CoAdmin' LIMIT 1").first();
+  assert.equal(coAdminRow?.role, "admin");
+});
+
