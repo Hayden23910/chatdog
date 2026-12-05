@@ -43,7 +43,14 @@
       "#account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}" +
       "#account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}" +
       "#account-security-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}" +
-      "#account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}";
+      "#account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}" +
+      ".nav-wrap{position:relative}" +
+      ".menu{cursor:pointer;border-radius:8px;transition:background .2s ease}" +
+      ".menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}" +
+      ".menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}" +
+      ".nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}" +
+      ".nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}" +
+      "@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .34s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .36s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>*{opacity:1;transform:translateY(0)}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}";
     document.head.append(style);
   }
 
@@ -85,17 +92,29 @@
     }
     if (menu && !menu.dataset.chatdogMenuBound && !document.querySelector("script:not([src])")) {
       menu.dataset.chatdogMenuBound = "1";
+      const navWrap = q(".nav-wrap");
+      const setNavOpen = open => {
+        menu.setAttribute("aria-expanded", String(open));
+        menu.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+        navWrap?.classList.toggle("open", open);
+      };
       menu.addEventListener("click", () => {
-        const open = menu.getAttribute("aria-expanded") === "true";
-        menu.setAttribute("aria-expanded", String(!open));
-        menu.setAttribute("aria-label", open ? "Open navigation" : "Close navigation");
-        q(".nav-wrap")?.classList.toggle("open", !open);
+        setNavOpen(menu.getAttribute("aria-expanded") !== "true");
       });
       qa(".links a").forEach(link => {
-        link.addEventListener("click", () => {
-          menu.setAttribute("aria-expanded", "false");
-          q(".nav-wrap")?.classList.remove("open");
-        });
+        link.addEventListener("click", () => setNavOpen(false));
+      });
+      document.addEventListener("click", event => {
+        if (!navWrap?.classList.contains("open")) return;
+        if (event.target instanceof Node && !navWrap.contains(event.target)) {
+          setNavOpen(false);
+        }
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && navWrap?.classList.contains("open")) {
+          setNavOpen(false);
+          menu.focus();
+        }
       });
     }
   })();
