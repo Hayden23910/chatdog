@@ -69,7 +69,11 @@ function createMockAssets({ legacyHtml = false } = {}) {
   return {
     async fetch(request) {
       const { pathname } = new URL(request.url);
-      if (pathname === "/" || pathname === "/index.html") {
+      if (pathname === "/index.html") {
+        // Mirror Cloudflare Static Assets auto-trailing-slash 307 redirect behavior
+        return Response.redirect(new URL("/", request.url), 307);
+      }
+      if (pathname === "/") {
         return new Response(legacyHtml ? legacyDoc : PUBLIC_INDEX_HTML, {
           status: 200,
           headers: { "Content-Type": "text/html; charset=utf-8" }

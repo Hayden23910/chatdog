@@ -86,7 +86,9 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
     return failResponse("assets_unavailable", "靜態資源尚未連接。", 503);
   }
   const assetUrl = new URL(request.url);
-  assetUrl.pathname = assetPath;
+  // Cloudflare Static Assets (auto-trailing-slash) 307-redirects /index.html -> /,
+  // so always fetch "/" to avoid redirect loops.
+  assetUrl.pathname = assetPath === "/index.html" ? "/" : assetPath;
   const asset = await env.ASSETS.fetch(new Request(assetUrl, request));
   const contentType = asset.headers.get("content-type") || "";
   if (request.method === "GET" && asset.ok && contentType.includes("text/html")) {
@@ -158,7 +160,7 @@ export async function handleFetch(request, env, fetchImpl = fetch) {
 
   // 7. Root HTML / Static Assets
   if (request.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-    return serveHtmlAsset(request, env, "/index.html");
+    return serveHtmlAsset(request, env, "/");
   }
 
   if (env?.ASSETS) {
