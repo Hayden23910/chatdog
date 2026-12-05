@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chatdog",
+  "main": "./src/worker.js",
+  "compatibility_date": "2026-12-03",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/", "/index.html", "/api/*", "/admin", "/admin/*"]
+  }
+  // 使用 `npx wrangler deploy` 部署前，請先喺 Cloudflare Dashboard ->
+  // Workers & Pages -> chatdog -> Settings -> Bindings 複製你嘅 D1 database_id，
+  // 取消以下註解並填入，以免覆蓋線上既有的 DB 綁定：
+  // ,
+  // "d1_databases": [
+  //   {
+  //     "binding": "DB",
+  //     "database_name": "chatdog",
+  //     "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+  //   }
+  // ]
+}

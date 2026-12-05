@@ -1,0 +1,525 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { handleFetch } from "../src/worker.js";
+import { resetRateLimitsForTests } from "../src/rate-limit.js";
+import { toBase64, toBase64Url } from "../src/crypto.js";
+import quickEditWorker from "../dist/quick-edit-worker.js";
+
+const ROOT = process.cwd();
+const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, "migrations", "0001_schema.sql"), "utf8");
+const PUBLIC_INDEX_HTML = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
+const PUBLIC_APP_JS = fs.readFileSync(path.join(ROOT, "public", "app.js"), "utf8");
+
+class SqliteD1Adapter {
+  constructor() {
+    this.db = new DatabaseSync(":memory:");
+    this.db.exec("PRAGMA foreign_keys = ON;");
+    this.db.exec(SCHEMA_SQL);
+  }
+
+  prepare(sql) {
+    const db = this.db;
+    const makeStatement = (params = []) => ({
+      sql,
+      params,
+      bind(...nextParams) {
+        return makeStatement(nextParams);
+      },
+      async first() {
+        const stmt = db.prepare(sql);
+        const row = stmt.get(...params);
+        return row === undefined ? null : { ...row };
+      },
+      async all() {
+        const stmt = db.prepare(sql);
+        const rows = stmt.all(...params).map(r => ({ ...r }));
+        return { results: rows };
+      },
+      async run() {
+        const stmt = db.prepare(sql);
+        const info = stmt.run(...params);
+        return { meta: { changes: Number(info.changes || 0) } };
+      }
+    });
+    return makeStatement([]);
+  }
+
+  async batch(statements) {
+    this.db.exec("BEGIN");
+    try {
+      const results = [];
+      for (const s of statements) {
+        results.push(await s.run());
+      }
+      this.db.exec("COMMIT");
+      return results;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}
+
+function createMockAssets({ legacyHtml = false } = {}) {
+  const legacyDoc = `<!doctype html><html lang="en"><head><style>.account-side h2 em{color:var(--green)}.account-account-note{color:#999}</style></head><body><div id="account-overlay">LOCAL BROWSER DEMO</div><script>const x=1;</script><script>(()=>{const ACCOUNT_KEY="chatdog.full.admin.v1";console.log(ACCOUNT_KEY);})();</script></body></html>`;
+  return {
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/" || pathname === "/index.html") {
+        return new Response(legacyHtml ? legacyDoc : PUBLIC_INDEX_HTML, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" }
+        });
+      }
+      if (pathname === "/app.js" && !legacyHtml) {
+        return new Response(PUBLIC_APP_JS, {
+          status: 200,
+          headers: { "Content-Type": "application/javascript; charset=utf-8" }
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    }
+  };
+}
+
+function makeEnv(overrides = {}) {
+  return {
+    DB: new SqliteD1Adapter(),
+    ASSETS: createMockAssets(),
+    GEMINI_API_KEY: "test-gemini-key",
+    CHATDOG_ADMIN_PASSWORD: "super-secret-admin-pass",
+    ...overrides
+  };
+}
+
+const ORIGIN = "https://chatdog.6jvwnt4vjn.workers.dev";
+
+function makeReq(pathName, { method = "GET", body = undefined, cookie = "", origin = ORIGIN, fetchSite = "same-origin", ip = "203.0.113.10" } = {}) {
+  const headers = new Headers();
+  headers.set("CF-Connecting-IP", ip);
+  if (origin !== null) headers.set("Origin", origin);
+  if (fetchSite !== null) headers.set("Sec-Fetch-Site", fetchSite);
+  if (cookie) headers.set("Cookie", cookie);
+  if (body !== undefined) headers.set("Content-Type", "application/json");
+  return new Request(ORIGIN + pathName, {
+    method,
+    headers,
+    body: body !== undefined ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined
+  });
+}
+
+function extractCookie(response) {
+  const setCookie = response.headers.get("Set-Cookie") || "";
+  return setCookie.split(";")[0];
+}
+
+test.beforeEach(() => {
+  resetRateLimitsForTests();
+});
+
+test("Auth lifecycle: register, duplicate rejection, login, change password, logout", async () => {
+  const env = makeEnv();
+
+  // Register member
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "Alice_01", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const regData = await regRes.json();
+  assert.equal(regData.ok, true);
+  assert.equal(regData.user.username, "Alice_01");
+  assert.equal(regData.user.role, "member");
+  const cookieHeader = regRes.headers.get("Set-Cookie");
+  assert.match(cookieHeader, /HttpOnly/);
+  assert.match(cookieHeader, /Secure/);
+  assert.match(cookieHeader, /SameSite=Lax/);
+  const cookie1 = extractCookie(regRes);
+
+  // Duplicate username (case-insensitive) rejected with 409
+  const dupRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "alice_01", password: "Password123!" } }),
+    env
+  );
+  assert.equal(dupRes.status, 409);
+  assert.equal((await dupRes.json()).error.code, "username_exists");
+
+  // Overly long password (> 1024 chars) rejected on change-password
+  const longPwRes = await handleFetch(
+    makeReq("/api/auth/change-password", {
+      method: "POST",
+      cookie: cookie1,
+      body: { currentPassword: "Password123!", newPassword: "a".repeat(1025), confirmPassword: "a".repeat(1025) }
+    }),
+    env
+  );
+  assert.equal(longPwRes.status, 400);
+  assert.equal((await longPwRes.json()).error.code, "invalid_password");
+
+  // Change password rotates session and invalidates old cookie
+  const chgRes = await handleFetch(
+    makeReq("/api/auth/change-password", {
+      method: "POST",
+      cookie: cookie1,
+      body: { currentPassword: "Password123!", newPassword: "NewPassword456!", confirmPassword: "NewPassword456!" }
+    }),
+    env
+  );
+  assert.equal(chgRes.status, 200);
+  const cookie2 = extractCookie(chgRes);
+  assert.notEqual(cookie1, cookie2);
+
+  // Old session is invalidated
+  const oldMe = await handleFetch(makeReq("/api/auth/me", { cookie: cookie1 }), env);
+  assert.equal(oldMe.status, 401);
+
+  // New session works
+  const newMe = await handleFetch(makeReq("/api/auth/me", { cookie: cookie2 }), env);
+  assert.equal(newMe.status, 200);
+
+  // Logout invalidates session
+  const logoutRes = await handleFetch(makeReq("/api/auth/logout", { method: "POST", cookie: cookie2, body: {} }), env);
+  assert.equal(logoutRes.status, 200);
+  const afterLogout = await handleFetch(makeReq("/api/auth/me", { cookie: cookie2 }), env);
+  assert.equal(afterLogout.status, 401);
+});
+
+test("Legacy 16-byte salt upgrade prevents enumeration and uses server-generated 32-byte salt", async () => {
+  const env = makeEnv();
+  const legacySalt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("OldPass1234"), "PBKDF2", false, ["deriveBits"]);
+  const legacyHashBytes = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: "PBKDF2", salt: legacySalt, iterations: 310000, hash: "SHA-256" }, key, 256)
+  );
+  const now = Date.now();
+  await env.DB.prepare(
+    "INSERT INTO users (id,username,password_salt,password_hash,role,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)"
+  )
+    .bind("legacy-u1", "LegacyUser", toBase64(legacySalt), toBase64(legacyHashBytes), "member", "active", now, now)
+    .run();
+
+  // Login prompts upgrade
+  const loginRes = await handleFetch(
+    makeReq("/api/auth/login", { method: "POST", body: { username: "LegacyUser", password: "OldPass1234" } }),
+    env
+  );
+  assert.equal(loginRes.status, 409);
+  assert.equal((await loginRes.json()).error.code, "password_upgrade_required");
+
+  // Challenge for nonexistent user returns indistinguishable 200 + 16-byte dummy salt (anti-enumeration)
+  const fakeChal = await handleFetch(
+    makeReq("/api/auth/upgrade/challenge", { method: "POST", body: { username: "NoSuchUser999" } }),
+    env
+  );
+  assert.equal(fakeChal.status, 200);
+  const fakeData = await fakeChal.json();
+  assert.equal(fakeData.ok, true);
+  assert.equal(Buffer.from(fakeData.salt, "base64").length, 16);
+  assert.ok(fakeData.challengeToken);
+
+  // Real challenge + upgrade (even if client passes weak newSalt, server MUST ignore it and generate random 32-byte salt)
+  const realChal = await handleFetch(
+    makeReq("/api/auth/upgrade/challenge", { method: "POST", body: { username: "LegacyUser" } }),
+    env
+  );
+  const chalData = await realChal.json();
+  const weakZeroSalt = toBase64Url(new Uint8Array(32));
+
+  const upgRes = await handleFetch(
+    makeReq("/api/auth/upgrade", {
+      method: "POST",
+      body: {
+        username: "LegacyUser",
+        challengeToken: chalData.challengeToken,
+        legacyHashes: [toBase64Url(legacyHashBytes)],
+        newSalt: weakZeroSalt,
+        newPassword: "UpgradedPassword99!"
+      }
+    }),
+    env
+  );
+  assert.equal(upgRes.status, 200);
+
+  const upgradedRow = await env.DB.prepare("SELECT password_salt FROM users WHERE id = ?").bind("legacy-u1").first();
+  assert.equal(Buffer.from(upgradedRow.password_salt, "base64").length, 32);
+  assert.notEqual(upgradedRow.password_salt, toBase64(new Uint8Array(32)));
+
+  // Login now works with new password
+  const newLogin = await handleFetch(
+    makeReq("/api/auth/login", { method: "POST", body: { username: "LegacyUser", password: "UpgradedPassword99!" } }),
+    env
+  );
+  assert.equal(newLogin.status, 200);
+});
+
+test("Admin security: role protection in PATCH, CSP/X-Frame-Options, and atomic batch import", async () => {
+  const env = makeEnv();
+
+  // Register Hayden without adminCode -> 403
+  const badAdmin = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "Hayden", password: "AdminPassword1!", adminCode: "wrong" } }),
+    env
+  );
+  assert.equal(badAdmin.status, 403);
+
+  // Register Hayden with valid adminCode -> 201
+  const goodAdmin = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword1!", adminCode: "super-secret-admin-pass" }
+    }),
+    env
+  );
+  assert.equal(goodAdmin.status, 201);
+  const adminCookie = extractCookie(goodAdmin);
+
+  // Register regular member
+  const memberRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "BobMember", password: "MemberPass1!" } }),
+    env
+  );
+  const memberData = await memberRes.json();
+  const memberCookie = extractCookie(memberRes);
+
+  // Admin portal returns security headers
+  const adminPageRes = await handleFetch(makeReq("/admin", { cookie: adminCookie }), env);
+  assert.equal(adminPageRes.status, 200);
+  assert.equal(adminPageRes.headers.get("X-Frame-Options"), "DENY");
+  assert.ok(adminPageRes.headers.get("Content-Security-Policy"));
+
+  // Member blocked from admin portal
+  const memberAdminRes = await handleFetch(makeReq("/admin", { cookie: memberCookie }), env);
+  assert.equal(memberAdminRes.status, 403);
+
+  // Insert a second admin directly in DB and verify P1 fix: PATCH cannot disable another admin!
+  const now = Date.now();
+  await env.DB.prepare(
+    "INSERT INTO users (id,username,password_salt,password_hash,role,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)"
+  )
+    .bind("admin-2", "SecondAdmin", toBase64(new Uint8Array(32)), toBase64(new Uint8Array(32)), "admin", "active", now, now)
+    .run();
+
+  const patchOtherAdmin = await handleFetch(
+    makeReq("/api/admin/users/admin-2", { method: "PATCH", cookie: adminCookie, body: { status: "disabled" } }),
+    env
+  );
+  assert.equal(patchOtherAdmin.status, 404);
+
+  // Admin disables regular member -> member session is immediately revoked
+  const disableMember = await handleFetch(
+    makeReq(`/api/admin/users/${memberData.user.id}`, { method: "PATCH", cookie: adminCookie, body: { status: "disabled" } }),
+    env
+  );
+  assert.equal(disableMember.status, 200);
+
+  const memberMeAfter = await handleFetch(makeReq("/api/auth/me", { cookie: memberCookie }), env);
+  assert.equal(memberMeAfter.status, 401);
+
+  // Batch import error codes return proper HTTP 403 / 400 (fixing 2-arg chatdogFail bug!)
+  const badImport = await handleFetch(
+    makeReq("/api/admin/import-local-batch", { method: "POST", body: { adminCode: "nope" } }),
+    env
+  );
+  assert.equal(badImport.status, 403);
+  const badImportJson = await badImport.json();
+  assert.equal(badImportJson.ok, false);
+  assert.equal(typeof badImportJson.error.message, "string");
+});
+
+test("Chat endpoint: enforces auth, allows >800 char assistant history, handles easter egg and fast-fails on 401", async () => {
+  const env = makeEnv();
+
+  // 1. Unauthenticated chat blocked with 401 (P0 fix)
+  const unauthChat = await handleFetch(
+    makeReq("/api/chat", { method: "POST", body: { mode: "chat", messages: [{ role: "user", content: "hi" }] } }),
+    env
+  );
+  assert.equal(unauthChat.status, 401);
+
+  // Register & sign in
+  const reg = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "ChatTester", password: "Password123!" } }),
+    env
+  );
+  const cookie = extractCookie(reg);
+
+  // 2. Easter egg works without Gemini call
+  let upstreamCalls = 0;
+  const mockFetch = async () => {
+    upstreamCalls += 1;
+    return new Response(
+      JSON.stringify({
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: "收到你嘅跟進問題！" }] } }]
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  const eggRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "喂你聽唔聽到個 announcement 呀" }] }
+    }),
+    env,
+    mockFetch
+  );
+  assert.equal(eggRes.status, 200);
+  assert.equal((await eggRes.json()).reply, "喂!我聽唔到announcement 啊!");
+  assert.equal(upstreamCalls, 0);
+
+  // 3. P0 REGRESSION: Turn 2 after a 2,500-char assistant reply MUST SUCCEED (no longer 400!)
+  const longAssistantReply = "這是一段很長的 AI 解說內容。".repeat(200); // > 2,600 chars
+  assert.ok([...longAssistantReply].length > 2000);
+
+  const multiTurnRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: {
+        mode: "task",
+        messages: [
+          { role: "user", content: "請詳細解釋量子運算" },
+          { role: "assistant", content: longAssistantReply },
+          { role: "user", content: "唔該再補充第三步" }
+        ]
+      }
+    }),
+    env,
+    mockFetch
+  );
+  assert.equal(multiTurnRes.status, 200);
+  assert.equal((await multiTurnRes.json()).reply, "收到你嘅跟進問題！");
+  assert.equal(upstreamCalls, 1);
+
+  // 4. User message > 800 chars still rejected with 400
+  const longUserRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "問".repeat(801) }] }
+    }),
+    env,
+    mockFetch
+  );
+  assert.equal(longUserRes.status, 400);
+
+  // 5. Upstream 401 stops immediately on first model instead of retrying all 3 models
+  let keyErrorCalls = 0;
+  const keyErrorFetch = async () => {
+    keyErrorCalls += 1;
+    return new Response(JSON.stringify({ error: { message: "API key not valid" } }), { status: 401 });
+  };
+  const keyErrRes = await handleFetch(
+    makeReq("/api/chat", { method: "POST", cookie, body: { mode: "chat", messages: [{ role: "user", content: "hello" }] } }),
+    env,
+    keyErrorFetch
+  );
+  assert.equal(keyErrRes.status, 502);
+  assert.equal((await keyErrRes.json()).error.code, "api_key_rejected");
+  assert.equal(keyErrorCalls, 1);
+
+  // 6. Safety block returns clear 400 content_filtered
+  const safetyFetch = async () =>
+    new Response(JSON.stringify({ candidates: [{ finishReason: "SAFETY" }] }), { status: 200 });
+  const safetyRes = await handleFetch(
+    makeReq("/api/chat", { method: "POST", cookie, body: { mode: "chat", messages: [{ role: "user", content: "test" }] } }),
+    env,
+    safetyFetch
+  );
+  assert.equal(safetyRes.status, 400);
+  assert.equal((await safetyRes.json()).error.code, "content_filtered");
+});
+
+test("Conversations CRUD: create, list, delete, and cross-user isolation", async () => {
+  const env = makeEnv();
+  const u1 = extractCookie(
+    await handleFetch(makeReq("/api/auth/register", { method: "POST", body: { username: "UserOne", password: "Password123!" } }), env)
+  );
+  const u2 = extractCookie(
+    await handleFetch(makeReq("/api/auth/register", { method: "POST", body: { username: "UserTwo", password: "Password123!" } }), env)
+  );
+
+  // UserOne saves a conversation
+  const saveRes = await handleFetch(
+    makeReq("/api/conversations", {
+      method: "POST",
+      cookie: u1,
+      body: {
+        id: "conv-abc",
+        mode: "chat",
+        title: "First Chat",
+        messages: [
+          { role: "user", content: "Hello" },
+          { role: "assistant", content: "Hi there!" }
+        ]
+      }
+    }),
+    env
+  );
+  assert.equal(saveRes.status, 200);
+
+  // UserTwo cannot overwrite UserOne's conversation ID (409) or delete it (404)
+  const hijackSave = await handleFetch(
+    makeReq("/api/conversations", {
+      method: "POST",
+      cookie: u2,
+      body: {
+        id: "conv-abc",
+        mode: "chat",
+        title: "Hijack",
+        messages: [
+          { role: "user", content: "x" },
+          { role: "assistant", content: "y" }
+        ]
+      }
+    }),
+    env
+  );
+  assert.equal(hijackSave.status, 409);
+
+  const hijackDel = await handleFetch(makeReq("/api/conversations/conv-abc", { method: "DELETE", cookie: u2 }), env);
+  assert.equal(hijackDel.status, 404);
+
+  // UserOne deletes own conversation cleanly
+  const ownerDel = await handleFetch(makeReq("/api/conversations/conv-abc", { method: "DELETE", cookie: u1 }), env);
+  assert.equal(ownerDel.status, 200);
+
+  const listAfter = await handleFetch(makeReq("/api/conversations?mode=chat", { cookie: u1 }), env);
+  assert.deepEqual((await listAfter.json()).conversations, []);
+});
+
+test("Quick Edit bundle compatibility: strips legacy inline script, serves fixed embedded app.js, and preserves v2 root HTML", async () => {
+  // Test bundled dist/quick-edit-worker.js against LEGACY static HTML asset
+  const legacyEnv = makeEnv({ ASSETS: createMockAssets({ legacyHtml: true }) });
+
+  const appRes = await quickEditWorker.fetch(makeReq("/api/app/", { origin: null }), legacyEnv);
+  assert.equal(appRes.status, 200);
+  const appHtml = await appRes.text();
+  assert.doesNotMatch(appHtml, /ACCOUNT_KEY="chatdog\.full\.admin\.v1"/);
+  assert.doesNotMatch(appHtml, /class="chatdog-ui-open"/);
+  assert.doesNotMatch(appHtml, /color:var\(--green\)/);
+  assert.match(appHtml, /<base href="\/api\/app\/">/);
+  assert.match(appHtml, /\/api\/chatdog-cloud\.js/);
+  assert.equal(appRes.headers.get("X-Frame-Options"), "DENY");
+
+  // Test embedded /api/chatdog-cloud.js contains P0 thread-visibility fix
+  const jsRes = await quickEditWorker.fetch(makeReq("/api/chatdog-cloud.js", { origin: null }), legacyEnv);
+  assert.equal(jsRes.status, 200);
+  const jsText = await jsRes.text();
+  assert.match(jsText, /homeSection\.hidden = hasContent/);
+  assert.match(jsText, /threadSection\.hidden = !hasContent/);
+
+  // Test clean v2 root HTML served directly
+  const v2Env = makeEnv();
+  const rootRes = await quickEditWorker.fetch(makeReq("/", { origin: null }), v2Env);
+  assert.equal(rootRes.status, 200);
+  const rootHtml = await rootRes.text();
+  assert.match(rootHtml, /data-chatdog-version="2"/);
+  assert.doesNotMatch(rootHtml, /LOCAL BROWSER DEMO/);
+  assert.doesNotMatch(rootHtml, /本機示範/);
+});

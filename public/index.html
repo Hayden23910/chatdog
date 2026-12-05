@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en" data-chatdog-version="2">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0f0b" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/jpeg" href="avatar.jpg">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      :root { color-scheme: dark; scrollbar-color: #59606d #08090c; }
+      ::-webkit-scrollbar, ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background-color: #08090c; }
+      ::-webkit-scrollbar-thumb { background-color: #59606d; border: 3px solid #08090c; border-radius: 999px; }
+    }
+    @media (prefers-color-scheme: light) {
+      :root { color-scheme: light; scrollbar-color: #a7ada4 #f6f7f2; }
+      ::-webkit-scrollbar, ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background-color: #f6f7f2; }
+      ::-webkit-scrollbar-thumb { background-color: #a7ada4; border: 3px solid #f6f7f2; border-radius: 999px; }
+    }
+  </style>
+  <meta name="description" content="ChatDOG is an AI companion for curious minds. Think things through, make something new, and keep moving.">
+  <title>ChatDOG — Good company for big ideas</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{--paper:#f7f8f3;--ink:#202820;--muted:#68736a;--lime:#d9f16c;--deep:#1c2b22;--line:#e0e5dc;--blue:#c6dff1;--pink:#f5d5ca;--yellow:#f3ebad;--sans:"DM Sans",sans-serif;--display:"Manrope",sans-serif;--mono:"DM Mono",monospace}
+    *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 var(--sans)}a{color:inherit;text-decoration:none}button,textarea{font:inherit}.announcement{height:36px;background:var(--deep);color:white;display:flex;align-items:center;justify-content:center;gap:9px;font-size:12px}.announcement a{color:var(--lime);font-weight:700;margin-left:5px}.pip{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--lime)}.nav-wrap{border-bottom:1px solid var(--line)}.nav{height:75px;max-width:1260px;padding:0 42px;margin:auto;display:flex;align-items:center;justify-content:space-between}.brand{display:flex;align-items:center;gap:9px;font:500 21px var(--display);letter-spacing:-.07em}.brand strong{font-weight:800}.mark{width:29px;height:29px;border-radius:50%;background:var(--lime);display:flex;align-items:center;justify-content:center;gap:2px;transform:rotate(-18deg)}.mark i{width:3px;height:8px;background:var(--deep);border-radius:3px}.mark i:nth-child(2){height:12px}.links{display:flex;gap:34px;font-size:13px;color:#5e695f}.nav-cta{padding:11px 15px;background:#edf0e8;border-radius:4px;font-size:12px;font-weight:700}.nav-cta span{margin-left:8px}.menu{display:none}.page{max-width:1260px;padding:0 42px;margin:auto}.hero{min-height:620px;display:grid;grid-template-columns:1.05fr .95fr;align-items:center;position:relative;padding-top:20px;padding-bottom:55px}.hero-copy{padding:30px 0 30px 26px;position:relative;z-index:2}.eyebrow{font:500 10px var(--mono);letter-spacing:.09em;color:#707b71;display:flex;align-items:center;gap:10px}.eyebrow:before{content:"";width:24px;height:1px;background:#899487}.hero h1,.section-title,.about-title,.cta h2{font:600 clamp(60px,7.6vw,98px)/.98 var(--display);letter-spacing:-.075em;margin:23px 0 20px}.serif{font:italic 400 1.02em/.85 Georgia,serif;letter-spacing:-.09em}.hero-copy>p{max-width:430px;color:var(--muted);font-size:17px;line-height:1.65;margin:0}.actions{display:flex;gap:23px;align-items:center;margin-top:29px}.button{padding:14px 18px;border-radius:4px;font-size:12px;font-weight:700;display:inline-flex;gap:15px;align-items:center;transition:transform .2s}.button:hover{transform:translateY(-2px)}.dark{background:var(--deep);color:white}.text-link{font-size:12px;font-weight:700;border-bottom:1px solid #aeb8ac;padding-bottom:4px}.hero-foot{display:flex;align-items:center;gap:10px;color:#7c877c;font-size:11px;margin-top:52px}.faces{display:flex;padding-left:4px}.faces i{font-style:normal;width:22px;height:22px;margin-left:-4px;border:2px solid var(--paper);border-radius:50%;display:grid;place-items:center;background:var(--yellow);font-size:10px}.faces i:nth-child(2){background:var(--blue)}.faces i:nth-child(3){background:var(--pink)}.divider{height:14px;width:1px;background:#d2d8d0;margin:0 3px}.mono{font:10px var(--mono)}.art{height:510px;position:relative;display:grid;place-items:center;background:radial-gradient(ellipse at center,#edf3e5 0%,#f3f5ef 56%,transparent 75%);overflow:hidden}.orbit{position:absolute;width:420px;height:420px;border:1px solid #dce4d6;border-radius:50%}.orbit.inner{width:340px;height:340px;border-style:dashed}.sun{position:absolute;width:215px;height:215px;background:#e6f29a;border-radius:50%;top:73px;left:calc(50% - 100px)}.dog{position:absolute;width:264px;height:360px;top:82px;left:calc(50% - 132px);filter:drop-shadow(0 15px 12px #78826322);animation:bob 4s ease-in-out infinite}.ear{position:absolute;top:10px;width:74px;height:125px;background:#a9744a;border:2px solid #8d603e}.ear.left{left:30px;border-radius:70% 20% 55% 40%;transform:rotate(-16deg)}.ear.right{right:30px;border-radius:20% 70% 40% 55%;transform:rotate(16deg)}.head{position:absolute;z-index:2;width:190px;height:164px;left:37px;top:31px;background:#c9915e;border:2px solid #a9784e;border-radius:46% 46% 43% 43%}.eye{position:absolute;width:10px;height:12px;background:#273126;border-radius:50%;top:71px}.eye.left{left:51px}.eye.right{right:51px}.brow{position:absolute;width:20px;height:7px;top:54px;border-top:2px solid #64482e;border-radius:50%}.brow.left{left:42px;transform:rotate(-12deg)}.brow.right{right:42px;transform:rotate(12deg)}.muzzle{position:absolute;width:77px;height:57px;left:55px;top:91px;border-radius:48%;background:#f1d9be}.nose{position:absolute;width:19px;height:12px;top:9px;left:29px;background:#423a31;border-radius:50%}.smile{position:absolute;top:25px;left:29px;width:18px;height:9px;border-bottom:1.5px solid #725440;border-radius:50%}.cheek{position:absolute;top:106px;width:16px;height:8px;background:#e7ad8b;border-radius:50%}.cheek.left{left:34px}.cheek.right{right:34px}.neck{position:absolute;top:176px;left:93px;width:78px;height:58px;background:#c9915e}.body{position:absolute;top:210px;left:44px;width:176px;height:138px;background:#c9915e;border:2px solid #a9784e;border-radius:48% 48% 32% 32%}.chest{position:absolute;left:51px;top:2px;width:70px;height:78px;background:#f1d9be;border-radius:50%}.collar{position:absolute;top:17px;left:-2px;width:176px;height:22px;border-radius:50%;background:#566c55}.tag{position:absolute;top:16px;left:79px;width:18px;height:20px;border-radius:4px 4px 10px 10px;background:#e5ca59;display:grid;place-items:center;font-size:10px}.paw{position:absolute;bottom:-15px;width:49px;height:36px;background:#ce9765;border:2px solid #a9784e;border-radius:40%}.paw.left{left:10px}.paw.right{right:10px}.tail{position:absolute;right:2px;bottom:42px;width:85px;height:22px;border:11px solid #b98151;border-left:0;border-bottom:0;border-radius:0 45px 0 0;transform:rotate(-12deg)}.note{position:absolute;z-index:3;padding:11px 14px;background:#fff;border:1px solid #ebeee7;border-radius:7px;box-shadow:0 7px 24px #3646320c;display:flex;align-items:center;gap:9px;color:#747d73;font-size:10px;line-height:1.35}.note b{color:#344035;font-size:12px}.note i{font-style:normal;width:25px;height:25px;border-radius:7px;background:#edf4cf;color:#6b812d;display:grid;place-items:center;font-size:15px}.note.left{left:5%;top:36%}.note.right{right:3%;top:55%}.note.right i{background:#eee8f7;color:#8068a9}.spark{position:absolute;color:#91a647;font-size:22px}.spark.one{right:15%;top:21%}.spark.two{left:17%;bottom:25%;color:#d98b74}.art-cap{position:absolute;bottom:25px;color:#858f84;font-size:11px;display:flex;gap:8px;align-items:center}.hero-bottom{position:absolute;left:42px;right:42px;bottom:17px;display:flex;align-items:center;gap:12px;color:#8a948b;font:9px var(--mono)}.hero-bottom .mono{margin-left:auto}.scroll{width:44px;height:1px;background:#c4ccc3}.section{padding:112px max(42px,calc((100% - 1176px)/2))}.product{background:white;border-top:1px solid #edf0ea}.section-head{display:flex;justify-content:space-between;align-items:flex-end;gap:60px;margin-bottom:54px}.section-title,.about-title{font-size:clamp(48px,6vw,72px);margin:18px 0 0}.section-head>p{max-width:410px;color:var(--muted);font-size:16px;line-height:1.7;margin:0 0 5px}.demo{max-width:1030px;margin:auto;min-height:555px;display:grid;grid-template-columns:205px 1fr;background:#f9faf6;border:1px solid #e4e9e1;border-radius:10px;overflow:hidden;box-shadow:0 20px 65px #28392612}.sidebar{padding:22px 15px;border-right:1px solid #e7ebe4;position:relative}.mini-brand{font:600 15px var(--display);letter-spacing:-.06em;display:flex;align-items:center;gap:8px;margin-bottom:35px}.mini-brand .mark{width:22px;height:22px}.mini-brand .mark i{width:2px;height:6px}.mini-brand .mark i:nth-child(2){height:9px}.side-label{font:9px var(--mono);color:#929b91;margin:0 0 12px 8px;letter-spacing:.08em}.side-link{padding:9px;border-radius:5px;font-size:11px;color:#778177;display:block;margin-bottom:3px}.side-link.active{background:#edf2de;color:#344030;font-weight:700}.profile{position:absolute;left:15px;right:15px;bottom:16px;border-top:1px solid #e5e9e1;padding-top:14px;display:flex;align-items:center;gap:8px;font-size:10px;color:#717b71}.avatar{width:23px;height:23px;border-radius:50%;background:#efc2a1;display:grid;place-items:center;color:#633e2a;font-weight:700}.more{margin-left:auto}.chat{display:flex;flex-direction:column;min-height:555px}.chat-top{height:57px;border-bottom:1px solid #e7ebe4;display:flex;align-items:center;justify-content:space-between;padding:0 22px;font-size:12px;font-weight:700}.online{display:inline-block;width:7px;height:7px;background:#9db65a;border-radius:50%;margin-right:7px}.preview{font:8px var(--mono);letter-spacing:.07em;color:#84907d;background:#eef1e9;padding:5px 7px;border-radius:3px;margin-left:8px}.chat-inner{width:min(100%,600px);margin:auto;padding:32px 35px 25px}.welcome{text-align:center}.welcome-icon{width:40px;height:40px;margin:0 auto 12px;border-radius:12px;background:#eff5db;display:grid;place-items:center}.welcome p{color:#748075;font-size:12px;margin:0}.welcome h3{font:700 25px var(--display);letter-spacing:-.05em;margin:2px 0 3px}.welcome small{font-size:11px;color:#818a80}.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:26px}.prompt-card{padding:11px;background:white;border:1px solid #e4e9df;border-radius:6px;display:flex;gap:9px;align-items:center;text-align:left;cursor:pointer;transition:.18s}.prompt-card:hover{border-color:#b6c785;transform:translateY(-2px)}.icon{width:25px;height:25px;border-radius:6px;flex:0 0 25px;background:#f5f1d5;display:grid;place-items:center}.icon.purple{background:#eee8f7;color:#7968a4}.prompt-card b,.prompt-card small{display:block}.prompt-card b{font-size:10px}.prompt-card small{font-size:9px;line-height:1.3;color:#808a80;margin-top:3px}.plus{margin-left:auto;color:#9da69a}.reply{display:flex;gap:10px;max-width:450px;margin:21px auto 17px;min-height:47px}.reply-mark{width:25px;height:25px;flex:0 0 25px;border-radius:50%;object-fit:cover;object-position:center 43%;display:block;border:1px solid #e1e6d9}.reply-label{font:8px var(--mono);letter-spacing:.07em;color:#899487;margin:0 0 4px}.reply-text{font-size:11px;color:#526052;margin:0;line-height:1.55}.composer{padding:10px 12px 8px;background:white;border:1px solid #dfe5dc;border-radius:7px}.composer:focus-within{border-color:#a8bb77}.composer textarea{width:100%;border:0;outline:0;resize:none;background:transparent;font-size:11px;min-height:20px;max-height:95px;color:#374236}.composer textarea::placeholder{color:#a0a89f}.composer-tools{display:flex;align-items:center;justify-content:space-between}.hint{font-size:8px;color:#9aa39a}.send{width:24px;height:24px;background:var(--deep);color:#fff;border:0;border-radius:6px;cursor:pointer}.caption{max-width:1030px;margin:14px auto 0;display:flex;gap:8px;align-items:center;font-size:10px;color:#899288}.caption .pip{background:#9fb54f}.principles{background:#f0f2ea}.principles-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:43px}.principles-head>p{width:50%;font:500 clamp(30px,4vw,46px)/1.15 var(--display);letter-spacing:-.06em;margin:0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.card{border-radius:6px;padding:22px;min-height:315px;overflow:hidden}.yellow{background:#f3ebad}.blue{background:#c8e0f1}.pink{background:#f4d6ca}.number{font:9px var(--mono);letter-spacing:.06em;color:#586050}.visual{height:95px;display:grid;place-items:center;position:relative}.question{font:95px Georgia,serif;color:#d29b32;transform:rotate(-7deg)}.question:after{content:"✳";position:absolute;font:20px var(--sans);color:#63784d;right:25%;top:22%}.lines{gap:5px;align-content:center}.lines i{height:8px;border-radius:8px;background:#7195a6}.lines i:nth-child(1){width:75px}.lines i:nth-child(2){width:118px}.lines i:nth-child(3){width:94px}.lines i:nth-child(4){width:55px}.heart{font:88px Georgia,serif;color:#d47d68}.heart:after{content:"✦";position:absolute;right:27%;top:15%;font:17px var(--sans);color:white}.card h3{font:600 25px/.98 var(--display);letter-spacing:-.05em;margin:0 0 10px}.card>p{max-width:270px;color:#657065;font-size:12px;line-height:1.55;margin:0}.about{background:white;display:grid;grid-template-columns:1fr 1fr;gap:85px;align-items:center}.about-art{height:380px;max-width:455px;position:relative;display:grid;place-items:center;background:#f0f3e9;overflow:hidden}.about-ring{position:absolute;width:305px;height:305px;border:1px solid #cfd8c7;border-radius:50%}.about-ring.inner{width:220px;height:220px;border-style:dashed}.flower{font-size:165px;line-height:1;color:#d5eb67;text-shadow:0 8px 14px #798b3220;transform:rotate(-10deg)}.sticker{position:absolute;top:54px;left:40px;padding:12px 14px;border-radius:50%;background:white;color:#526046;font:10px/1.2 var(--mono);text-align:center;transform:rotate(-12deg)}.about-note{position:absolute;right:25px;bottom:27px;text-align:right;color:#778276;font:8px/1.7 var(--mono)}.about-title{font-size:clamp(43px,5.4vw,66px);margin-bottom:20px}.about-copy>p{max-width:425px;color:var(--muted);font-size:15px;line-height:1.72;margin:0 0 22px}.cta{position:relative;overflow:hidden;text-align:center;padding:94px 20px 104px;background:#1d2e24;color:#f7f8ef}.cta .eyebrow{justify-content:center;color:#a6b1a4}.cta .eyebrow:before{background:#829083}.cta h2{font-size:clamp(52px,7vw,82px);margin:18px 0 26px}.light{background:var(--lime);color:#243126}.cta-spark{position:absolute;top:75px;left:calc(50% + 190px);font-size:26px;color:var(--lime)}.cta-orbit{position:absolute;width:330px;height:330px;border:1px solid #e8f3d01c;border-radius:50%;top:-100px;left:-180px}.cta-orbit.right{width:420px;height:420px;left:auto;top:auto;right:-180px;bottom:-220px}.footer{min-height:86px;padding:20px max(42px,calc((100% - 1176px)/2));display:flex;align-items:center;justify-content:space-between;background:white}.footer .brand{font-size:18px}.footer .mark{width:25px;height:25px}.footer-mid{font-size:11px;color:#7a847b}.footer-right{font:9px var(--mono);color:#8b948b}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+    @keyframes bob{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-7px) rotate(1deg)}}
+    @media(max-width:900px){.nav{padding:0 26px}.page{padding:0 26px}.hero{min-height:560px}.hero-copy{padding-left:0}.hero h1{font-size:clamp(58px,8vw,82px)}.art{transform:scale(.88);margin:0 -30px}.section{padding:88px 26px}.about{gap:45px}.hero-bottom{left:26px;right:26px}.footer{padding-left:26px;padding-right:26px}.demo{grid-template-columns:175px 1fr}.chat-inner{padding:27px 22px}}
+    @media(max-width:650px){.announcement{font-size:10px}.nav{height:65px;padding:0 19px}.links,.nav-cta{display:none}.menu{border:0;background:none;width:38px;height:38px;display:grid;align-content:center;justify-content:center;gap:5px}.menu i{width:18px;height:1.5px;background:#2a352b}.nav-wrap.open .links{display:flex;position:absolute;z-index:5;top:101px;left:0;right:0;padding:18px 20px;background:var(--paper);border-bottom:1px solid var(--line);flex-direction:column;gap:15px}.page{padding:0 20px}.hero{display:flex;flex-direction:column;align-items:stretch;padding-top:24px;padding-bottom:48px}.hero-copy{padding:12px 0 0}.hero h1{font-size:clamp(60px,16vw,82px);margin:20px 0 16px}.hero-copy>p{font-size:15px}.actions{gap:17px;flex-wrap:wrap;margin-top:21px}.button{padding:13px 14px}.hero-foot{margin-top:24px}.art{height:385px;transform:none;margin:4px -18px 0}.orbit{width:305px;height:305px}.orbit.inner{width:245px;height:245px}.sun{width:165px;height:165px;top:49px;left:calc(50% - 77px)}.dog{transform:scale(.79);transform-origin:top center;top:58px}.note{padding:8px 9px;font-size:9px}.note b{font-size:10px}.note.left{left:2%;top:35%}.note.right{right:1%;top:57%}.dog{animation:none}.art-cap{font-size:10px;bottom:16px}.hero-bottom{left:20px;right:20px;bottom:14px}.hero-bottom .mono{font-size:8px}.section{padding:70px 19px}.section-head{display:block;margin-bottom:30px}.section-title,.about-title{font-size:51px}.section-head>p{font-size:14px;margin-top:17px}.demo{display:block;min-height:0}.sidebar{display:none}.chat{min-height:470px}.chat-top{height:51px;padding:0 15px}.chat-inner{padding:30px 15px 18px}.welcome h3{font-size:23px}.cards{grid-template-columns:1fr;margin-top:21px}.prompt-card{padding:10px}.reply{margin:18px auto 13px}.caption{font-size:9px;line-height:1.4}.principles-head{display:block;margin-bottom:25px}.principles-head>p{width:auto;font-size:34px;margin-top:14px}.grid{grid-template-columns:1fr;gap:10px}.card{min-height:240px;padding:19px}.visual{height:73px}.card h3{font-size:24px}.about{display:flex;flex-direction:column;gap:34px}.about-art{height:285px;max-width:none}.about-ring{width:250px;height:250px}.about-ring.inner{width:185px;height:185px}.flower{font-size:138px}.about-title{font-size:48px}.about-copy>p{font-size:14px}.cta{padding:72px 20px 83px}.cta h2{font-size:57px}.cta-spark{top:54px;left:calc(50% + 132px)}.footer{padding:20px;flex-wrap:wrap;gap:8px}.footer-mid{display:none}.footer-right{font-size:8px}}
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+    html.chatdog-ui-open,body.chatdog-ui-open{height:100%;overflow:hidden;overscroll-behavior:none}
+    .account-overlay,.account-workspace{overscroll-behavior:contain}
+    .account-thread,.account-history{overscroll-behavior:contain}
+  </style>
+  <style>
+    .mark{background-color:var(--lime);background-image:url("chatdog-mark.png");background-position:center 36%;background-size:cover;transform:none;overflow:hidden}
+    .mark i{display:none}
+  </style>
+  <style>
+    [hidden]{display:none!important}.account-overlay{position:fixed;z-index:90;inset:0;padding:18px;display:grid;place-items:center;overflow:auto;background:#17251ee8}.account-card{width:min(900px,100%);min-height:500px;display:grid;grid-template-columns:.85fr 1.15fr;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 25px 90px #07100a66}.account-side{padding:35px;background:var(--deep);color:#fff;display:flex;flex-direction:column;justify-content:space-between}.account-side .mark{width:55px;height:55px}.account-side h2{font:600 clamp(34px,4vw,48px)/1.02 var(--display);letter-spacing:-.07em;margin:28px 0 12px}.account-side h2 em{font:italic 400 1.03em Georgia,serif;color:var(--lime)}.account-side p{font-size:12px;color:#c6d0c5;line-height:1.7;max-width:260px}.account-side small{color:#a6b4a5;font:8px var(--mono);letter-spacing:.08em}.account-panel{padding:32px clamp(23px,5vw,52px);display:flex;flex-direction:column;justify-content:center;position:relative}.account-close{position:absolute;right:18px;top:14px;border:0;background:none;color:#7b877b;font-size:23px;cursor:pointer}.account-tag{font:9px var(--mono);letter-spacing:.08em;color:#73806e}.account-panel h3{font:700 30px/1.1 var(--display);letter-spacing:-.06em;margin:11px 0 6px}.account-intro{font-size:12px;color:#7c877c;margin:0 0 19px}.account-form{display:grid;gap:11px}.account-field{display:grid;gap:5px}.account-field label{font-size:10px;font-weight:700;color:#404b41}.account-field input{width:100%;height:42px;padding:0 11px;border:1px solid #dce3d9;border-radius:5px;outline:0;font-size:12px}.account-field input:focus{border-color:#a7ba76;box-shadow:0 0 0 3px #d9f16c33}.account-password{position:relative}.account-password input{padding-right:58px}.account-show{position:absolute;right:7px;top:50%;transform:translateY(-50%);border:0;background:none;color:#71806f;font-size:9px;font-weight:700;cursor:pointer}.account-submit{height:43px;margin-top:2px;border:0;border-radius:5px;background:var(--deep);color:#fff;font-size:11px;font-weight:700;cursor:pointer}.account-submit:hover{background:#304433}.account-message{min-height:17px;margin:0;color:#526a48;font-size:10px}.account-note{margin:9px 0 0;padding:9px;background:#f5f7f1;border:1px solid #e5eae2;border-radius:4px;color:#778277;font-size:9px;line-height:1.5}.account-reset{width:max-content;margin:10px 0 0;padding:0;border:0;border-bottom:1px solid #c5cec2;background:none;color:#7d887d;font-size:9px;cursor:pointer}.account-workspace{position:fixed;inset:0;z-index:95;overflow:auto;background:var(--paper);padding:24px max(18px,calc((100% - 960px)/2)) 42px}.account-worktop{display:flex;align-items:center;justify-content:space-between;gap:12px}.account-status{font:9px var(--mono);color:#73804d;background:#edf3db;padding:7px 9px;border-radius:4px}.account-out{border:1px solid #dce3d9;border-radius:4px;background:#fff;padding:8px 11px;color:#566256;font-size:10px;cursor:pointer}.account-workspace h2{font:600 clamp(34px,5vw,50px)/1.05 var(--display);letter-spacing:-.07em;margin:48px 0 5px}.account-workspace>p{color:#778277;font-size:12px}.account-chat{margin-top:22px;padding:18px;background:white;border:1px solid #e1e7de;border-radius:8px}.account-chat label{display:block;font-size:11px;font-weight:700;margin-bottom:9px}.account-chat textarea{width:100%;min-height:90px;padding:12px;border:1px solid #dfe6dc;border-radius:5px;resize:vertical;font:12px var(--sans)}.account-chat textarea:focus{outline:2px solid #d9f16c88;border-color:#a7ba76}.account-chat-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px}.account-chat-actions small{font-size:9px;color:#899389}.account-answer{display:none;margin-top:12px;padding:12px;border-radius:5px;background:#f0f4e4;color:#53614b;font-size:11px;line-height:1.6}.account-answer.visible{display:block}.account-history{display:grid;gap:7px;margin-top:19px}.account-history button{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid #e3e8e0;border-radius:5px;background:#fff;text-align:left;font-size:10px;cursor:pointer}.account-history button:hover{border-color:#bbc995}.account-history small{color:#919b90;font-size:8px}.account-workspace .account-warning{font-size:9px;line-height:1.55;color:#818b80;margin-top:17px}@media(max-width:660px){.account-overlay{padding:10px}.account-card{display:block;min-height:0}.account-side{padding:18px 20px;min-height:145px}.account-side .mark{width:42px;height:42px}.account-side h2{font-size:27px;margin:12px 0 0}.account-side h2 br{display:none}.account-side p,.account-side small{display:none}.account-panel{padding:24px 20px 23px}.account-panel h3{font-size:27px}.account-workspace{padding:18px 16px 30px}.account-workspace h2{margin-top:36px;font-size:36px}.account-chat{padding:13px}}
+  </style>
+  <style>
+    .account-tabs{display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:4px;margin:0 0 15px;background:#f0f3ec;border-radius:5px}.account-tab{border:0;border-radius:4px;padding:8px 5px;background:transparent;color:#758074;font-size:10px;font-weight:600;cursor:pointer}.account-tab[aria-selected="true"]{background:#fff;color:#28352b;box-shadow:0 1px 5px #23332215}
+  </style>
+
+  <style>
+    .account-workspace{position:fixed;inset:0;z-index:95;display:grid;grid-template-columns:278px minmax(0,1fr);padding:0;overflow:hidden;background:#050609;color:#f3f4f4}.account-sidebar{min-width:0;height:100%;display:flex;flex-direction:column;padding:15px 12px 11px;background:#08090c;border-right:1px solid #1c1e25;transition:transform .22s,opacity .22s;z-index:3}.account-side-brand{height:40px;display:flex;align-items:center;gap:11px;padding:0 5px 0 2px}.account-icon-button{width:34px;height:34px;display:grid;place-items:center;border:1px solid #292c34;border-radius:50%;background:#15171c;color:#e5e7e8;cursor:pointer}.account-menu-icon{width:15px;display:grid;gap:3px}.account-menu-icon i{height:1.5px;width:15px;border-radius:2px;background:currentColor;display:block}.account-app-name{display:flex;align-items:center;gap:8px;font:600 15px var(--display);letter-spacing:-.04em}.account-app-name .mark{width:22px;height:22px}.account-new-chat{height:42px;margin:20px 0 10px;padding:0 13px;border:0;border-radius:20px;background:#1c1e23;color:#f2f3f3;text-align:left;font-size:12px;cursor:pointer}.account-new-chat:hover{background:#26292f}.account-new-chat span{font-size:18px;vertical-align:-1px;margin-right:9px}.account-search{height:37px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:18px;background:#101216;color:#858c96}.account-search>span{font-size:17px}.account-search input{min-width:0;width:100%;border:0;outline:0;background:transparent;color:#e5e7e8;font-size:10px}.account-search input::placeholder{color:#858c96}.account-side-label{margin:22px 8px 8px;color:#858c96;font:9px var(--mono);letter-spacing:.05em}.account-history{min-height:0;display:flex;flex-direction:column;gap:3px;overflow:auto;margin:0;padding:0}.account-history button{display:flex;align-items:center;width:100%;min-height:35px;gap:8px;padding:7px 9px;border:0;border-radius:5px;background:transparent;color:#d4d7dc;text-align:left;font-size:10px;cursor:pointer}.account-history button:hover,.account-history button[aria-current="true"]{background:#1a1c21;color:#fff}.account-history button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.account-history button small{margin-left:auto;flex:none;color:#78808b;font-size:8px}.account-history .account-empty{padding:8px;color:#7d8490;font-size:9px;line-height:1.5}.account-sidebar-bottom{margin-top:auto;padding:10px 3px 0;border-top:1px solid #1e2026}.account-profile{min-width:0;display:flex;align-items:center;gap:9px;padding:5px}.account-avatar,.account-avatar-top{width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;border:1px solid #343741;border-radius:50%;background:linear-gradient(145deg,#e8f59f,#6985ff);color:#1b231b;font-size:11px;font-weight:700}.account-profile-copy{min-width:0;display:grid;gap:2px}.account-profile-copy b{overflow:hidden;text-overflow:ellipsis;font-size:10px;font-weight:600}.account-profile-copy small{color:#858c96;font:8px var(--mono)}.account-signout{margin-left:auto;border:0;background:none;color:#aeb3bb;font-size:9px;cursor:pointer}.account-sidebar-bottom>p{margin:5px 5px 0;color:#777f8a;font-size:8px}.account-main{position:relative;min-width:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 52% 102%,#10205a 0%,#0a1538 22%,#050609 56%)}.account-topbar{height:60px;padding:0 20px;display:flex;align-items:center;justify-content:space-between}.account-top-left,.account-top-right{display:flex;align-items:center;gap:11px}.account-top-left>span{font:500 13px var(--display);letter-spacing:-.02em}.account-top-left .account-icon-button{display:none}.account-local-badge{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:13px;background:#17191e;color:#aeb4bd;font:8px var(--mono)}.account-local-badge i{width:5px;height:5px;border-radius:50%;background:#c8ec75}.account-avatar-top{width:29px;height:29px;cursor:default}.account-home{position:absolute;top:36%;left:20px;right:20px;transform:translateY(-50%);text-align:center}.account-home-avatar{display:block;width:52px;height:52px;margin:0 auto 12px;border-radius:50%;object-fit:cover;object-position:center 43%;border:2px solid #d9f16c;box-shadow:0 6px 18px #0003}.account-home-title{font:500 clamp(26px,3vw,35px)/1.2 var(--display);letter-spacing:-.04em;margin:0;color:#e4e5e7}.account-home-title span{color:#a7adb7}.account-home p{margin:11px 0 0;color:#858c98;font-size:13px}.account-thread{position:absolute;top:82px;bottom:191px;left:50%;transform:translateX(-50%);width:min(780px,calc(100% - 48px));overflow:auto;padding:12px 5px 20px;display:flex;flex-direction:column;gap:21px}.account-user-message{align-self:flex-end;max-width:min(72%,560px);padding:11px 15px;border:1px solid #252832;border-radius:18px 18px 4px 18px;background:#171920;color:#f3f4f4;font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.account-assistant-message{display:flex;align-items:flex-start;gap:11px;max-width:100%;color:#d5d8de;font-size:13px;line-height:1.75;white-space:pre-wrap}.account-assistant-avatar{width:34px;height:34px;flex:none;margin:1px 0 0;border-radius:50%;object-fit:cover;object-position:center 43%;border:1px solid #343842}.account-thinking{color:#aeb4c0;animation:account-pulse 1.2s ease-in-out infinite}@keyframes account-pulse{50%{opacity:.45}}.account-composer-position{position:absolute;left:max(18px,calc((100% - 735px)/2));right:max(18px,calc((100% - 735px)/2));bottom:28px}.account-mode-tabs{width:max-content;margin:0 auto 11px;padding:3px;border-radius:18px;background:#171a23;display:flex;gap:2px}.account-mode{padding:6px 13px;border:0;border-radius:15px;background:transparent;color:#9ca3af;font-size:10px;cursor:pointer}.account-mode.active{background:#343947;color:#fff}.account-composer{padding:10px 12px 9px 17px;border:1px solid #292d37;border-radius:28px;background:#191b21;box-shadow:0 10px 35px #0005}.account-composer:focus-within{border-color:#4e5870}.account-composer textarea{display:block;width:100%;min-height:29px;max-height:110px;resize:none;overflow:auto;border:0;outline:0;background:transparent;color:#f1f2f4;font:13px/1.5 var(--sans)}.account-composer textarea::placeholder{color:#818894}.account-composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px}.account-composer-bottom>span{color:#7d8590;font-size:8px}.account-send{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:50%;background:#243c93;color:#fff;font-size:19px;cursor:pointer}.account-send:hover{background:#3151bc}.account-workspace-note{position:absolute;bottom:8px;left:0;right:0;text-align:center;color:#69717e;font-size:8px;margin:0}.account-workspace.sidebar-collapsed{grid-template-columns:0 minmax(0,1fr)}.account-workspace.sidebar-collapsed .account-sidebar{transform:translateX(-100%);opacity:0;pointer-events:none}.account-workspace.sidebar-collapsed .account-top-left .account-icon-button{display:grid}.account-sidebar-backdrop{display:none}
+    @media(max-width:720px){.account-workspace{display:block}.account-sidebar{position:absolute;top:0;bottom:0;left:0;width:min(290px,84vw);transform:translateX(-105%);box-shadow:14px 0 45px #0007}.account-workspace.sidebar-open .account-sidebar{transform:translateX(0)}.account-workspace.sidebar-open .account-sidebar-backdrop{display:block;position:absolute;z-index:2;inset:0;background:#0009}.account-side-brand #account-sidebar-toggle{display:none}.account-topbar{height:54px;padding:0 13px}.account-top-left{gap:8px}.account-top-left .account-icon-button{display:grid;width:31px;height:31px}.account-local-badge{font-size:7px}.account-home{top:34%}.account-home-title{font-size:27px}.account-thread{top:68px;bottom:180px;width:calc(100% - 24px)}.account-user-message{max-width:85%;font-size:12px}.account-assistant-message{font-size:12px}.account-composer-position{left:12px;right:12px;bottom:22px}.account-composer{padding-left:13px}.account-workspace-note{bottom:4px;font-size:7px}}
+  </style>
+
+<style id="account-workspace-readability">
+  .account-new-chat{font-size:15px;min-height:46px}.account-search input{font-size:14px}.account-side-label{font-size:12px}.account-history button{font-size:14px;min-height:42px}.account-history button small{font-size:11px}.account-history .account-empty{font-size:13px}.account-profile-copy b{font-size:14px}.account-profile-copy small{font-size:12px}.account-signout{font-size:13px}.account-sidebar-bottom>p{font-size:11px}.account-top-left>span{font-size:16px}.account-local-badge{font-size:11px}.account-avatar,.account-avatar-top{font-size:13px}.account-home p{font-size:16px}.account-user-message,.account-assistant-message{font-size:16px}.account-mode{font-size:14px;padding:7px 15px}.account-composer textarea{font-size:16px}.account-composer-bottom>span{font-size:12px}.account-workspace-note{font-size:11px}
+  @media(max-width:720px){.account-local-badge{font-size:10px}.account-home p{font-size:15px}.account-user-message,.account-assistant-message{font-size:15px}.account-composer-bottom>span{font-size:11px}.account-workspace-note{font-size:10px}}
+</style>
+<style id="account-separated-modes">
+  .account-mode-nav{display:grid;gap:5px;margin:17px 1px 13px}
+  .account-mode-item{width:100%;min-height:58px;display:flex;align-items:center;gap:11px;padding:8px 10px;border:1px solid transparent;border-radius:9px;background:transparent;color:#bfc3cb;text-align:left;cursor:pointer;transition:background .18s,border-color .18s,transform .18s}
+  .account-mode-item:hover{background:#14161b;transform:translateY(-1px)}
+  .account-mode-item.active{background:#1b1e25;border-color:#30343e;color:#f5f6f7}
+  .account-mode-icon{width:31px;height:31px;flex:none;position:relative;display:grid;place-items:center;border:1px solid #363a45;border-radius:10px;background:#111318}
+  .account-mode-icon--chat:before{content:"";width:13px;height:10px;border:1.6px solid #b8c2ff;border-radius:5px}
+  .account-mode-icon--chat:after{content:"";position:absolute;left:9px;bottom:7px;width:5px;height:5px;border-left:1.5px solid #b8c2ff;transform:skew(-25deg) rotate(-35deg)}
+  .account-mode-icon--task:before{content:"";width:13px;height:15px;border:1.5px solid #9ca4b6;border-radius:3px}
+  .account-mode-icon--task:after{content:"✓";position:absolute;right:5px;bottom:4px;color:#9ca4b6;font-size:11px;font-weight:700}
+  .account-mode-item.active .account-mode-icon--chat{border-color:#555f91;background:#242b4d}
+  .account-mode-item.active .account-mode-icon--chat:before,.account-mode-item.active .account-mode-icon--chat:after{border-color:#d5dcff}
+  .account-mode-item.active .account-mode-icon--task{border-color:#3c766c;background:#16322f}
+  .account-mode-item.active .account-mode-icon--task:after{color:#b3f2df}
+  .account-mode-copy{min-width:0;display:grid;gap:2px}
+  .account-mode-copy b{font-size:14px;font-weight:600}
+  .account-mode-copy small{color:#858c98;font-size:11px;line-height:1.3}
+  .account-mode-item.active .account-mode-copy small{color:#aeb4c0}
+  .account-new-chat{margin:1px 0 11px}
+  .account-home-mode{margin-bottom:12px;color:#9aa3ba;font:500 10px var(--mono);letter-spacing:.09em}
+  .account-home-title .account-greeting-prefix{color:#e4e5e7}
+  .account-composer-context{display:flex;align-items:center;gap:8px;margin:0 4px 7px;color:#d7d9df;font-size:13px;font-weight:600}
+  .account-composer-context small{margin-left:auto;color:#89919f;font-size:11px;font-weight:400}
+  .account-composer-mode-dot{width:7px;height:7px;border-radius:50%;background:#a8b4ff;box-shadow:0 0 10px #8290ff55}
+  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 52% 102%,#0c3341 0%,#0a1c32 24%,#050609 59%)}
+  .account-workspace[data-mode="task"] .account-home-mode{color:#83cabc}
+  .account-workspace[data-mode="task"] .account-composer-mode-dot{background:#79d4bd;box-shadow:0 0 10px #61d3b655}
+  .account-workspace[data-mode="task"] .account-send{background:#176d65}
+  .account-workspace[data-mode="task"] .account-send:hover{background:#21897d}
+  .account-user-message.message-enter,.account-assistant-message.message-enter{animation:chatdog-message-in .32s cubic-bezier(.2,.75,.25,1) both}
+  @keyframes chatdog-message-in{from{opacity:0;transform:translateY(9px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+  .account-thinking{display:inline-flex;align-items:center;gap:8px;animation:none}
+  .account-thinking-dots{display:inline-flex;align-items:center;gap:4px;height:14px}
+  .account-thinking-dots i{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.45;animation:chatdog-thinking-dot .9s ease-in-out infinite}
+  .account-thinking-dots i:nth-child(2){animation-delay:.15s}
+  .account-thinking-dots i:nth-child(3){animation-delay:.3s}
+  @keyframes chatdog-thinking-dot{0%,65%,100%{transform:translateY(0);opacity:.4}32%{transform:translateY(-4px);opacity:1}}
+  @keyframes chatdog-message-fade{from{opacity:.55}to{opacity:1}}
+  @keyframes chatdog-thinking-soft{0%,100%{opacity:.35}50%{opacity:1}}
+  .account-composer textarea:disabled{opacity:.65;cursor:wait}
+  @media(max-width:720px){.account-mode-nav{margin:12px 1px 10px}.account-mode-item{min-height:54px}.account-composer-context{font-size:13px}.account-composer-context small{font-size:10px}}
+  @media(prefers-reduced-motion:reduce){.account-mode-item{animation:none;transition:none}.account-user-message.message-enter,.account-assistant-message.message-enter{animation:chatdog-message-fade .18s ease-out both!important;animation-duration:.18s!important}.account-thinking-dots i{animation:chatdog-thinking-soft 1.4s ease-in-out infinite!important;animation-duration:1.4s!important;animation-iteration-count:infinite!important}}
+</style>
+<style id="account-workspace-compact">
+  .account-thread{width:min(640px,calc(100% - 40px))}
+  .account-composer-position{left:50%;right:auto;width:min(620px,calc(100% - 40px));transform:translateX(-50%)}
+  .account-mode-nav{height:121px;max-height:121px;flex:0 0 121px;grid-template-rows:repeat(2,58px);align-content:start}
+  .account-mode-item{height:58px;min-height:58px;max-height:58px;flex:none}
+  @media(max-width:720px){.account-thread{width:calc(100% - 24px)}.account-composer-position{left:12px;right:12px;width:auto;transform:none}.account-mode-nav{height:113px;max-height:113px;flex-basis:113px;grid-template-rows:repeat(2,54px)}.account-mode-item{height:54px;min-height:54px;max-height:54px}}
+  .account-workspace { grid-template-rows: minmax(0, 1fr); height: 100dvh; }
+  .account-main {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    min-height: 0;
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .account-home, .account-thread {
+    position: static;
+    grid-area: 2 / 1;
+    justify-self: center;
+    transform: none;
+    min-height: 0;
+  }
+  .account-home { align-self: center; padding: 12px; }
+  .account-thread { position: relative; top:auto; bottom:auto; left:auto; gap: 16px; padding-block: 12px 18px; }
+  .account-thread > * { flex-shrink: 0; }
+  .account-composer-position {
+    position: static;
+    grid-row: 3;
+    justify-self: center;
+    width: min(620px, calc(100% - 24px));
+    transform: none;
+    margin-top: 8px;
+  }
+  .account-workspace-note { position: static; grid-row: 4; padding: 5px 12px 0; }
+  .account-sidebar { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .account-history { flex: 1; }
+  .account-assistant-message { min-width: 0; }
+  .account-reply { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+  .account-reply p { margin: 0 0 .65em; white-space: pre-line; }
+  .account-reply h3 { font: inherit; font-weight: 700; margin: .8em 0 .25em; }
+  .account-reply ul, .account-reply ol { margin: .35em 0 .8em; padding-inline-start: 1.65em; }
+  .account-reply li { margin: .15em 0; }
+  .account-reply hr { border: 0; border-top: 1px solid #343944; margin: .9em 0; }
+  .account-reply pre { overflow-x: auto; padding: 10px 12px; background: #151820; border-radius: 8px; }
+  .account-reply code { font: .9em var(--mono); }
+  .account-reply > :first-child { margin-top: 0; }
+  .account-reply > :last-child { margin-bottom: 0; }
+  .account-retry { display: block; margin-top: 6px; border: 1px solid #53596b; border-radius: 8px; padding: 5px 12px; color: inherit; background: #20232d; cursor: pointer; }
+  .account-workspace :focus-visible { outline: 2px solid #a8b4ff; outline-offset: 2px; }
+  @media(max-width:720px) {
+    .account-workspace .account-sidebar { visibility: hidden; }
+    .account-workspace.sidebar-open .account-sidebar { visibility: visible; opacity: 1; pointer-events: auto; }
+    .account-workspace.sidebar-open #account-sidebar-toggle { display: grid; }
+    .account-home { overflow: auto; max-height: 100%; }
+  }
+  @media(prefers-reduced-motion:reduce) {
+    .account-workspace .message-enter, .account-workspace .account-thinking-dots i { animation: none !important; }
+  }
+</style>
+<style id="account-composer-focus">
+  .account-composer {
+    border-color: #303442;
+    transition: border-color .18s ease, box-shadow .18s ease;
+  }
+  .account-composer:focus-within {
+    border-color: #8995e8;
+    box-shadow: 0 0 0 3px #8995e833, 0 10px 35px #0005;
+  }
+  .account-composer textarea:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+  .account-composer textarea::placeholder { opacity: .82; }
+  .account-send:focus-visible {
+    outline: 2px solid #c0c8ff;
+    outline-offset: 3px;
+  }
+  @media(prefers-reduced-motion:reduce) {
+    .account-composer { transition: none; }
+  }
+</style>
+<style id="hero-person-float">.hero-dog-word{margin-left:.1em}.hero-character{position:absolute;z-index:2;display:block;width:340px;height:453px;top:28px;left:50%;object-fit:cover;border-radius:16px;box-shadow:0 16px 34px #2633262b;animation:hero-person-float 4s ease-in-out infinite}@keyframes hero-person-float{0%,100%{transform:translateX(-50%) translateY(0)}50%{transform:translateX(-50%) translateY(-9px)}}@media(max-width:650px){.hero-character{width:270px;height:360px;top:12px}}@media(prefers-reduced-motion:reduce){.hero-character{animation:none}}</style><style id="system-theme">
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; --paper:#0b0f0b; --ink:#edf0e8; --muted:#a4aea3; --deep:#18271d; --line:#2c352b; --blue:#314454; --pink:#482f2b; --yellow:#4c431a; scrollbar-color:#59606d #08090c; }
+  body { background:var(--paper); color:var(--ink); }
+  .announcement { background:#111a13; color:#f3f6ef; }
+  .nav-wrap { border-color:var(--line); }
+  .links,.eyebrow,.hero-foot,.hero-bottom,.footer-mid,.footer-right { color:#a4aea3; }
+  .eyebrow:before { background:#687566; }
+  .nav-cta { background:#1a211a; color:#edf0e8; border:1px solid #30382f; }
+  .text-link { border-color:#687566; }
+  .divider { background:#40483f; }
+  .art { background:radial-gradient(ellipse at center,#1b2518 0%,#111710 56%,transparent 75%); }
+  .orbit { border-color:#3a4935; }
+  .sun { background:#3d4e19; }
+  .note,.prompt-card,.composer,.sticker { background:#171d17; border-color:#303a30; color:#c2cbc0; }
+  .note b,.sticker { color:#e4e9df; }
+  .note i { background:#34411e; color:#d9f16c; }
+  .note.right i { background:#302a3b; color:#c4b2ec; }
+  .spark.one { color:#b0c957; }
+  .art-cap,.caption,.about-note { color:#a4aea3; }
+  .scroll { background:#4d584b; }
+  .product,.about,.footer { background:#0e120f; color:var(--ink); }
+  .product { border-color:#242d24; }
+  .demo { background:#111611; border-color:#2b352b; box-shadow:0 20px 65px #0006; }
+  .sidebar { border-color:#2c352b; }
+  .side-label,.side-link,.profile { color:#a4aea3; }
+  .side-link.active { background:#28331e; color:#e3edca; }
+  .profile,.chat-top { border-color:#2b352b; }
+  .preview { background:#1c2418; color:#bfcaad; }
+  .welcome-icon,.icon { background:#30351d; }
+  .welcome p,.welcome small,.prompt-card small,.plus,.reply-label { color:#a4aea3; }
+  .prompt-card:hover { border-color:#687b45; }
+  .icon.purple { background:#302a3b; color:#c4b2ec; }
+  .reply-mark { border-color:#384334; }
+  .reply-text { color:#d3ddcf; }
+  .composer { border-color:#343d34; }
+  .composer:focus-within { border-color:#8aa155; }
+  .composer textarea { color:#edf0e8; }
+  .composer textarea::placeholder,.hint { color:#8c978b; }
+  .caption .pip { background:#b1ca58; }
+  .principles { background:#111611; }
+  .yellow { background:#282617; }
+  .blue { background:#17232a; }
+  .pink { background:#291d1b; }
+  .number,.card>p { color:#d0d9cb; }
+  .about-art { background:#171d15; }
+  .about-ring { border-color:#3b4639; }
+  .sticker { border:1px solid #303a30; }
+  .cta { background:#121b14; color:#f0f3eb; }
+  .cta .eyebrow { color:#b1bcb0; }
+  .cta .eyebrow:before { background:#647263; }
+  .cta-orbit { border-color:#d9f16c24; }
+  .footer { border-top:1px solid #252e25; }
+  .menu i { background:#e0e6dc; }
+  .nav-wrap.open .links { background:var(--paper); border-color:var(--line); }
+  .account-card,.account-panel { background:#151a15; color:#edf0e8; }
+  .account-card { box-shadow:0 25px 90px #0009; }
+  .account-close,.account-show { color:#a4aea3; }
+  .account-tag,.account-intro,.account-field label,.account-note { color:#a4aea3; }
+  .account-field input { background:#0d120d; color:#edf0e8; border-color:#354035; }
+  .account-field input:focus { border-color:#9bb967; }
+  .account-note { background:#1c241a; border-color:#34402f; color:#b9c5b0; }
+  .account-reset { border-color:#586450; color:#bac4b7; }
+  .account-tabs { background:#202620; }
+  .account-tab { color:#a6b0a3; }
+  .account-tab[aria-selected="true"] { background:#30382f; color:#edf0e8; box-shadow:none; }
+  ::-webkit-scrollbar,::-webkit-scrollbar-track,::-webkit-scrollbar-corner { background-color:#08090c; }
+  ::-webkit-scrollbar-thumb { background-color:#59606d; border:3px solid #08090c; border-radius:999px; }
+}
+@media (prefers-color-scheme: light) {
+  :root { color-scheme: light; scrollbar-color:#a7ada4 #f6f7f2; }
+  .account-workspace { background:#f7f8f3; color:#202820; }
+  .account-sidebar { background:#eef1e9; border-right-color:#dce3d8; }
+  .account-icon-button { border-color:#d4ddd2; background:#fff; color:#344035; }
+  .account-new-chat { background:#e3e9e0; color:#29352b; }
+  .account-new-chat:hover { background:#d9e0d5; }
+  .account-search { background:#e6ebe4; color:#657065; }
+  .account-search input { color:#202820; }
+  .account-search input::placeholder,.account-side-label,.account-profile-copy small,.account-sidebar-bottom>p { color:#7d897d; }
+  .account-history button { color:#49564b; }
+  .account-history button:hover,.account-history button[aria-current="true"] { background:#e2e8df; color:#202820; }
+  .account-history button small { color:#879287; }
+  .account-history .account-empty { color:#798579; }
+  .account-sidebar-bottom { border-top-color:#dbe2d8; }
+  .account-avatar,.account-avatar-top { border-color:#cfd9cc; }
+  .account-signout { color:#586558; }
+  .account-main { background:radial-gradient(ellipse at 52% 102%,#e4eccb 0%,#eff3e7 27%,#f7f8f3 63%); }
+  .account-local-badge { background:#e9eee5; color:#647060; }
+  .account-home-title,.account-home-title .account-greeting-prefix { color:#202820; }
+  .account-home-title span,.account-home p,.account-home-mode { color:#68736a; }
+  .account-user-message { border-color:#d8e0d6; background:#e8ede6; color:#253027; }
+  .account-assistant-message { color:#374438; }
+  .account-assistant-avatar { border-color:#cdd7ca; }
+  .account-thinking { color:#68766a; }
+  .account-mode-tabs { background:#e7ece4; }
+  .account-mode { color:#69756a; }
+  .account-mode.active { background:#fff; color:#28352b; }
+  .account-composer { border-color:#d8dfd5; background:#fff; box-shadow:0 8px 28px #28392612; }
+  .account-composer:focus-within { border-color:#9eb56a; box-shadow:0 0 0 3px #d9f16c33,0 8px 28px #28392612; }
+  .account-composer textarea { color:#202820; }
+  .account-composer textarea::placeholder,.account-composer-context small { color:#899389; }
+  .account-composer-bottom>span,.account-workspace-note { color:#788478; }
+  .account-composer-context { color:#374236; }
+  .account-mode-item { color:#465348; }
+  .account-mode-item:hover { background:#e8ede6; }
+  .account-mode-item.active { background:#e5ebdd; border-color:#cbd7c1; color:#263228; }
+  .account-mode-icon { border-color:#cbd4c8; background:#f8faf6; }
+  .account-mode-icon--chat:before,.account-mode-icon--chat:after { border-color:#687fba; }
+  .account-mode-icon--task:before { border-color:#71827a; }
+  .account-mode-icon--task:after { color:#71827a; }
+  .account-mode-item.active .account-mode-icon--chat { border-color:#9eacd8; background:#e6eaf8; }
+  .account-mode-item.active .account-mode-icon--chat:before,.account-mode-item.active .account-mode-icon--chat:after { border-color:#6377bc; }
+  .account-mode-item.active .account-mode-icon--task { border-color:#9fc5b9; background:#e3f1eb; }
+  .account-mode-item.active .account-mode-icon--task:after { color:#39796b; }
+  .account-mode-copy small,.account-mode-item.active .account-mode-copy small { color:#748075; }
+  .account-composer-mode-dot { background:#8799e6; box-shadow:0 0 10px #8290ff55; }
+  .account-workspace[data-mode="task"] .account-main { background:radial-gradient(ellipse at 52% 102%,#d3ebe0 0%,#eef4eb 28%,#f7f8f3 65%); }
+  .account-workspace[data-mode="task"] .account-home-mode { color:#39796b; }
+  .account-workspace[data-mode="task"] .account-composer-mode-dot { background:#4c9c8b; box-shadow:0 0 10px #61d3b655; }
+  .account-send { background:#1c2b22; }
+  .account-send:hover { background:#304433; }
+  ::-webkit-scrollbar,::-webkit-scrollbar-track,::-webkit-scrollbar-corner { background-color:#f6f7f2; }
+  ::-webkit-scrollbar-thumb { background-color:#a7ada4; border:3px solid #f6f7f2; border-radius:999px; }
+}
+</style>
+<style id="chatdog-v2-ui">
+  #chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}
+  #chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}
+  @media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}
+  .account-profile-actions{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}
+  .account-profile-actions .account-signout{margin-left:0}
+  .account-admin-link{display:block;margin:0 5px 8px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}
+  .account-admin-link:hover{background:#1b1e25}
+  @media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}
+  .account-history-row{display:flex;align-items:center;gap:4px;width:100%}
+  .account-history-row .account-history-open{flex:1;min-width:0}
+  .account-history-delete{flex:none;width:28px;height:28px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:14px;cursor:pointer;opacity:.7}
+  .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}
+  @media(prefers-color-scheme:light){.account-history-delete:hover{background:#dce3d8;color:#b42318}}
+  .account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}
+  .account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}
+  .account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}
+  @media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}
+  #account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}
+  #account-security-dialog::backdrop{background:#0008}
+  #account-security-dialog h2{margin:0 0 14px;font-size:20px}
+  #account-security-form{display:grid;gap:12px}
+  #account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}
+  #account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}
+  #account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}
+  #account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}
+  #account-security-actions button[type="submit"]{background:#243c93;border-color:#243c93;color:#fff}
+  #account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}
+</style>
+</head>
+<body>
+  <div class="announcement"><span class="pip"></span> A new kind of AI is taking shape <a href="#about">Meet the idea ↗</a></div>
+  <header class="nav-wrap"><nav class="nav" aria-label="Main navigation">
+    <a class="brand" href="#top" aria-label="ChatDOG home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a>
+    <div class="links"><a href="#product">The product</a><a href="#principles">Our approach</a><a href="#about">About</a><a href="#account" data-account-mode="signin">Sign in</a></div>
+    <a class="nav-cta" href="#account" data-account-mode="create">Create account <span>↗</span></a><button class="menu" aria-label="Open navigation" aria-expanded="false"><i></i><i></i></button>
+  </nav></header>
+  <main id="top">
+    <section class="hero page">
+      <div class="hero-copy"><div class="eyebrow">HUMAN IDEAS, MEET AI</div><h1>Big Vincent<br><span class="serif">Good</span><span class="hero-dog-word"> DOG</span></h1><p>Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.</p><div class="actions"><a class="button dark" href="#try">Meet your new sidekick <span>↗</span></a><a class="text-link" href="#principles">See what we believe</a></div><div class="hero-foot"><span class="faces" aria-hidden="true"><i>✳</i><i>◒</i><i>♡</i></span><span>Made for curious minds</span><span class="divider"></span><span class="mono">01 / 03</span></div></div>
+      <div class="art" role="img" aria-label="ChatDOG hero photo gently floating">
+        <div class="orbit"></div><div class="orbit inner"></div><div class="sun"></div><div class="spark one">✳</div><div class="spark two">✦</div>
+        <div class="note left"><i>✳</i><span>What if<br><b>we tried?</b></span></div><div class="note right"><i>⌁</i><span>Thinking<br><b>with you</b></span></div>
+        <img class="hero-character" src="hero-vincent-photo.jpg" alt="">
+        <div class="art-cap"><span class="pip"></span> A little curiosity goes a long way.</div>
+      </div>
+      <div class="hero-bottom"><span>SCROLL TO EXPLORE</span><span class="scroll"></span><span class="mono">CHATDOG STUDIO · 2026</span></div>
+    </section>
+    <section id="product" class="section product"><div class="section-head"><div><div class="eyebrow">YOUR THINKING PARTNER</div><h2 class="section-title">A good idea<br>likes <span class="serif">company.</span></h2></div><p>Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.</p></div>
+      <div class="demo" id="try"><aside class="sidebar"><a class="mini-brand" href="#top"><span class="mark"><i></i><i></i><i></i></span>ChatDOG</a><div class="side-label">YOUR SPACE</div><a class="side-link active" href="#try">✳ &nbsp; New conversation</a><a class="side-link" href="#try">◷ &nbsp; Recent ideas</a><div class="profile"><span class="avatar">C</span> Curious by nature <span class="more">···</span></div></aside>
+        <div class="chat"><div class="chat-top"><span><span class="online"></span>ChatDOG <span class="preview">PREVIEW</span></span><span>···</span></div><div class="chat-inner"><div class="welcome"><div class="welcome-icon"><span class="mark"><i></i><i></i><i></i></span></div><p>Hey there, curious human.</p><h3>What’s on your mind?</h3><small>Pick a starting point, or bring your own big idea.</small></div>
+          <div class="cards"><button class="prompt-card" data-prompt="Help me make a hard thing feel simple"><span class="icon">✳</span><span><b>Make it make sense</b><small>Turn a tricky topic into a clear explanation</small></span><span class="plus">+</span></button><button class="prompt-card" data-prompt="Help me find a fresh angle for a project"><span class="icon purple">↗</span><span><b>Find a fresh angle</b><small>Get unstuck and explore a new direction</small></span><span class="plus">+</span></button></div>
+          <div class="reply"><img class="reply-mark" src="avatar.jpg" alt="ChatDOG"><div><p class="reply-label">A NOTE FROM CHATDOG</p><p class="reply-text">Good questions make great starting points. Tap a prompt above and let’s see where it takes us.</p></div></div>
+          <form class="composer"><label class="sr" for="prompt">Write a message for ChatDOG</label><textarea id="prompt" rows="1" placeholder="Ask anything. Start anywhere."></textarea><div class="composer-tools"><span class="hint">A demo of the idea · sample replies only</span><button class="send" aria-label="Send message">↑</button></div></form>
+        </div></div>
+      </div><p class="caption"><span class="pip"></span> A first look at the ChatDOG experience. Sample responses are illustrative.</p>
+    </section>
+    <section id="principles" class="section principles"><div class="principles-head"><div class="eyebrow">THE WAY WE SEE IT</div><p>VCDog can be powerful and still feel <span class="serif">TSSS Student.</span></p></div><div class="grid">
+      <article class="card yellow"><div class="number">01 — STAY CURIOUS</div><div class="visual"><span class="question">?</span></div><h3>Make room<br>for wonder.</h3><p>The best conversations leave you with more good questions than you came in with.</p></article>
+      <article class="card blue"><div class="number">02 — KEEP IT CLEAR</div><div class="visual lines"><i></i><i></i><i></i><i></i></div><h3>Clarity is<br>a kindness.</h3><p>Useful ideas should feel easy to understand, easy to shape, and yours to take forward.</p></article>
+      <article class="card pink"><div class="number">03 — BUILD WITH CARE</div><div class="visual"><span class="heart">♡</span></div><h3>Trust comes<br>first.</h3><p>Thoughtful AI starts with thoughtful choices about how it helps and who it helps.</p></article>
+    </div></section>
+    <section id="about" class="section about"><div class="about-art"><div class="about-ring"></div><div class="about-ring inner"></div><span class="flower">✿</span><span class="sticker">HI,<br>THINKER!</span><span class="about-note">© 2026<br>MADE OF IDEAS<br>+ A LITTLE JOY</span></div><div class="about-copy"><div class="eyebrow">SMALL TEAM. BIG QUESTIONS.</div><h2 class="about-title">We’re building<br>a friendlier kind<br>of <span class="serif">intelligence.</span></h2><p>ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.</p><a class="text-link" href="#top">Back to the beginning ↗</a></div></section>
+    <section class="cta"><span class="cta-orbit"></span><span class="cta-orbit right"></span><span class="cta-spark">✳</span><div class="eyebrow">THERE’S A LOT TO THINK ABOUT</div><h2>Let’s see where<br>your mind <span class="serif">goes.</span></h2><a class="button light" href="#try">Try the little demo <span>↗</span></a></section>
+  </main>
+  <div class="account-overlay" id="account-overlay" hidden><section class="account-card" role="dialog" aria-modal="true" aria-labelledby="account-title"><aside class="account-side"><a href="#top" aria-label="ChatDOG home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span></a><div><h2>Good ideas<br>like <em>company.</em></h2><p>Sign in or create your ChatDOG account. No email needed.</p></div><small id="account-side-badge">ACCOUNT ACCESS · CLOUD SYNC</small></aside><div class="account-panel"><button class="account-close" id="account-close" type="button" aria-label="Close sign in">×</button><div class="account-tag">CHATDOG ACCOUNT</div><h3 id="account-title">Sign in</h3><p class="account-intro" id="account-intro">Sign in to your ChatDOG workspace.</p><div class="account-tabs" role="tablist" aria-label="Choose sign in or account creation"><button class="account-tab" id="account-login-tab" type="button" role="tab" aria-selected="true">Sign in</button><button class="account-tab" id="account-create-tab" type="button" role="tab" aria-selected="false">Create account</button></div><form class="account-form" id="account-form" novalidate><div class="account-field"><label for="admin-username">Username</label><input id="admin-username" type="text" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_\-]{3,24}" placeholder="3–24 letters, numbers, _ or -" required></div><div class="account-field"><label for="admin-password">Password <span id="admin-pass-hint"></span></label><div class="account-password"><input id="admin-password" type="password" autocomplete="current-password" minlength="8" required><button class="account-show" type="button" data-show="admin-password" aria-pressed="false">Show</button></div></div><div class="account-field" id="admin-confirm-row" hidden><label for="admin-confirm">Confirm password</label><div class="account-password"><input id="admin-confirm" type="password" autocomplete="new-password" minlength="8"><button class="account-show" type="button" data-show="admin-confirm" aria-pressed="false">Show</button></div></div><div class="account-field" id="chatdog-admin-code-row" hidden><label for="chatdog-admin-code" id="chatdog-admin-code-label">Admin confirmation password</label><input id="chatdog-admin-code" type="password" autocomplete="off" placeholder="Required for admin sign in"></div><button class="account-submit" id="account-submit" type="submit">Sign in</button><button class="account-forgot-btn" id="account-forgot-password" type="button" aria-expanded="false">Forgot password?</button><p class="account-forgot-help" id="account-forgot-help" role="status" hidden></p><p class="account-message" id="account-message" role="status" aria-live="polite"></p></form><p class="account-note" id="account-note">ChatDOG syncs your account and conversations securely in Cloudflare.</p></div></section></div>
+  <section class="account-workspace" id="account-workspace" lang="zh-Hant" hidden aria-label="ChatDOG 工作區">
+    <aside class="account-sidebar" id="account-sidebar">
+      <div class="account-side-brand"><button class="account-icon-button" id="account-sidebar-toggle" aria-controls="account-sidebar" type="button" aria-label="收合側欄"><span class="account-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><span class="account-app-name"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>ChatDOG</span></div>
+      <nav class="account-mode-nav" aria-label="選擇工作區">
+        <button class="account-mode-item active" type="button" data-chat-mode="chat" aria-pressed="true"><span class="account-mode-icon account-mode-icon--chat" aria-hidden="true"></span><span class="account-mode-copy"><b>對話</b><small>自由傾下想法</small></span></button>
+        <button class="account-mode-item" type="button" data-chat-mode="task" aria-pressed="false"><span class="account-mode-icon account-mode-icon--task" aria-hidden="true"></span><span class="account-mode-copy"><b>任務</b><small>分步完成目標</small></span></button>
+      </nav>
+      <button class="account-new-chat" id="account-new-chat" type="button"><span>＋</span><span id="account-new-chat-label">新對話</span></button>
+      <label class="account-search"><span>⌕</span><input id="account-search" type="search" placeholder="搜尋對話" aria-label="搜尋對話"></label>
+      <div class="account-side-label" id="account-side-label">最近對話</div><div class="account-history" id="account-history"></div>
+      <div class="account-sidebar-bottom"><div class="account-profile"><span class="account-avatar" id="account-avatar">C</span><span class="account-profile-copy"><b id="account-user-label"></b><small id="account-role-label"></small></span><span class="account-profile-actions"><button class="account-signout" id="account-security" type="button">安全性</button><button class="account-signout" id="account-signout" type="button">登出</button></span></div><p id="account-sidebar-footer-note">雲端同步 · AI 會回覆你</p></div>
+    </aside>
+    <div class="account-sidebar-backdrop" id="account-sidebar-backdrop"></div>
+    <main class="account-main">
+      <header class="account-topbar"><div class="account-top-left"><button class="account-icon-button" id="account-top-toggle" aria-controls="account-sidebar" type="button" aria-label="開啟側欄"><span class="account-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><span id="account-mode-title">對話</span></div><div class="account-top-right"><span class="account-local-badge" id="account-cloud-badge"><i></i><span id="account-cloud-badge-text">雲端同步</span></span><span class="account-avatar-top" aria-hidden="true" id="account-avatar-top">C</span></div></header>
+      <section class="account-home" id="account-home"><img class="account-home-avatar" src="avatar.jpg" alt="ChatDOG"><div class="account-home-mode" id="account-home-mode">CHATDOG · 對話</div><div class="account-home-title"><span class="account-greeting-prefix" id="account-greeting-prefix">你好，</span><span id="account-greeting"></span></div><p id="account-home-subtitle">今日想由咩開始？</p></section>
+      <section class="account-thread" id="account-thread" hidden aria-live="polite"></section>
+      <div class="account-composer-position"><form class="account-composer" id="account-chat-form"><div class="account-composer-context"><span class="account-composer-mode-dot" aria-hidden="true"></span><span id="account-composer-mode">對話</span><small id="account-composer-hint">直接問 ChatDOG 任何問題</small></div><label class="sr" for="account-prompt">輸入訊息</label><textarea id="account-prompt" maxlength="800" rows="1" placeholder="問 ChatDOG 任何問題…"></textarea><div class="account-composer-bottom"><span id="account-chat-status" role="status" aria-live="polite">雲端同步 · AI 會回覆你</span><button class="account-send" type="submit" aria-label="送出訊息">↑</button></div></form></div>
+      <p class="account-workspace-note" id="account-workspace-note">帳戶與對話紀錄安全儲存於 Cloudflare；請勿輸入極度敏感私密資料</p>
+    </main>
+  </section>
+  <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
+  <script src="/app.js" defer></script>
+</body>
+</html>

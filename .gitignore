@@ -1,0 +1,16 @@
+# Local Cloudflare state and credentials
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+!.env.example
+
+# Local tooling and operating-system files
+node_modules/
+.DS_Store
+*.log
+
+# Private key files
+*.pem
+*.key

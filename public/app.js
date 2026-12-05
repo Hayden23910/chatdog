@@ -1,0 +1,2020 @@
+(() => {
+  if (window.__chatdogAppV2) return;
+  window.__chatdogAppV2 = true;
+
+  const LANGUAGE_STORAGE_KEY = "chatdog-intro-language";
+  const CHAT_TIMEOUT_MS = 90000;
+  const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;
+  const MAX_CONTEXT_MESSAGES = 20;
+  const MAX_USER_CHARS = 800;
+
+  const q = (selector, root = document) => root.querySelector(selector);
+  const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  // Ensure v2 styles exist even if running inside legacy static HTML via Quick Edit
+  if (!document.getElementById("chatdog-v2-ui")) {
+    const style = document.createElement("style");
+    style.id = "chatdog-v2-ui";
+    style.textContent =
+      "#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}" +
+      "#chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line,#444);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}" +
+      "@media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}" +
+      ".account-profile-actions{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}" +
+      ".account-profile-actions .account-signout{margin-left:0}" +
+      ".account-admin-link{display:block;margin:0 5px 8px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}" +
+      ".account-admin-link:hover{background:#1b1e25}" +
+      "@media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}" +
+      ".account-history-row{display:flex;align-items:center;gap:4px;width:100%}" +
+      ".account-history-row .account-history-open{flex:1;min-width:0}" +
+      ".account-history-delete{flex:none;width:28px;height:28px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:14px;cursor:pointer;opacity:.7}" +
+      ".account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}" +
+      "@media(prefers-color-scheme:light){.account-history-delete:hover{background:#dce3d8;color:#b42318}}" +
+      ".account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}" +
+      ".account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}" +
+      ".account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}" +
+      "@media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}" +
+      "#account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}" +
+      "#account-security-dialog::backdrop{background:#0008}" +
+      "#account-security-dialog h2{margin:0 0 14px;font-size:20px}" +
+      "#account-security-form{display:grid;gap:12px}" +
+      "#account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}" +
+      "#account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}" +
+      "#account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}" +
+      "#account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}" +
+      "#account-security-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}" +
+      "#account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}";
+    document.head.append(style);
+  }
+
+  // =========================================================================
+  // 1. Landing page preview widget + mobile menu (safe against double-binding)
+  // =========================================================================
+  (function initLandingDemo() {
+    const output = q(".reply-text");
+    const field = q("#prompt");
+    const composerForm = q(".composer");
+    const menu = q(".menu");
+    if (composerForm && !composerForm.dataset.chatdogDemoBound && !document.querySelector("script:not([src])")) {
+      composerForm.dataset.chatdogDemoBound = "1";
+      const replies = [
+        "I like that starting point. Let’s make the tricky part smaller: what’s one piece you already understand? We can build from there.",
+        "Fresh angles are fun. Try flipping the question around: what would make this idea more surprising, more useful, or more you? Pick one and we’ll explore it.",
+        "That’s a good thing to wonder about. We can break it into smaller questions, map the options, or follow the most interesting thread. Where should we start?"
+      ];
+      let turn = 0;
+      const respond = text => {
+        if (!text.trim() || !output || !field) return;
+        output.textContent = "“" + text.trim() + "” — " + replies[turn % replies.length];
+        turn += 1;
+        field.value = "";
+        field.style.height = "auto";
+        output.closest(".reply")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+      qa(".prompt-card").forEach(btn => btn.addEventListener("click", () => respond(btn.dataset.prompt || "")));
+      composerForm.addEventListener("submit", event => {
+        event.preventDefault();
+        respond(field ? field.value : "");
+      });
+      if (field) {
+        field.addEventListener("input", () => {
+          field.style.height = "auto";
+          field.style.height = Math.min(field.scrollHeight, 95) + "px";
+        });
+      }
+    }
+    if (menu && !menu.dataset.chatdogMenuBound && !document.querySelector("script:not([src])")) {
+      menu.dataset.chatdogMenuBound = "1";
+      menu.addEventListener("click", () => {
+        const open = menu.getAttribute("aria-expanded") === "true";
+        menu.setAttribute("aria-expanded", String(!open));
+        menu.setAttribute("aria-label", open ? "Open navigation" : "Close navigation");
+        q(".nav-wrap")?.classList.toggle("open", !open);
+      });
+      qa(".links a").forEach(link => {
+        link.addEventListener("click", () => {
+          menu.setAttribute("aria-expanded", "false");
+          q(".nav-wrap")?.classList.remove("open");
+        });
+      });
+    }
+  })();
+
+  // =========================================================================
+  // 2. Internationalization (4 languages, strictly scoped to chrome — never chats)
+  // =========================================================================
+  const LANG_CHOICES = [
+    ["zh-Hant", "繁體中文"],
+    ["zh-Hans", "简体中文"],
+    ["en", "English"],
+    ["ja", "日本語"]
+  ];
+
+  const LANDING_TRANSLATIONS = {
+    en: {},
+    "zh-Hant": {
+      "A new kind of AI is taking shape": "一種全新的 AI 正在成形",
+      "Meet the idea ↗": "看看理念 ↗",
+      "The product": "產品",
+      "Our approach": "我們的理念",
+      "About": "關於",
+      "Sign in": "登入",
+      "Create account": "建立帳戶",
+      "HUMAN IDEAS, MEET AI": "人類創意，遇上 AI",
+      "Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.": "認識 ChatDOG——陪你理清想法、創作新事物，繼續向前的 AI 夥伴。",
+      "Meet your new sidekick": "認識你的新夥伴",
+      "See what we believe": "看看我們的信念",
+      "Made for curious minds": "為好奇的心靈而設",
+      "A good idea": "好點子",
+      "likes": "值得",
+      "company.": "有人同行。",
+      "Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.": "從「我有個問題」到「看看我做到了甚麼」，中間有很多探索空間。ChatDOG 陪你走過每一步。",
+      "YOUR SPACE": "你的空間",
+      "Curious by nature": "天生好奇",
+      "PREVIEW": "預覽",
+      "Hey there, curious human.": "你好呀，好奇的你。",
+      "What’s on your mind?": "你在想甚麼？",
+      "Pick a starting point, or bring your own big idea.": "選個起點，或者帶上你的好點子。",
+      "Make it make sense": "把事情講清楚",
+      "Turn a tricky topic into a clear explanation": "把難題變成清楚易懂的解說",
+      "Find a fresh angle": "換個新角度",
+      "Get unstuck and explore a new direction": "走出卡關，探索新方向",
+      "A NOTE FROM CHATDOG": "CHATDOG 的話",
+      "Good questions make great starting points. Tap a prompt above and let’s see where it takes us.": "好問題是很好的起點。點選上方提示，看看接下來會有甚麼發現。",
+      "Write a message for ChatDOG": "寫訊息給 ChatDOG",
+      "Ask anything. Start anywhere.": "想問甚麼都可以，從任何地方開始。",
+      "A demo of the idea · sample replies only": "理念示範 · 僅供參考的回覆",
+      "Send message": "傳送訊息",
+      "A first look at the ChatDOG experience. Sample responses are illustrative.": "初探 ChatDOG 體驗。示範回覆僅供參考。",
+      "THE WAY WE SEE IT": "我們的想法",
+      "Make room": "留一點空間",
+      "for wonder.": "給好奇。",
+      "01 — STAY CURIOUS": "01 — 保持好奇",
+      "The best conversations leave you with more good questions than you came in with.": "好的對話，會讓你帶走更多值得探索的問題。",
+      "Clarity is": "清晰",
+      "a kindness.": "也是一種體貼。",
+      "02 — KEEP IT CLEAR": "02 — 清楚表達",
+      "Useful ideas should feel easy to understand, easy to shape, and yours to take forward.": "有用的想法應該容易理解、容易塑造，也能由你帶着向前。",
+      "Trust comes": "信任",
+      "first.": "優先。",
+      "03 — BUILD WITH CARE": "03 — 用心打造",
+      "Thoughtful AI starts with thoughtful choices about how it helps and who it helps.": "貼心的 AI，始於謹慎思考它如何幫忙、以及幫助誰。",
+      "SMALL TEAM. BIG QUESTIONS.": "小小團隊，大大問題。",
+      "We’re building": "我們正在打造",
+      "a friendlier kind": "更友善的",
+      "of": "AI",
+      "intelligence.": "智能。",
+      "ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.": "ChatDOG 是一個初步構想，探索 AI 如何融入日常：有能力、充滿好奇，也真正實用。我們才剛起步。",
+      "Back to the beginning ↗": "返回頂部 ↗",
+      "THERE’S A LOT TO THINK ABOUT": "還有很多值得思考",
+      "Let’s see where": "看看你的想法",
+      "your mind": "會帶你到",
+      "goes.": "哪裏。",
+      "Try the little demo": "試試小示範",
+      "Good company for good ideas.": "陪好點子同行。",
+      "An early-stage concept · © ChatDOG 2026": "早期概念 · © ChatDOG 2026"
+    },
+    "zh-Hans": {
+      "A new kind of AI is taking shape": "一种全新的 AI 正在成形",
+      "Meet the idea ↗": "了解理念 ↗",
+      "The product": "产品",
+      "Our approach": "我们的理念",
+      "About": "关于",
+      "Sign in": "登录",
+      "Create account": "创建账户",
+      "HUMAN IDEAS, MEET AI": "人类创意，遇见 AI",
+      "Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.": "认识 ChatDOG——陪你理清想法、创作新事物并继续前进的 AI 伙伴。",
+      "Meet your new sidekick": "认识你的新伙伴",
+      "See what we believe": "看看我们的理念",
+      "Made for curious minds": "为好奇的心灵而设",
+      "A good idea": "好点子",
+      "likes": "值得",
+      "company.": "有人同行。",
+      "Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.": "从“我有个问题”到“看看我做到了什么”，中间有很多探索空间。ChatDOG 陪你走过每一步。",
+      "YOUR SPACE": "你的空间",
+      "Curious by nature": "天生好奇",
+      "PREVIEW": "预览",
+      "Hey there, curious human.": "你好呀，好奇的你。",
+      "What’s on your mind?": "你在想什么？",
+      "Pick a starting point, or bring your own big idea.": "选一个起点，或者带上你的好点子。",
+      "Make it make sense": "把事情讲清楚",
+      "Turn a tricky topic into a clear explanation": "把难题变成清晰易懂的解释",
+      "Find a fresh angle": "换个新角度",
+      "Get unstuck and explore a new direction": "走出卡关，探索新方向",
+      "A NOTE FROM CHATDOG": "CHATDOG 的话",
+      "Good questions make great starting points. Tap a prompt above and let’s see where it takes us.": "好问题是很好的起点。点击上方提示，看看接下来会有什么发现。",
+      "Write a message for ChatDOG": "给 ChatDOG 写消息",
+      "Ask anything. Start anywhere.": "想问什么都可以，从任何地方开始。",
+      "A demo of the idea · sample replies only": "理念演示 · 回复仅供参考",
+      "Send message": "发送消息",
+      "A first look at the ChatDOG experience. Sample responses are illustrative.": "初探 ChatDOG 体验。示范回复仅供参考。",
+      "THE WAY WE SEE IT": "我们的想法",
+      "Make room": "留一点空间",
+      "for wonder.": "给好奇。",
+      "01 — STAY CURIOUS": "01 — 保持好奇",
+      "The best conversations leave you with more good questions than you came in with.": "好的对话，会让你带走更多值得探索的问题。",
+      "Clarity is": "清晰",
+      "a kindness.": "也是一种体贴。",
+      "02 — KEEP IT CLEAR": "02 — 清楚表达",
+      "Useful ideas should feel easy to understand, easy to shape, and yours to take forward.": "有用的想法应该容易理解、容易塑造，也能由你带着向前。",
+      "Trust comes": "信任",
+      "first.": "优先。",
+      "03 — BUILD WITH CARE": "03 — 用心打造",
+      "Thoughtful AI starts with thoughtful choices about how it helps and who it helps.": "贴心的 AI，始于认真思考它如何帮助人、以及帮助谁。",
+      "SMALL TEAM. BIG QUESTIONS.": "小小团队，大大问题。",
+      "We’re building": "我们正在打造",
+      "a friendlier kind": "更友善的",
+      "of": "AI",
+      "intelligence.": "智能。",
+      "ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.": "ChatDOG 是一个初步构想，探索 AI 如何融入日常：有能力、充满好奇，也真正实用。我们才刚起步。",
+      "Back to the beginning ↗": "返回顶部 ↗",
+      "THERE’S A LOT TO THINK ABOUT": "还有很多值得思考",
+      "Let’s see where": "看看你的想法",
+      "your mind": "会带你到",
+      "goes.": "哪里。",
+      "Try the little demo": "试试小演示",
+      "Good company for good ideas.": "陪好点子同行。",
+      "An early-stage concept · © ChatDOG 2026": "早期概念 · © ChatDOG 2026"
+    },
+    ja: {
+      "A new kind of AI is taking shape": "新しいかたちの AI が生まれています",
+      "Meet the idea ↗": "アイデアを見る ↗",
+      "The product": "プロダクト",
+      "Our approach": "私たちの考え方",
+      "About": "概要",
+      "Sign in": "ログイン",
+      "Create account": "アカウント作成",
+      "HUMAN IDEAS, MEET AI": "人のアイデアと AI が出会う",
+      "Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.": "ChatDOG は、考えを整理し、新しいものをつくり、前へ進むのを手伝う AI パートナーです。",
+      "Meet your new sidekick": "新しい相棒に会う",
+      "See what we believe": "私たちの大切にすること",
+      "Made for curious minds": "好奇心あふれる人のために",
+      "A good idea": "いいアイデアには",
+      "likes": "",
+      "company.": "仲間がいる。",
+      "Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.": "「質問がある」から「できたよ」まで、探求する余地はたくさんあります。ChatDOG はそのすべてに寄り添います。",
+      "YOUR SPACE": "あなたのスペース",
+      "Curious by nature": "好奇心のままに",
+      "PREVIEW": "プレビュー",
+      "Hey there, curious human.": "こんにちは、好奇心いっぱいのあなた。",
+      "What’s on your mind?": "何を考えていますか？",
+      "Pick a starting point, or bring your own big idea.": "きっかけを選ぶか、自分の大きなアイデアを持ち込んでください。",
+      "Make it make sense": "わかりやすく整理",
+      "Turn a tricky topic into a clear explanation": "難しいテーマをわかりやすく説明",
+      "Find a fresh angle": "新しい視点を見つける",
+      "Get unstuck and explore a new direction": "行き詰まりを抜け、新しい方向を探る",
+      "A NOTE FROM CHATDOG": "CHATDOG からひとこと",
+      "Good questions make great starting points. Tap a prompt above and let’s see where it takes us.": "いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。",
+      "Write a message for ChatDOG": "ChatDOG にメッセージを書く",
+      "Ask anything. Start anywhere.": "何でも聞いてください。どこからでも始められます。",
+      "A demo of the idea · sample replies only": "アイデアのデモ · 回答例のみ",
+      "Send message": "メッセージを送信",
+      "A first look at the ChatDOG experience. Sample responses are illustrative.": "ChatDOG の体験を少しご紹介します。回答例はイメージです。",
+      "THE WAY WE SEE IT": "私たちの考え",
+      "Make room": "余白をつくろう",
+      "for wonder.": "好奇心のために。",
+      "01 — STAY CURIOUS": "01 — 好奇心を大切に",
+      "The best conversations leave you with more good questions than you came in with.": "いい会話は、始める前よりも多くの問いを残してくれます。",
+      "Clarity is": "わかりやすさは",
+      "a kindness.": "思いやりです。",
+      "02 — KEEP IT CLEAR": "02 — 明快に伝える",
+      "Useful ideas should feel easy to understand, easy to shape, and yours to take forward.": "役立つアイデアは、理解しやすく、形にしやすく、自分のものとして前に進めるものです。",
+      "Trust comes": "信頼を",
+      "first.": "第一に。",
+      "03 — BUILD WITH CARE": "03 — 心を込めてつくる",
+      "Thoughtful AI starts with thoughtful choices about how it helps and who it helps.": "思いやりのある AI は、誰にどう役立てるかを慎重に考えることから始まります。",
+      "SMALL TEAM. BIG QUESTIONS.": "小さなチーム。大きな問い。",
+      "We’re building": "私たちは作っています",
+      "a friendlier kind": "もっと親しみやすい",
+      "of": "",
+      "intelligence.": "知性を。",
+      "ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.": "ChatDOG は、AI が日常でどんな存在になれるかを考える初期のアイデアです。頼もしく、好奇心があり、本当に役立つ存在を目指しています。まだ始まったばかりです。",
+      "Back to the beginning ↗": "最初に戻る ↗",
+      "THERE’S A LOT TO THINK ABOUT": "考えることはたくさんある",
+      "Let’s see where": "あなたの考えが",
+      "your mind": "どこへ向かうか",
+      "goes.": "見てみましょう。",
+      "Try the little demo": "デモを試す",
+      "Good company for good ideas.": "いいアイデアに、いい仲間を。",
+      "An early-stage concept · © ChatDOG 2026": "初期コンセプト · © ChatDOG 2026"
+    }
+  };
+
+  const UI_COPY = {
+    "zh-Hant": {
+      language: "語言",
+      selectLanguage: "選擇語言",
+      accountTag: "CHATDOG 帳戶",
+      sideBadge: "帳戶存取 · 雲端同步",
+      sideSubtitle: "登入或建立 ChatDOG 帳戶，無需電郵。",
+      signIn: "登入",
+      createAccount: "建立帳戶",
+      signInTitle: "登入",
+      createTitle: "建立你的帳戶",
+      signInIntro: "登入 ChatDOG 工作區。",
+      createIntro: "選擇用戶名稱和密碼，加入 ChatDOG。",
+      username: "用戶名稱",
+      usernamePlaceholder: "3–24 個英文字母、數字、_ 或 -",
+      password: "密碼",
+      passwordHint: "（至少 8 個字元）",
+      passwordPlaceholderLogin: "輸入密碼",
+      passwordPlaceholderCreate: "建立密碼",
+      confirmPassword: "確認密碼",
+      show: "顯示",
+      hide: "隱藏",
+      adminCodeLabel: "管理員確認密碼",
+      adminCodePlaceholder: "管理員專用確認密碼",
+      signingIn: "登入中…",
+      creating: "建立中…",
+      accountNote: "ChatDOG 會在 Cloudflare 安全同步你的帳戶及對話紀錄。",
+      forgot: "忘記密碼？",
+      forgotHelp: "請聯絡管理員協助處理帳戶存取；目前未提供自動電郵重設功能。",
+      errMissingFields: "請輸入用戶名和密碼。",
+      errInvalidUsername: "用 3–24 個英文字母、數字、底線或連字號作為用戶名。",
+      errInvalidPassword: "密碼至少需要 8 個字元，且不可超過 1024 個字元。",
+      errPasswordMismatch: "兩次輸入嘅密碼唔一致。",
+      errInvalidCredentials: "用戶名或密碼不正確。",
+      errAccountNotFound: "搵唔到呢個帳戶，請先建立帳戶。",
+      errUsernameExists: "呢個用戶名已經存在。",
+      errAccountDisabled: "呢個帳戶暫時未能使用，請聯絡管理員。",
+      errAdminCode: "管理員確認密碼不正確。",
+      errRateLimited: "操作太頻繁，請稍候再試。",
+      errGeneric: "AI 而家忙緊，陣間再試吓。",
+      errOffline: "網絡已中斷，連線後可以再試。",
+      errSaveWarning: "已收到 AI 回覆，但雲端儲存暫時失敗。",
+      signedOutNotice: "你已登出；帳戶與紀錄安全儲存在 Cloudflare。",
+      upgradePrefix: "此帳戶需先升級密碼，",
+      upgradeLink: "立即升級密碼",
+      upgradeSuffix: "。",
+      roleAdmin: "管理員",
+      roleMember: "會員",
+      adminPortal: "管理後台",
+      security: "安全性",
+      signOut: "登出",
+      cloudBadge: "雲端同步",
+      idleStatus: "雲端同步 · AI 會回覆你",
+      workspaceNote: "帳戶與對話紀錄安全儲存於 Cloudflare；請勿輸入極度敏感私密資料",
+      chatModeName: "對話",
+      chatModeDesc: "自由傾下想法",
+      taskModeName: "任務",
+      taskModeDesc: "分步完成目標",
+      newChat: "新對話",
+      newTask: "新任務",
+      recentChats: "最近對話",
+      recentTasks: "最近任務",
+      searchChats: "搜尋對話",
+      searchTasks: "搜尋任務",
+      emptyChats: "你嘅對話會顯示喺呢度。",
+      emptyTasks: "你嘅任務紀錄會顯示喺呢度。",
+      emptySearch: "找不到相關紀錄。",
+      homeModeChat: "CHATDOG · 對話",
+      homeModeTask: "CHATDOG · 任務",
+      greetingChat: "你好，",
+      greetingTask: "準備好，",
+      subtitleChat: "今日想由咩開始？",
+      subtitleTask: "寫低目標，ChatDOG 會幫你拆成清晰步驟。",
+      composerHintChat: "直接問 ChatDOG 任何問題",
+      composerHintTask: "先講目標，ChatDOG 會逐步協助",
+      promptChat: "問 ChatDOG 任何問題…",
+      promptTask: "描述一件想完成嘅事…",
+      thinkingChat: "諗緊",
+      thinkingTask: "整理步驟中",
+      waitingChat: "正在等候 AI 回覆…",
+      waitingTask: "正在整理任務步驟…",
+      retryBtn: "再試一次",
+      retryStatus: "未收到回覆，可以再試一次。",
+      deleteConfirm: "確定要永久刪除呢段對話嗎？",
+      deleteAria: "刪除對話",
+      pwTitle: "更改密碼",
+      pwOld: "舊密碼",
+      pwNext: "新密碼",
+      pwConfirm: "確認新密碼",
+      pwSave: "更新密碼",
+      pwCancel: "取消",
+      pwSuccess: "密碼已更新，其他登入工作階段已登出。",
+      pwInvalidOld: "舊密碼不正確。",
+      pwSignedOut: "請先登入。",
+      pwError: "暫時無法更改密碼，請稍後再試。"
+    },
+    "zh-Hans": {
+      language: "语言",
+      selectLanguage: "选择语言",
+      accountTag: "CHATDOG 账户",
+      sideBadge: "账户访问 · 云端同步",
+      sideSubtitle: "登录或创建 ChatDOG 账户，无需邮箱。",
+      signIn: "登录",
+      createAccount: "创建账户",
+      signInTitle: "登录",
+      createTitle: "创建你的账户",
+      signInIntro: "登录 ChatDOG 工作区。",
+      createIntro: "选择用户名和密码，加入 ChatDOG。",
+      username: "用户名",
+      usernamePlaceholder: "3–24 个英文字母、数字、_ 或 -",
+      password: "密码",
+      passwordHint: "（至少 8 个字符）",
+      passwordPlaceholderLogin: "输入密码",
+      passwordPlaceholderCreate: "创建密码",
+      confirmPassword: "确认密码",
+      show: "显示",
+      hide: "隐藏",
+      adminCodeLabel: "管理员确认密码",
+      adminCodePlaceholder: "管理员专用确认密码",
+      signingIn: "登录中…",
+      creating: "创建中…",
+      accountNote: "ChatDOG 会在 Cloudflare 安全同步你的账户和对话记录。",
+      forgot: "忘记密码？",
+      forgotHelp: "请联系管理员协助处理账户访问；目前未提供自动邮件重置功能。",
+      errMissingFields: "请输入用户名和密码。",
+      errInvalidUsername: "请使用 3–24 个英文字母、数字、下划线或连字符作为用户名。",
+      errInvalidPassword: "密码至少需要 8 个字符，且不可超过 1024 个字符。",
+      errPasswordMismatch: "两次输入的密码不一致。",
+      errInvalidCredentials: "用户名或密码不正确。",
+      errAccountNotFound: "找不到该账户，请先创建账户。",
+      errUsernameExists: "该用户名已存在。",
+      errAccountDisabled: "该账户暂时无法使用，请联系管理员。",
+      errAdminCode: "管理员确认密码不正确。",
+      errRateLimited: "操作过于频繁，请稍后再试。",
+      errGeneric: "AI 暂时繁忙，请稍后再试。",
+      errOffline: "网络已断开，连接后可以重试。",
+      errSaveWarning: "已收到 AI 回复，但云端保存暂时失败。",
+      signedOutNotice: "你已退出登录；账户与记录安全保存在 Cloudflare。",
+      upgradePrefix: "此账户需先升级密码，",
+      upgradeLink: "立即升级密码",
+      upgradeSuffix: "。",
+      roleAdmin: "管理员",
+      roleMember: "会员",
+      adminPortal: "管理后台",
+      security: "安全性",
+      signOut: "登出",
+      cloudBadge: "云端同步",
+      idleStatus: "云端同步 · AI 会回复你",
+      workspaceNote: "账户与对话记录安全存储于 Cloudflare；请勿输入高度敏感私密信息",
+      chatModeName: "对话",
+      chatModeDesc: "自由交流想法",
+      taskModeName: "任务",
+      taskModeDesc: "分步完成目标",
+      newChat: "新对话",
+      newTask: "新任务",
+      recentChats: "最近对话",
+      recentTasks: "最近任务",
+      searchChats: "搜索对话",
+      searchTasks: "搜索任务",
+      emptyChats: "你的对话会显示在这里。",
+      emptyTasks: "你的任务记录会显示在这里。",
+      emptySearch: "找不到相关记录。",
+      homeModeChat: "CHATDOG · 对话",
+      homeModeTask: "CHATDOG · 任务",
+      greetingChat: "你好，",
+      greetingTask: "准备好，",
+      subtitleChat: "今天想从哪里开始？",
+      subtitleTask: "写下目标，ChatDOG 会帮你拆成清晰步骤。",
+      composerHintChat: "直接向 ChatDOG 提问",
+      composerHintTask: "先说目标，ChatDOG 会逐步协助",
+      promptChat: "问 ChatDOG 任何问题…",
+      promptTask: "描述一件想完成的事…",
+      thinkingChat: "思考中",
+      thinkingTask: "整理步骤中",
+      waitingChat: "正在等待 AI 回复…",
+      waitingTask: "正在整理任务步骤…",
+      retryBtn: "重试",
+      retryStatus: "未收到回复，可以重试。",
+      deleteConfirm: "确定要永久删除这段对话吗？",
+      deleteAria: "删除对话",
+      pwTitle: "修改密码",
+      pwOld: "当前密码",
+      pwNext: "新密码",
+      pwConfirm: "确认新密码",
+      pwSave: "更新密码",
+      pwCancel: "取消",
+      pwSuccess: "密码已更新，其他登录会话已退出。",
+      pwInvalidOld: "当前密码不正确。",
+      pwSignedOut: "请先登录。",
+      pwError: "暂时无法修改密码，请稍后再试。"
+    },
+    en: {
+      language: "Language",
+      selectLanguage: "Select language",
+      accountTag: "CHATDOG ACCOUNT",
+      sideBadge: "ACCOUNT ACCESS · CLOUD SYNC",
+      sideSubtitle: "Sign in or create your ChatDOG account. No email needed.",
+      signIn: "Sign in",
+      createAccount: "Create account",
+      signInTitle: "Sign in",
+      createTitle: "Create your account",
+      signInIntro: "Sign in to your ChatDOG workspace.",
+      createIntro: "Choose a username and password to join ChatDOG.",
+      username: "Username",
+      usernamePlaceholder: "3–24 letters, numbers, _ or -",
+      password: "Password",
+      passwordHint: "(8 characters or more)",
+      passwordPlaceholderLogin: "Enter your password",
+      passwordPlaceholderCreate: "Create a password",
+      confirmPassword: "Confirm password",
+      show: "Show",
+      hide: "Hide",
+      adminCodeLabel: "Admin confirmation password",
+      adminCodePlaceholder: "Required for administrator access",
+      signingIn: "Signing in…",
+      creating: "Creating…",
+      accountNote: "ChatDOG syncs your account and conversations securely in Cloudflare.",
+      forgot: "Forgot password?",
+      forgotHelp: "Contact an administrator for help with account access. Automatic email recovery is not available.",
+      errMissingFields: "Please enter your username and password.",
+      errInvalidUsername: "Use 3–24 letters, numbers, underscores, or hyphens.",
+      errInvalidPassword: "Password must be 8–1024 characters.",
+      errPasswordMismatch: "Passwords do not match.",
+      errInvalidCredentials: "Incorrect username or password.",
+      errAccountNotFound: "Account not found. Please create an account first.",
+      errUsernameExists: "That username is already taken.",
+      errAccountDisabled: "This account is disabled. Please contact an administrator.",
+      errAdminCode: "Incorrect admin confirmation password.",
+      errRateLimited: "Too many requests. Please wait a moment and try again.",
+      errGeneric: "ChatDOG is busy right now. Please try again shortly.",
+      errOffline: "You appear to be offline. Reconnect and try again.",
+      errSaveWarning: "Reply received, but cloud save failed temporarily.",
+      signedOutNotice: "You have signed out. Your account and conversations remain safe in Cloudflare.",
+      upgradePrefix: "This account requires a password upgrade. ",
+      upgradeLink: "Upgrade password now",
+      upgradeSuffix: ".",
+      roleAdmin: "Admin",
+      roleMember: "Member",
+      adminPortal: "Admin Portal",
+      security: "Security",
+      signOut: "Sign out",
+      cloudBadge: "Cloud Sync",
+      idleStatus: "Cloud Sync · AI ready",
+      workspaceNote: "Account & conversations sync in Cloudflare; avoid sharing highly sensitive secrets",
+      chatModeName: "Chat",
+      chatModeDesc: "Explore ideas freely",
+      taskModeName: "Task",
+      taskModeDesc: "Step-by-step action plan",
+      newChat: "New chat",
+      newTask: "New task",
+      recentChats: "Recent chats",
+      recentTasks: "Recent tasks",
+      searchChats: "Search chats",
+      searchTasks: "Search tasks",
+      emptyChats: "Your conversations will appear here.",
+      emptyTasks: "Your task sessions will appear here.",
+      emptySearch: "No matching conversations.",
+      homeModeChat: "CHATDOG · CHAT",
+      homeModeTask: "CHATDOG · TASK",
+      greetingChat: "Hello, ",
+      greetingTask: "Ready, ",
+      subtitleChat: "What would you like to start with today?",
+      subtitleTask: "Describe your goal and ChatDOG will break it into clear steps.",
+      composerHintChat: "Ask ChatDOG anything",
+      composerHintTask: "Share your goal for step-by-step help",
+      promptChat: "Ask ChatDOG anything…",
+      promptTask: "Describe a task you want to complete…",
+      thinkingChat: "Thinking",
+      thinkingTask: "Planning steps",
+      waitingChat: "Waiting for AI reply…",
+      waitingTask: "Preparing task steps…",
+      retryBtn: "Try again",
+      retryStatus: "No reply received. You can try again.",
+      deleteConfirm: "Permanently delete this conversation?",
+      deleteAria: "Delete conversation",
+      pwTitle: "Change password",
+      pwOld: "Current password",
+      pwNext: "New password",
+      pwConfirm: "Confirm new password",
+      pwSave: "Update password",
+      pwCancel: "Cancel",
+      pwSuccess: "Password updated. Other sessions have been signed out.",
+      pwInvalidOld: "The current password is incorrect.",
+      pwSignedOut: "Please sign in first.",
+      pwError: "Password could not be changed. Please try again later."
+    },
+    ja: {
+      language: "言語",
+      selectLanguage: "言語を選択",
+      accountTag: "CHATDOG アカウント",
+      sideBadge: "アカウント · クラウド同期",
+      sideSubtitle: "ログインまたは ChatDOG アカウントを作成。メールは不要です。",
+      signIn: "ログイン",
+      createAccount: "アカウント作成",
+      signInTitle: "ログイン",
+      createTitle: "アカウントを作成",
+      signInIntro: "ChatDOG ワークスペースにログインしてください。",
+      createIntro: "ユーザー名とパスワードを選んで ChatDOG に参加しましょう。",
+      username: "ユーザー名",
+      usernamePlaceholder: "3〜24文字（英数字、_、-）",
+      password: "パスワード",
+      passwordHint: "（8文字以上）",
+      passwordPlaceholderLogin: "パスワードを入力",
+      passwordPlaceholderCreate: "パスワードを作成",
+      confirmPassword: "パスワードを確認",
+      show: "表示",
+      hide: "非表示",
+      adminCodeLabel: "管理者確認用パスワード",
+      adminCodePlaceholder: "管理者ログイン時のみ入力",
+      signingIn: "ログイン中…",
+      creating: "作成中…",
+      accountNote: "ChatDOG は Cloudflare にアカウントと会話を安全に同期します。",
+      forgot: "パスワードをお忘れですか？",
+      forgotHelp: "アカウントへのアクセスについては管理者に連絡してください。メールによる自動復旧は現在利用できません。",
+      errMissingFields: "ユーザー名とパスワードを入力してください。",
+      errInvalidUsername: "ユーザー名は3〜24文字の英数字、_、-で入力してください。",
+      errInvalidPassword: "パスワードは8〜1024文字で入力してください。",
+      errPasswordMismatch: "パスワードが一致しません。",
+      errInvalidCredentials: "ユーザー名またはパスワードが正しくありません。",
+      errAccountNotFound: "アカウントが見つかりません。先に作成してください。",
+      errUsernameExists: "そのユーザー名はすでに使われています。",
+      errAccountDisabled: "このアカウントは現在無効です。管理者に連絡してください。",
+      errAdminCode: "管理者確認用パスワードが正しくありません。",
+      errRateLimited: "リクエストが多すぎます。しばらくしてから再試行してください。",
+      errGeneric: "AI が混み合っています。しばらくしてからお試しください。",
+      errOffline: "オフラインのようです。接続を確認して再試行してください。",
+      errSaveWarning: "回答を受信しましたが、クラウド保存に一時的に失敗しました。",
+      signedOutNotice: "ログアウトしました。アカウントと履歴は Cloudflare に安全に保存されています。",
+      upgradePrefix: "このアカウントはパスワードの更新が必要です。",
+      upgradeLink: "今すぐ更新",
+      upgradeSuffix: "",
+      roleAdmin: "管理者",
+      roleMember: "会員",
+      adminPortal: "管理画面",
+      security: "セキュリティ",
+      signOut: "ログアウト",
+      cloudBadge: "クラウド同期",
+      idleStatus: "クラウド同期 · AI 準備完了",
+      workspaceNote: "アカウントと会話履歴は Cloudflare に保存されます。機密情報の入力はお控えください",
+      chatModeName: "チャット",
+      chatModeDesc: "自由にアイデアを話す",
+      taskModeName: "タスク",
+      taskModeDesc: "手順ごとに目標を達成",
+      newChat: "新しいチャット",
+      newTask: "新しいタスク",
+      recentChats: "最近のチャット",
+      recentTasks: "最近のタスク",
+      searchChats: "チャットを検索",
+      searchTasks: "タスクを検索",
+      emptyChats: "ここに会話履歴が表示されます。",
+      emptyTasks: "ここにタスク履歴が表示されます。",
+      emptySearch: "該当する履歴がありません。",
+      homeModeChat: "CHATDOG · チャット",
+      homeModeTask: "CHATDOG · タスク",
+      greetingChat: "こんにちは、",
+      greetingTask: "準備OK、",
+      subtitleChat: "今日は何から始めましょうか？",
+      subtitleTask: "目標を書くと、ChatDOG が手順を整理します。",
+      composerHintChat: "ChatDOG に何でも聞いてください",
+      composerHintTask: "目標を入力すると手順ごとに支援します",
+      promptChat: "ChatDOG に何でも聞いてください…",
+      promptTask: "達成したいタスクを入力…",
+      thinkingChat: "考え中",
+      thinkingTask: "手順を整理中",
+      waitingChat: "AI の応答を待っています…",
+      waitingTask: "タスク手順を整理しています…",
+      retryBtn: "もう一度試す",
+      retryStatus: "応答を受信できませんでした。再試行できます。",
+      deleteConfirm: "この会話を完全に削除しますか？",
+      deleteAria: "会話を削除",
+      pwTitle: "パスワードを変更",
+      pwOld: "現在のパスワード",
+      pwNext: "新しいパスワード",
+      pwConfirm: "新しいパスワードを確認",
+      pwSave: "パスワードを更新",
+      pwCancel: "キャンセル",
+      pwSuccess: "パスワードを更新しました。他のセッションからログアウトしました。",
+      pwInvalidOld: "現在のパスワードが正しくありません。",
+      pwSignedOut: "先にログインしてください。",
+      pwError: "パスワードを変更できませんでした。後でもう一度お試しください。"
+    }
+  };
+
+  let currentLanguage = "zh-Hant";
+  try {
+    const savedLang = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    if (savedLang && UI_COPY[savedLang]) currentLanguage = savedLang;
+  } catch {}
+
+  const t = key => (UI_COPY[currentLanguage] || UI_COPY["zh-Hant"])[key] || UI_COPY.en[key] || key;
+
+  // Store original English strings for landing page nodes only (never overlay/workspace!)
+  const landingAttrOriginals = new WeakMap();
+  const landingRoots = () =>
+    [q(".announcement"), q("header.nav-wrap"), q("main#top"), q("footer.footer")].filter(Boolean);
+
+  function translateLandingPage(langCode) {
+    const dict = LANDING_TRANSLATIONS[langCode] || {};
+    document.documentElement.lang = langCode;
+
+    for (const root of landingRoots()) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.closest("#chatdog-language-control")) continue;
+        if (node.__origText === undefined) node.__origText = node.nodeValue;
+        const orig = node.__origText;
+        const trimmed = orig.trim();
+        if (!trimmed) continue;
+        if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
+          const next = orig.replace(trimmed, dict[trimmed]);
+          if (node.nodeValue !== next) node.nodeValue = next;
+        } else if (node.nodeValue !== orig) {
+          node.nodeValue = orig;
+        }
+      }
+
+      qa("[placeholder], [aria-label], [title]", root).forEach(el => {
+        if (el.closest("#chatdog-language-control")) return;
+        if (!landingAttrOriginals.has(el)) {
+          landingAttrOriginals.set(el, {
+            placeholder: el.getAttribute("placeholder"),
+            "aria-label": el.getAttribute("aria-label"),
+            title: el.getAttribute("title")
+          });
+        }
+        const origs = landingAttrOriginals.get(el);
+        for (const attr of ["placeholder", "aria-label", "title"]) {
+          const orig = origs[attr];
+          if (orig === null) continue;
+          const next = dict[orig.trim()] || orig;
+          if (el.getAttribute(attr) !== next) el.setAttribute(attr, next);
+        }
+      });
+    }
+
+    const langLabel = q("#chatdog-language-control span");
+    if (langLabel) langLabel.textContent = t("language");
+    const langSelect = q("#chatdog-language-control select");
+    if (langSelect) langSelect.setAttribute("aria-label", t("selectLanguage"));
+  }
+
+  function mountLanguagePicker() {
+    const nav = q("nav[aria-label='Main navigation'], header nav, nav");
+    if (!nav || q("#chatdog-language-control")) return;
+    const control = document.createElement("label");
+    control.id = "chatdog-language-control";
+    const span = document.createElement("span");
+    span.textContent = t("language");
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", t("selectLanguage"));
+    for (const [value, label] of LANG_CHOICES) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.append(option);
+    }
+    select.value = currentLanguage;
+    select.addEventListener("change", () => {
+      currentLanguage = UI_COPY[select.value] ? select.value : "zh-Hant";
+      try {
+        localStorage.setItem(LANGUAGE_STORAGE_KEY, currentLanguage);
+      } catch {}
+      applyAllTranslations();
+    });
+    control.append(span, select);
+    const signInLink = qa("a", nav).find(a => a.dataset.accountMode === "signin" || /sign in/i.test(a.textContent || ""));
+    if (signInLink) signInLink.before(control);
+    else nav.append(control);
+  }
+
+  // =========================================================================
+  // 3. DOM references & Compatibility Patching for legacy static HTML
+  // =========================================================================
+  const overlay = q("#account-overlay");
+  const workspace = q("#account-workspace");
+  const authForm = q("#account-form") || overlay?.querySelector("form");
+  if (!overlay || !workspace || !authForm) {
+    mountLanguagePicker();
+    translateLandingPage(currentLanguage);
+    return;
+  }
+
+  // Clean up any legacy local-demo UI remnants if running on old static HTML via Quick Edit
+  q("#account-reset")?.remove();
+  qa("button", overlay).forEach(btn => {
+    if ((btn.textContent || "").includes("Reset local accounts")) btn.remove();
+  });
+  // Ensure page is never stuck with premature scroll lock on initial load
+  document.documentElement.classList.remove("chatdog-ui-open");
+  document.body.classList.remove("chatdog-ui-open");
+
+  const loginTab = q("#account-login-tab");
+  const createTab = q("#account-create-tab");
+  const closeAuthBtn = q("#account-close");
+  const authTitle = q("#account-title");
+  const authIntro = q("#account-intro");
+  const authSubmit = q("#account-submit") || authForm.querySelector('button[type="submit"]');
+  const authMessage = q("#account-message") || overlay.querySelector(".account-message");
+  const usernameInput = q("#admin-username") || authForm.querySelector('input[autocomplete="username"]');
+  const passwordInput = q("#admin-password") || authForm.querySelectorAll('input[type="password"]')[0];
+  const confirmRow = q("#admin-confirm-row");
+  const confirmInput = q("#admin-confirm") || authForm.querySelectorAll('input[type="password"]')[1] || null;
+  const passHint = q("#admin-pass-hint");
+
+  // Ensure admin code row exists
+  let adminCodeRow = q("#chatdog-admin-code-row");
+  let adminCodeInput = q("#chatdog-admin-code");
+  let adminCodeLabel = q("#chatdog-admin-code-label");
+  if (!adminCodeRow) {
+    adminCodeRow = document.createElement("div");
+    adminCodeRow.className = "account-field";
+    adminCodeRow.id = "chatdog-admin-code-row";
+    adminCodeRow.hidden = true;
+    adminCodeLabel = document.createElement("label");
+    adminCodeLabel.htmlFor = "chatdog-admin-code";
+    adminCodeLabel.id = "chatdog-admin-code-label";
+    adminCodeInput = document.createElement("input");
+    adminCodeInput.id = "chatdog-admin-code";
+    adminCodeInput.type = "password";
+    adminCodeInput.autocomplete = "off";
+    adminCodeRow.append(adminCodeLabel, adminCodeInput);
+    authSubmit?.before(adminCodeRow);
+  }
+
+  // Ensure forgot password button + help exist
+  let forgotBtn = q("#account-forgot-password");
+  let forgotHelp = q("#account-forgot-help");
+  if (!forgotBtn && authSubmit) {
+    forgotBtn = document.createElement("button");
+    forgotBtn.type = "button";
+    forgotBtn.id = "account-forgot-password";
+    forgotBtn.className = "account-forgot-btn";
+    forgotBtn.setAttribute("aria-expanded", "false");
+    forgotHelp = document.createElement("p");
+    forgotHelp.id = "account-forgot-help";
+    forgotHelp.className = "account-forgot-help";
+    forgotHelp.setAttribute("role", "status");
+    forgotHelp.hidden = true;
+    authSubmit.after(forgotBtn, forgotHelp);
+  }
+
+  // Ensure Security button exists cleanly grouped with Sign Out
+  const signoutBtn = q("#account-signout");
+  let securityBtn = q("#account-security");
+  if (signoutBtn && !securityBtn) {
+    const actionsWrap = document.createElement("span");
+    actionsWrap.className = "account-profile-actions";
+    securityBtn = document.createElement("button");
+    securityBtn.type = "button";
+    securityBtn.id = "account-security";
+    securityBtn.className = "account-signout";
+    signoutBtn.before(actionsWrap);
+    actionsWrap.append(securityBtn, signoutBtn);
+  }
+
+  // Workspace elements
+  const sidebar = q("#account-sidebar");
+  const topToggle = q("#account-top-toggle");
+  const sideToggle = q("#account-sidebar-toggle");
+  const sidebarBackdrop = q("#account-sidebar-backdrop");
+  const homeSection = q("#account-home");
+  const threadSection = q("#account-thread");
+  const historyList = q("#account-history");
+  const searchInput = q("#account-search");
+  const newChatBtn = q("#account-new-chat");
+  const chatForm = q("#account-chat-form");
+  const promptInput = q("#account-prompt");
+  const sendBtn = q(".account-send", workspace);
+  const chatStatus = q("#account-chat-status");
+
+  // =========================================================================
+  // 4. State
+  // =========================================================================
+  let authMode = "login"; // "login" | "create"
+  let currentUser = null;
+  let chatMode = workspace.dataset.mode === "task" ? "task" : "chat";
+  let cachedConversations = [];
+  let activeConversation = null; // { id, mode, title, messages: [{role, content, at}], createdAt, updatedAt }
+  let pendingTurn = null; // { prompt, failed, errorText }
+  let isSending = false;
+  let activeController = null;
+  let forceShowAdminField = false;
+  const modeDrafts = { chat: "", task: "" };
+
+  // =========================================================================
+  // 5. Security Dialog (Change Password)
+  // =========================================================================
+  const securityDialog = document.createElement("dialog");
+  securityDialog.id = "account-security-dialog";
+  securityDialog.setAttribute("aria-labelledby", "account-security-title");
+
+  const secTitle = document.createElement("h2");
+  secTitle.id = "account-security-title";
+
+  const secForm = document.createElement("form");
+  secForm.id = "account-security-form";
+
+  const makePwField = (id, autocomplete, minLength) => {
+    const label = document.createElement("label");
+    label.htmlFor = id;
+    const caption = document.createElement("span");
+    const input = document.createElement("input");
+    input.id = id;
+    input.name = id;
+    input.type = "password";
+    input.autocomplete = autocomplete;
+    input.required = true;
+    input.maxLength = 1024;
+    if (minLength) input.minLength = minLength;
+    label.append(caption, input);
+    return { label, caption, input };
+  };
+
+  const secCurrent = makePwField("account-current-password", "current-password", 0);
+  const secNew = makePwField("account-new-password", "new-password", 8);
+  const secConfirm = makePwField("account-confirm-password", "new-password", 8);
+  const secStatus = document.createElement("p");
+  secStatus.id = "account-security-status";
+  secStatus.setAttribute("role", "status");
+  secStatus.setAttribute("aria-live", "polite");
+
+  const secActions = document.createElement("div");
+  secActions.id = "account-security-actions";
+  const secCancel = document.createElement("button");
+  secCancel.type = "button";
+  const secSave = document.createElement("button");
+  secSave.type = "submit";
+  secActions.append(secCancel, secSave);
+
+  secForm.append(secCurrent.label, secNew.label, secConfirm.label, secStatus, secActions);
+  securityDialog.append(secTitle, secForm);
+  document.body.append(securityDialog);
+
+  // =========================================================================
+  // 6. API Helper
+  // =========================================================================
+  async function apiRequest(path, options = {}) {
+    const response = await fetch(path, {
+      credentials: "same-origin",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...(options.headers || {})
+      }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const code = data?.error?.code || "request_failed";
+      const err = new Error(mapServerError(code, data?.error?.message));
+      err.code = code;
+      err.status = response.status;
+      err.rawMessage = data?.error?.message || "";
+      throw err;
+    }
+    return data;
+  }
+
+  function mapServerError(code, fallback) {
+    const map = {
+      invalid_credentials: t("errInvalidCredentials"),
+      account_not_found: t("errAccountNotFound"),
+      username_exists: t("errUsernameExists"),
+      account_disabled: t("errAccountDisabled"),
+      admin_verification_failed: t("errAdminCode"),
+      invalid_username: t("errInvalidUsername"),
+      invalid_password: t("errInvalidPassword"),
+      password_mismatch: t("errPasswordMismatch"),
+      rate_limited: t("errRateLimited")
+    };
+    return map[code] || fallback || t("errGeneric");
+  }
+
+  // =========================================================================
+  // 7. UI Locking & Sidebar Drawer
+  // =========================================================================
+  function setBackgroundLock(locked) {
+    document.documentElement.classList.toggle("chatdog-ui-open", locked);
+    document.body.classList.toggle("chatdog-ui-open", locked);
+    for (const el of qa(".announcement,.nav-wrap,#top,.footer")) {
+      el.inert = locked;
+    }
+    workspace.inert = false;
+  }
+
+  const narrowScreen = matchMedia("(max-width: 720px)");
+  function syncSidebar() {
+    if (!sidebar) return;
+    const isDrawer = narrowScreen.matches && workspace.classList.contains("sidebar-open");
+    const isVisible = narrowScreen.matches ? isDrawer : !workspace.classList.contains("sidebar-collapsed");
+    sidebar.inert = !isVisible;
+    const main = q(".account-main", workspace);
+    if (main) main.inert = isDrawer;
+    topToggle?.setAttribute("aria-expanded", String(isVisible));
+    sideToggle?.setAttribute("aria-expanded", String(isVisible));
+  }
+
+  function closeDrawer(restoreFocus = false) {
+    workspace.classList.remove("sidebar-open");
+    syncSidebar();
+    if (restoreFocus) topToggle?.focus({ preventScroll: true });
+  }
+
+  topToggle?.addEventListener("click", () => {
+    workspace.classList.remove("sidebar-collapsed");
+    if (narrowScreen.matches) workspace.classList.add("sidebar-open");
+    syncSidebar();
+    sideToggle?.focus();
+  });
+
+  sideToggle?.addEventListener("click", () => {
+    if (!narrowScreen.matches) workspace.classList.add("sidebar-collapsed");
+    closeDrawer(true);
+  });
+
+  sidebarBackdrop?.addEventListener("click", () => closeDrawer(true));
+  narrowScreen.addEventListener("change", () => closeDrawer(false));
+  syncSidebar();
+
+  // =========================================================================
+  // 8. Safe DOM Markdown Renderer (zero innerHTML)
+  // =========================================================================
+  function appendInlineMarkdown(parent, text) {
+    for (const part of String(text || "").split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g)) {
+      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+        const strong = document.createElement("strong");
+        strong.textContent = part.slice(2, -2);
+        parent.append(strong);
+      } else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+        const code = document.createElement("code");
+        code.textContent = part.slice(1, -1);
+        parent.append(code);
+      } else if (part) {
+        parent.append(document.createTextNode(part));
+      }
+    }
+  }
+
+  function renderMarkdownReply(source) {
+    const root = document.createElement("div");
+    root.className = "account-reply";
+    let paragraph = null;
+    let codeBlock = null;
+    const listStack = [];
+
+    for (const line of String(source || "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (/^```/.test(trimmed)) {
+        if (codeBlock) {
+          codeBlock = null;
+          continue;
+        }
+        paragraph = null;
+        listStack.length = 0;
+        const pre = document.createElement("pre");
+        codeBlock = document.createElement("code");
+        pre.append(codeBlock);
+        root.append(pre);
+        continue;
+      }
+
+      if (codeBlock) {
+        codeBlock.append(document.createTextNode(line + "\n"));
+        continue;
+      }
+
+      if (!trimmed) {
+        paragraph = null;
+        continue;
+      }
+
+      const bullet = /^(\s*)([-*+] |\d+[.)] )(.+)$/.exec(line);
+      if (bullet) {
+        paragraph = null;
+        const indent = bullet[1].length;
+        const listTag = /^\d/.test(bullet[2]) ? "ol" : "ul";
+        while (listStack.length && listStack[listStack.length - 1].indent > indent) {
+          listStack.pop();
+        }
+        const top = listStack[listStack.length - 1];
+        if (top && top.indent === indent && top.type !== listTag) {
+          listStack.pop();
+        }
+        if (!listStack.length || listStack[listStack.length - 1].indent !== indent) {
+          const listEl = document.createElement(listTag);
+          if (listTag === "ol") listEl.start = parseInt(bullet[2], 10);
+          const parentContainer = listStack.length
+            ? listStack[listStack.length - 1].element.lastElementChild || root
+            : root;
+          parentContainer.append(listEl);
+          listStack.push({ indent, type: listTag, element: listEl });
+        }
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, bullet[3]);
+        if (listTag === "ol") li.value = parseInt(bullet[2], 10);
+        listStack[listStack.length - 1].element.append(li);
+        continue;
+      }
+
+      listStack.length = 0;
+      if (/^---+$/.test(trimmed)) {
+        root.append(document.createElement("hr"));
+        paragraph = null;
+        continue;
+      }
+      if (/^#{1,6}\s/.test(trimmed)) {
+        const heading = document.createElement("h3");
+        appendInlineMarkdown(heading, trimmed.replace(/^#{1,6}\s+/, ""));
+        root.append(heading);
+        paragraph = null;
+        continue;
+      }
+
+      if (!paragraph) {
+        paragraph = document.createElement("p");
+        root.append(paragraph);
+      } else {
+        paragraph.append(document.createTextNode("\n"));
+      }
+      appendInlineMarkdown(paragraph, line);
+    }
+
+    return root;
+  }
+
+  // =========================================================================
+  // 9. UI Synchronization (Translations + Mode Labels)
+  // =========================================================================
+  function updateAdminFieldVisibility() {
+    if (!adminCodeRow) return;
+    const isHayden = (usernameInput?.value || "").trim().toLowerCase() === "hayden";
+    adminCodeRow.hidden = !(isHayden || forceShowAdminField);
+  }
+
+  function updateAuthModalCopy() {
+    const creating = authMode === "create";
+    loginTab?.setAttribute("aria-selected", String(!creating));
+    createTab?.setAttribute("aria-selected", String(creating));
+    if (loginTab) loginTab.textContent = t("signIn");
+    if (createTab) createTab.textContent = t("createAccount");
+    if (authTitle) authTitle.textContent = creating ? t("createTitle") : t("signInTitle");
+    if (authIntro) authIntro.textContent = creating ? t("createIntro") : t("signInIntro");
+    if (authSubmit && !authSubmit.disabled) {
+      authSubmit.textContent = creating ? t("createAccount") : t("signIn");
+    }
+    const tagEl = q(".account-tag", overlay);
+    if (tagEl) tagEl.textContent = t("accountTag");
+    const sideBadge = q("#account-side-badge") || q(".account-side small", overlay);
+    if (sideBadge) sideBadge.textContent = t("sideBadge");
+    const sideP = q(".account-side p", overlay);
+    if (sideP) sideP.textContent = t("sideSubtitle");
+    const noteEl = q("#account-note") || q(".account-note", overlay);
+    if (noteEl) noteEl.textContent = t("accountNote");
+
+    const userLabel = q('label[for="admin-username"]', overlay);
+    if (userLabel) userLabel.textContent = t("username");
+    if (usernameInput) usernameInput.placeholder = t("usernamePlaceholder");
+
+    const passLabel = q('label[for="admin-password"]', overlay);
+    if (passLabel && passHint) {
+      passLabel.textContent = t("password") + " ";
+      passHint.textContent = creating ? t("passwordHint") : "";
+      passLabel.append(passHint);
+    }
+    if (passwordInput) {
+      passwordInput.autocomplete = creating ? "new-password" : "current-password";
+      passwordInput.placeholder = creating ? t("passwordPlaceholderCreate") : t("passwordPlaceholderLogin");
+      passwordInput.minLength = 8;
+    }
+
+    const confirmLabel = q('label[for="admin-confirm"]', overlay);
+    if (confirmLabel) confirmLabel.textContent = t("confirmPassword");
+    if (confirmRow) confirmRow.hidden = !creating;
+    if (confirmInput) {
+      confirmInput.required = creating;
+      confirmInput.minLength = 8;
+    }
+
+    if (adminCodeLabel) adminCodeLabel.textContent = t("adminCodeLabel");
+    if (adminCodeInput) adminCodeInput.placeholder = t("adminCodePlaceholder");
+
+    qa(".account-show", overlay).forEach(btn => {
+      const target = document.getElementById(btn.dataset.show || "");
+      const visible = target?.type === "text";
+      btn.textContent = visible ? t("hide") : t("show");
+    });
+
+    if (forgotBtn) forgotBtn.textContent = t("forgot");
+    if (forgotHelp) forgotHelp.textContent = t("forgotHelp");
+    updateAdminFieldVisibility();
+  }
+
+  function updateWorkspaceCopy() {
+    const isTask = chatMode === "task";
+    workspace.dataset.mode = chatMode;
+    workspace.lang = currentLanguage;
+
+    const setText = (selector, text) => {
+      const el = q(selector);
+      if (el) el.textContent = text;
+    };
+
+    const chatModeBtn = q('[data-chat-mode="chat"]', workspace);
+    const taskModeBtn = q('[data-chat-mode="task"]', workspace);
+    if (chatModeBtn) {
+      const b = q("b", chatModeBtn);
+      const small = q("small", chatModeBtn);
+      if (b) b.textContent = t("chatModeName");
+      if (small) small.textContent = t("chatModeDesc");
+    }
+    if (taskModeBtn) {
+      const b = q("b", taskModeBtn);
+      const small = q("small", taskModeBtn);
+      if (b) b.textContent = t("taskModeName");
+      if (small) small.textContent = t("taskModeDesc");
+    }
+
+    qa("[data-chat-mode]", workspace).forEach(btn => {
+      const active = btn.dataset.chatMode === chatMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.disabled = isSending;
+    });
+
+    setText("#account-mode-title", isTask ? t("taskModeName") : t("chatModeName"));
+    setText("#account-new-chat-label", isTask ? t("newTask") : t("newChat"));
+    setText("#account-side-label", isTask ? t("recentTasks") : t("recentChats"));
+    setText("#account-home-mode", isTask ? t("homeModeTask") : t("homeModeChat"));
+    setText("#account-greeting-prefix", isTask ? t("greetingTask") : t("greetingChat"));
+    setText("#account-home-subtitle", isTask ? t("subtitleTask") : t("subtitleChat"));
+    setText("#account-composer-mode", isTask ? t("taskModeName") : t("chatModeName"));
+    setText("#account-composer-hint", isTask ? t("composerHintTask") : t("composerHintChat"));
+    setText("#account-cloud-badge-text", t("cloudBadge"));
+    setText("#account-sidebar-footer-note", t("idleStatus"));
+    setText("#account-workspace-note", t("workspaceNote"));
+
+    // Legacy static HTML badge fallback
+    const legacyBadge = q(".account-local-badge", workspace);
+    if (legacyBadge && !q("#account-cloud-badge-text", legacyBadge)) {
+      legacyBadge.replaceChildren(document.createElement("i"), document.createTextNode(t("cloudBadge")));
+    }
+    const legacyFooterNote = q(".account-sidebar-bottom > p", workspace);
+    if (legacyFooterNote) legacyFooterNote.textContent = t("idleStatus");
+    const legacyWsNote = q(".account-workspace-note", workspace);
+    if (legacyWsNote) legacyWsNote.textContent = t("workspaceNote");
+
+    if (searchInput) {
+      const sp = isTask ? t("searchTasks") : t("searchChats");
+      searchInput.placeholder = sp;
+      searchInput.setAttribute("aria-label", sp);
+    }
+    if (promptInput) {
+      promptInput.placeholder = isTask ? t("promptTask") : t("promptChat");
+    }
+    if (sendBtn) {
+      sendBtn.setAttribute("aria-label", isTask ? t("taskModeName") : t("chatModeName"));
+    }
+    if (securityBtn) securityBtn.textContent = t("security");
+    if (signoutBtn) signoutBtn.textContent = t("signOut");
+    const adminLink = q("#chatdog-admin-link");
+    if (adminLink) adminLink.textContent = t("adminPortal");
+    if (currentUser) {
+      setText("#account-role-label", currentUser.role === "admin" ? t("roleAdmin") : t("roleMember"));
+    }
+    if (!isSending && chatStatus) {
+      chatStatus.textContent = t("idleStatus");
+    }
+
+    // Security dialog labels
+    secTitle.textContent = t("pwTitle");
+    secCurrent.caption.textContent = t("pwOld");
+    secNew.caption.textContent = t("pwNext");
+    secConfirm.caption.textContent = t("pwConfirm");
+    secCancel.textContent = t("pwCancel");
+    secSave.textContent = t("pwSave");
+  }
+
+  function applyAllTranslations() {
+    translateLandingPage(currentLanguage);
+    updateAuthModalCopy();
+    updateWorkspaceCopy();
+    if (currentUser) renderHistoryList();
+  }
+
+  // =========================================================================
+  // 10. Auth Flow & Legacy localStorage History Migration
+  // =========================================================================
+  function setAuthMessage(text, code = "") {
+    if (!authMessage) return;
+    authMessage.replaceChildren();
+    if (code === "password_upgrade_required" || String(text || "").includes("/api/auth/upgrade")) {
+      const link = document.createElement("a");
+      link.href = "/api/auth/upgrade";
+      link.textContent = t("upgradeLink");
+      link.style.color = "inherit";
+      link.style.textDecoration = "underline";
+      link.style.fontWeight = "700";
+      authMessage.append(
+        document.createTextNode(t("upgradePrefix")),
+        link,
+        document.createTextNode(t("upgradeSuffix"))
+      );
+      return;
+    }
+    authMessage.textContent = String(text || "");
+  }
+
+  function setAuthMode(nextMode, notice = "") {
+    authMode = nextMode === "create" ? "create" : "login";
+    forceShowAdminField = false;
+    if (usernameInput) usernameInput.value = "";
+    if (passwordInput) passwordInput.value = "";
+    if (confirmInput) confirmInput.value = "";
+    if (adminCodeInput) adminCodeInput.value = "";
+    if (forgotHelp) forgotHelp.hidden = true;
+    forgotBtn?.setAttribute("aria-expanded", "false");
+    setAuthMessage(notice);
+    updateAuthModalCopy();
+  }
+
+  function openAuthOverlay(nextMode = "login", notice = "") {
+    setBackgroundLock(true);
+    overlay.hidden = false;
+    workspace.hidden = true;
+    setAuthMode(nextMode, notice);
+    setTimeout(() => usernameInput?.focus(), 30);
+  }
+
+  function closeAuthOverlay() {
+    overlay.hidden = true;
+    if (!currentUser) {
+      workspace.hidden = true;
+      setBackgroundLock(false);
+    }
+  }
+
+  function collectLegacyLocalHistory(username) {
+    const needle = String(username || "").toLowerCase();
+    const entries = [];
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (!/history/i.test(key) || !key.toLowerCase().includes(needle)) continue;
+        try {
+          entries.push({ key, value: JSON.parse(localStorage.getItem(key) || "null") });
+        } catch {}
+      }
+    } catch {}
+    return entries;
+  }
+
+  function clearLegacyLocalHistory(username) {
+    const needle = String(username || "").toLowerCase();
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (/history/i.test(key) && key.toLowerCase().includes(needle)) {
+          localStorage.removeItem(key);
+        }
+        if (/account/i.test(key)) {
+          try {
+            const value = JSON.parse(localStorage.getItem(key) || "null");
+            if (Array.isArray(value) && value.some(item => item?.username?.toLowerCase() === needle)) {
+              const kept = value.filter(item => item?.username?.toLowerCase() !== needle);
+              if (kept.length) localStorage.setItem(key, JSON.stringify(kept));
+              else localStorage.removeItem(key);
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  async function migrateLegacyHistoryIfAny(user) {
+    const legacyData = collectLegacyLocalHistory(user.username);
+    if (!legacyData.length) return;
+    try {
+      await apiRequest("/api/auth/import-history", {
+        method: "POST",
+        body: JSON.stringify({ legacyData })
+      });
+      clearLegacyLocalHistory(user.username);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  // =========================================================================
+  // 11. Workspace Thread & History Rendering (FIXES P0 #account-thread hidden!)
+  // =========================================================================
+  function formatDate(ts) {
+    const date = new Date(Number(ts) || Date.now());
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+  }
+
+  function setSendingState(sending) {
+    isSending = sending;
+    if (promptInput) promptInput.disabled = sending;
+    if (sendBtn) sendBtn.disabled = sending;
+    if (newChatBtn) newChatBtn.disabled = sending;
+    qa("[data-chat-mode], .account-history-open, .account-history-delete", workspace).forEach(btn => {
+      btn.disabled = sending;
+    });
+  }
+
+  function renderThread({ loading = false, animate = false, scrollToStart = false } = {}) {
+    if (!threadSection) return;
+    const savedMessages = activeConversation?.messages || [];
+    const hasContent = savedMessages.length > 0 || Boolean(pendingTurn);
+
+    // P0 FIX: explicitly toggle welcome home vs conversation thread!
+    if (homeSection) homeSection.hidden = hasContent;
+    threadSection.hidden = !hasContent;
+    threadSection.replaceChildren();
+
+    if (!hasContent) return;
+
+    const renderUserBubble = (text, withEnter) => {
+      const div = document.createElement("div");
+      div.className = "account-user-message" + (withEnter ? " message-enter" : "");
+      div.textContent = text;
+      return div;
+    };
+
+    const renderAssistantBubble = (contentNode, withEnter) => {
+      const div = document.createElement("div");
+      div.className = "account-assistant-message" + (withEnter ? " message-enter" : "");
+      const avatar = document.createElement("img");
+      avatar.className = "account-assistant-avatar";
+      avatar.src = "/avatar.jpg";
+      avatar.alt = "ChatDOG";
+      div.append(avatar, contentNode);
+      return div;
+    };
+
+    savedMessages.forEach((msg, index) => {
+      const isLast = !pendingTurn && index >= savedMessages.length - 2;
+      const withEnter = animate && isLast;
+      if (msg.role === "user") {
+        threadSection.append(renderUserBubble(msg.content, withEnter));
+      } else {
+        threadSection.append(renderAssistantBubble(renderMarkdownReply(msg.content), withEnter));
+      }
+    });
+
+    if (pendingTurn) {
+      threadSection.append(renderUserBubble(pendingTurn.prompt, animate));
+      if (loading) {
+        const thinking = document.createElement("span");
+        thinking.className = "account-thinking";
+        thinking.textContent = chatMode === "task" ? t("thinkingTask") : t("thinkingChat");
+        const dots = document.createElement("span");
+        dots.className = "account-thinking-dots";
+        dots.setAttribute("aria-hidden", "true");
+        dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+        thinking.append(dots);
+        threadSection.append(renderAssistantBubble(thinking, animate));
+      } else if (pendingTurn.failed) {
+        const body = renderMarkdownReply(pendingTurn.errorText || t("errGeneric"));
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "account-retry";
+        retryBtn.textContent = t("retryBtn");
+        retryBtn.addEventListener("click", () => {
+          if (pendingTurn?.prompt) sendChatMessage(pendingTurn.prompt, true);
+        });
+        body.append(retryBtn);
+        threadSection.append(renderAssistantBubble(body, false));
+      }
+    }
+
+    if (scrollToStart) {
+      threadSection.scrollTop = 0;
+    } else {
+      threadSection.scrollTop = threadSection.scrollHeight;
+    }
+  }
+
+  function renderHistoryList() {
+    if (!historyList) return;
+    const query = (searchInput?.value || "").trim().toLowerCase();
+    historyList.replaceChildren();
+
+    const filtered = cachedConversations.filter(conv => {
+      if (!query) return true;
+      if ((conv.title || "").toLowerCase().includes(query)) return true;
+      return (conv.messages || []).some(m => String(m?.content || "").toLowerCase().includes(query));
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "account-empty";
+      empty.textContent = query
+        ? t("emptySearch")
+        : chatMode === "task"
+          ? t("emptyTasks")
+          : t("emptyChats");
+      historyList.append(empty);
+      return;
+    }
+
+    for (const item of filtered) {
+      const row = document.createElement("div");
+      row.className = "account-history-row";
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "account-history-open";
+      openBtn.disabled = isSending;
+      if (activeConversation?.id === item.id) {
+        openBtn.setAttribute("aria-current", "true");
+      }
+      const label = document.createElement("span");
+      label.textContent = "◷　" + item.title;
+      const time = document.createElement("small");
+      time.textContent = formatDate(item.updatedAt);
+      openBtn.append(label, time);
+      openBtn.addEventListener("click", () => {
+        if (isSending) return;
+        activeConversation = {
+          ...item,
+          messages: Array.isArray(item.messages) ? item.messages.slice() : []
+        };
+        pendingTurn = null;
+        if (chatStatus) chatStatus.textContent = t("idleStatus");
+        renderThread({ scrollToStart: true });
+        renderHistoryList();
+        closeDrawer(false);
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "account-history-delete";
+      delBtn.textContent = "×";
+      delBtn.disabled = isSending;
+      delBtn.setAttribute("aria-label", t("deleteAria"));
+      delBtn.title = t("deleteAria");
+      delBtn.addEventListener("click", async event => {
+        event.stopPropagation();
+        if (isSending) return;
+        if (!window.confirm(t("deleteConfirm"))) return;
+        delBtn.disabled = true;
+        try {
+          await apiRequest("/api/conversations/" + encodeURIComponent(item.id), { method: "DELETE" });
+          cachedConversations = cachedConversations.filter(c => c.id !== item.id);
+          if (activeConversation?.id === item.id) {
+            activeConversation = null;
+            pendingTurn = null;
+            renderThread();
+          }
+          renderHistoryList();
+        } catch (error) {
+          if (chatStatus) chatStatus.textContent = error.message;
+          delBtn.disabled = false;
+        }
+      });
+
+      row.append(openBtn, delBtn);
+      historyList.append(row);
+    }
+  }
+
+  async function refreshHistory() {
+    if (!currentUser) return;
+    const requestedMode = chatMode;
+    try {
+      const data = await apiRequest("/api/conversations?mode=" + encodeURIComponent(requestedMode));
+      if (requestedMode !== chatMode) return;
+      cachedConversations = Array.isArray(data.conversations) ? data.conversations : [];
+      renderHistoryList();
+    } catch (error) {
+      if (requestedMode !== chatMode) return;
+      cachedConversations = [];
+      renderHistoryList();
+      if (chatStatus) chatStatus.textContent = error.message;
+    }
+  }
+
+  function startNewConversation() {
+    if (isSending) return;
+    activeConversation = null;
+    pendingTurn = null;
+    if (chatStatus) chatStatus.textContent = t("idleStatus");
+    renderThread();
+    renderHistoryList();
+    if (promptInput) {
+      promptInput.value = "";
+      promptInput.style.height = "auto";
+      if (!matchMedia("(pointer: coarse)").matches) promptInput.focus();
+    }
+    closeDrawer(false);
+  }
+
+  function switchChatMode(nextMode) {
+    if (isSending || (nextMode !== "chat" && nextMode !== "task") || nextMode === chatMode) return;
+    if (promptInput) modeDrafts[chatMode] = promptInput.value;
+    chatMode = nextMode;
+    activeConversation = null;
+    pendingTurn = null;
+    if (searchInput) searchInput.value = "";
+    if (promptInput) {
+      promptInput.value = modeDrafts[chatMode] || "";
+      resizePrompt();
+    }
+    updateWorkspaceCopy();
+    renderThread();
+    closeDrawer(false);
+    refreshHistory();
+  }
+
+  function activateWorkspace(user) {
+    currentUser = user;
+    overlay.hidden = true;
+    workspace.hidden = false;
+    setBackgroundLock(true);
+
+    const setText = (selector, value) => {
+      const el = q(selector);
+      if (el) el.textContent = value;
+    };
+    const initial = user.username.slice(0, 1).toUpperCase();
+    setText("#account-user-label", user.username);
+    setText("#account-greeting", user.username);
+    setText("#account-avatar", initial);
+    setText("#account-avatar-top", initial);
+
+    const sidebarBottom = q(".account-sidebar-bottom");
+    let adminLink = q("#chatdog-admin-link");
+    if (user.role === "admin") {
+      if (!adminLink && sidebarBottom) {
+        adminLink = document.createElement("a");
+        adminLink.id = "chatdog-admin-link";
+        adminLink.className = "account-admin-link";
+        adminLink.href = location.pathname.startsWith("/api/app") ? "/api/admin" : "/admin";
+        sidebarBottom.insertBefore(adminLink, sidebarBottom.firstChild);
+      }
+    } else if (adminLink) {
+      adminLink.remove();
+    }
+
+    activeConversation = null;
+    pendingTurn = null;
+    cachedConversations = [];
+    updateWorkspaceCopy();
+    renderThread();
+    refreshHistory();
+    workspace.scrollTop = 0;
+  }
+
+  // =========================================================================
+  // 12. Chat Request Packing & Sending
+  // =========================================================================
+  function buildChatPayloadMessages(promptText, mode) {
+    const packed = [{ role: "user", content: promptText }];
+    const encoder = new TextEncoder();
+    const history = (activeConversation?.messages || []).slice();
+
+    // Walk backward in complete user+assistant pairs so history ALWAYS starts on a "user" turn
+    for (let i = history.length - 1; i >= 1; i -= 1) {
+      if (packed.length + 2 > MAX_CONTEXT_MESSAGES) break;
+      const assistantMsg = history[i];
+      const userMsg = history[i - 1];
+      if (assistantMsg?.role === "assistant" && userMsg?.role === "user") {
+        const candidate = [
+          { role: "user", content: userMsg.content },
+          { role: "assistant", content: assistantMsg.content },
+          ...packed
+        ];
+        const size = encoder.encode(JSON.stringify({ mode, messages: candidate })).byteLength;
+        if (size > MAX_CHAT_PAYLOAD_BYTES) break;
+        packed.unshift(candidate[0], candidate[1]);
+        i -= 1;
+      }
+    }
+    return packed;
+  }
+
+  function resizePrompt() {
+    if (!promptInput) return;
+    promptInput.style.height = "auto";
+    promptInput.style.height = Math.min(promptInput.scrollHeight, 110) + "px";
+  }
+
+  async function sendChatMessage(rawText, isRetry = false) {
+    if (isSending || !currentUser || !promptInput) return;
+    const text = String(rawText || "").trim();
+    if (!text) return;
+    if ([...text].length > MAX_USER_CHARS) {
+      if (chatStatus) chatStatus.textContent = `每則提問唔可以多過 ${MAX_USER_CHARS} 個字。`;
+      return;
+    }
+
+    const requestMode = chatMode;
+    const controller = new AbortController();
+    activeController = controller;
+    const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+
+    if (!isRetry) {
+      promptInput.value = "";
+      promptInput.style.height = "auto";
+      modeDrafts[requestMode] = "";
+    }
+
+    pendingTurn = { prompt: text, failed: false, errorText: "" };
+    setSendingState(true);
+    if (chatStatus) {
+      chatStatus.textContent = requestMode === "task" ? t("waitingTask") : t("waitingChat");
+    }
+    renderThread({ loading: true, animate: true });
+
+    try {
+      const payloadMessages = buildChatPayloadMessages(text, requestMode);
+      const answer = await apiRequest("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({ mode: requestMode, messages: payloadMessages }),
+        signal: controller.signal
+      });
+
+      if (activeController !== controller) return;
+      if (typeof answer.reply !== "string" || !answer.reply.trim()) {
+        throw new Error(t("errGeneric"));
+      }
+
+      const now = Date.now();
+      const existingMessages = activeConversation?.messages ? activeConversation.messages.slice() : [];
+      const updatedMessages = existingMessages.concat([
+        { role: "user", content: text, at: now },
+        { role: "assistant", content: answer.reply.trim(), at: Date.now() }
+      ]);
+
+      if (!activeConversation) {
+        activeConversation = {
+          id: crypto.randomUUID(),
+          mode: requestMode,
+          title: text.slice(0, 120),
+          messages: updatedMessages,
+          createdAt: now,
+          updatedAt: Date.now()
+        };
+      } else {
+        activeConversation.messages = updatedMessages;
+        activeConversation.updatedAt = Date.now();
+      }
+
+      pendingTurn = null;
+      renderThread({ animate: true });
+
+      try {
+        await apiRequest("/api/conversations", {
+          method: "POST",
+          body: JSON.stringify(activeConversation)
+        });
+        // Update local cache immediately and refresh list
+        cachedConversations = [
+          activeConversation,
+          ...cachedConversations.filter(c => c.id !== activeConversation.id)
+        ];
+        renderHistoryList();
+        if (chatStatus) chatStatus.textContent = t("idleStatus");
+      } catch {
+        // Keep AI reply visible even if cloud save transiently fails
+        if (chatStatus) chatStatus.textContent = t("errSaveWarning");
+      }
+    } catch (error) {
+      if (activeController !== controller) return;
+      const errorText =
+        navigator.onLine === false
+          ? t("errOffline")
+          : error?.name === "AbortError"
+            ? t("errGeneric")
+            : error?.message || t("errGeneric");
+      pendingTurn = { prompt: text, failed: true, errorText };
+      renderThread({ animate: false });
+      if (chatStatus) chatStatus.textContent = t("retryStatus");
+    } finally {
+      clearTimeout(timer);
+      if (activeController === controller) {
+        activeController = null;
+        setSendingState(false);
+        if (!matchMedia("(pointer: coarse)").matches) {
+          promptInput.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // 13. Event Listeners
+  // =========================================================================
+  qa("[data-account-mode]").forEach(link => {
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      openAuthOverlay(link.dataset.accountMode === "create" ? "create" : "login");
+    });
+  });
+
+  q(".account-side a[href='#top']", overlay)?.addEventListener("click", () => {
+    closeAuthOverlay();
+  });
+
+  loginTab?.addEventListener("click", () => setAuthMode("login"));
+  createTab?.addEventListener("click", () => setAuthMode("create"));
+  closeAuthBtn?.addEventListener("click", closeAuthOverlay);
+  overlay.addEventListener("click", event => {
+    if (event.target === overlay) closeAuthOverlay();
+  });
+
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      if (!overlay.hidden) closeAuthOverlay();
+      else if (workspace.classList.contains("sidebar-open")) closeDrawer(true);
+    }
+  });
+
+  qa(".account-show", overlay).forEach(btn => {
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.dataset.show || "");
+      if (!target) return;
+      const show = target.type === "password";
+      target.type = show ? "text" : "password";
+      btn.textContent = show ? t("hide") : t("show");
+      btn.setAttribute("aria-pressed", String(show));
+    });
+  });
+
+  usernameInput?.addEventListener("input", updateAdminFieldVisibility);
+
+  forgotBtn?.addEventListener("click", () => {
+    if (!forgotHelp) return;
+    forgotHelp.hidden = !forgotHelp.hidden;
+    forgotBtn.setAttribute("aria-expanded", String(!forgotHelp.hidden));
+  });
+
+  authForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    setAuthMessage("");
+    const username = (usernameInput?.value || "").trim();
+    const password = passwordInput?.value || "";
+    const confirmPassword = confirmInput?.value || "";
+    const adminCode = adminCodeInput?.value || "";
+
+    if (!username || !password) {
+      setAuthMessage(t("errMissingFields"));
+      return;
+    }
+    if (!/^[A-Za-z0-9_-]{3,24}$/.test(username)) {
+      setAuthMessage(t("errInvalidUsername"));
+      return;
+    }
+    if ([...password].length < 8 || password.length > 1024) {
+      setAuthMessage(t("errInvalidPassword"));
+      return;
+    }
+    const isCreate = authMode === "create";
+    if (isCreate && password !== confirmPassword) {
+      setAuthMessage(t("errPasswordMismatch"));
+      return;
+    }
+
+    if (authSubmit) {
+      authSubmit.disabled = true;
+      authSubmit.textContent = isCreate ? t("creating") : t("signingIn");
+    }
+
+    try {
+      const result = await apiRequest(isCreate ? "/api/auth/register" : "/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password, adminCode })
+      });
+      await migrateLegacyHistoryIfAny(result.user);
+      activateWorkspace(result.user);
+    } catch (error) {
+      if (error?.code === "admin_verification_failed" || error?.code === "admin_setup_required") {
+        forceShowAdminField = true;
+        updateAdminFieldVisibility();
+      }
+      setAuthMessage(error?.message || t("errGeneric"), error?.code || "");
+    } finally {
+      if (authSubmit) {
+        authSubmit.disabled = false;
+        authSubmit.textContent = isCreate ? t("createAccount") : t("signIn");
+      }
+      if (passwordInput) passwordInput.value = "";
+      if (confirmInput) confirmInput.value = "";
+      if (adminCodeInput) adminCodeInput.value = "";
+    }
+  });
+
+  // Security / Change password modal
+  securityBtn?.addEventListener("click", () => {
+    secStatus.textContent = "";
+    secForm.reset();
+    securityDialog.showModal();
+    secCurrent.input.focus();
+  });
+
+  secCancel.addEventListener("click", () => securityDialog.close());
+
+  secForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    secStatus.textContent = "";
+    const oldPw = secCurrent.input.value;
+    const newPw = secNew.input.value;
+    const confirmPw = secConfirm.input.value;
+
+    if ([...newPw].length < 8 || newPw.length > 1024) {
+      secStatus.textContent = t("errInvalidPassword");
+      return;
+    }
+    if (newPw !== confirmPw) {
+      secStatus.textContent = t("errPasswordMismatch");
+      return;
+    }
+
+    secSave.disabled = true;
+    try {
+      await apiRequest("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: oldPw,
+          newPassword: newPw,
+          confirmPassword: confirmPw
+        })
+      });
+      secForm.reset();
+      secStatus.textContent = t("pwSuccess");
+    } catch (error) {
+      const codeMap = {
+        invalid_current_password: t("pwInvalidOld"),
+        invalid_password: t("errInvalidPassword"),
+        password_mismatch: t("errPasswordMismatch"),
+        not_signed_in: t("pwSignedOut")
+      };
+      secStatus.textContent = codeMap[error?.code] || t("pwError");
+    } finally {
+      secSave.disabled = false;
+    }
+  });
+
+  // Workspace controls
+  qa("[data-chat-mode]", workspace).forEach(btn => {
+    btn.addEventListener("click", () => switchChatMode(btn.dataset.chatMode));
+  });
+
+  newChatBtn?.addEventListener("click", startNewConversation);
+
+  // Instant client-side search (zero network requests per keystroke!)
+  searchInput?.addEventListener("input", renderHistoryList);
+
+  // Sign out (keeps background inert while login overlay stays open!)
+  signoutBtn?.addEventListener("click", async () => {
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+      setSendingState(false);
+    }
+    await apiRequest("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
+    currentUser = null;
+    activeConversation = null;
+    pendingTurn = null;
+    cachedConversations = [];
+    closeDrawer(false);
+    openAuthOverlay("login", t("signedOutNotice"));
+  });
+
+  // Composer submit & IME-safe Enter handling
+  chatForm?.addEventListener("submit", event => {
+    event.preventDefault();
+    sendChatMessage(promptInput ? promptInput.value : "");
+  });
+
+  let isImeComposing = false;
+  promptInput?.addEventListener("compositionstart", () => {
+    isImeComposing = true;
+  });
+  promptInput?.addEventListener("compositionend", () => {
+    isImeComposing = false;
+  });
+  promptInput?.addEventListener("input", resizePrompt);
+  promptInput?.addEventListener("keydown", event => {
+    if (
+      event.key !== "Enter" ||
+      event.shiftKey ||
+      isImeComposing ||
+      event.isComposing ||
+      event.keyCode === 229
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) {
+      if (chatForm?.requestSubmit) chatForm.requestSubmit();
+      else sendChatMessage(promptInput.value);
+    }
+  });
+
+  // =========================================================================
+  // 14. Boot
+  // =========================================================================
+  mountLanguagePicker();
+  applyAllTranslations();
+
+  async function boot() {
+    try {
+      const data = await apiRequest("/api/auth/me");
+      if (data?.user) {
+        await migrateLegacyHistoryIfAny(data.user);
+        activateWorkspace(data.user);
+        return;
+      }
+    } catch {
+      // Signed out — landing page remains scrollable and interactive!
+    }
+    if (location.hash === "#account") {
+      openAuthOverlay("login");
+    }
+  }
+
+  boot();
+})();
