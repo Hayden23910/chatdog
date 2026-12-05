@@ -20,14 +20,20 @@ import {
   verifyUpgradeChallengeToken
 } from "./crypto.js";
 import {
+  approvePasswordResetRequest,
   authenticateUser,
+  completePasswordResetWithCode,
   createSession,
   createUserAccount,
   deleteSessionByRequest,
   getSessionUser,
   importLegacyHistoryForUser,
+  issueDirectResetCodeForMember,
+  listPasswordResetRequests,
+  rejectPasswordResetRequest,
   requireAdminUser,
   requireDb,
+  submitPasswordResetRequest,
   toPublicUser
 } from "./db.js";
 import { checkRateLimit } from "./rate-limit.js";
@@ -108,6 +114,40 @@ export async function handleApiRequest(request, env) {
     if (path === "/api/auth/logout" && request.method === "POST") {
       const clearCookie = await deleteSessionByRequest(request, db);
       return jsonResponse({ ok: true }, 200, { "Set-Cookie": clearCookie });
+    }
+
+    // --- Auth: Submit Forgot-Password Reset Request (anti-enumeration) ---
+    if (path === "/api/auth/reset-requests" && request.method === "POST") {
+      enforceRateLimit("reset-req-ip", ip, 5, 15 * 60 * 1000);
+      const body = await readJsonBody(request, 16 * 1024);
+      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      if (normalizedUser) {
+        enforceRateLimit("reset-req-user", `${ip}:${normalizedUser}`, 3, 30 * 60 * 1000);
+      }
+      await submitPasswordResetRequest(env, body.username, body.note);
+      return jsonResponse({
+        ok: true,
+        message: "已收到重設密碼申請！請聯絡管理員核實身份，並取得 30 分鐘一次性重設碼。"
+      });
+    }
+
+    // --- Auth: Complete Password Reset Using Admin-Issued One-Time Code ---
+    if (path === "/api/auth/reset-password" && request.method === "POST") {
+      enforceRateLimit("reset-pw-ip", ip, 8, 10 * 60 * 1000);
+      const body = await readJsonBody(request, 32 * 1024);
+      const normalizedUser = String(body.username || "").trim().toLowerCase();
+      if (normalizedUser) {
+        enforceRateLimit("reset-pw-user", `${ip}:${normalizedUser}`, 8, 10 * 60 * 1000);
+      }
+      const { user, session } = await completePasswordResetWithCode(
+        request,
+        env,
+        body.username,
+        body.resetCode,
+        body.newPassword,
+        body.confirmPassword
+      );
+      return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
 
     // --- Auth: Change Password ---
@@ -417,6 +457,51 @@ export async function handleApiRequest(request, env) {
         .prepare("SELECT id, username, role, status, created_at FROM users ORDER BY created_at DESC")
         .all();
       return jsonResponse({ ok: true, users: (result.results || []).map(toPublicUser) });
+    }
+
+    // --- Admin: List Password Reset Requests ---
+    if (path === "/api/admin/reset-requests" && request.method === "GET") {
+      await requireAdminUser(request, env);
+      const requests = await listPasswordResetRequests(db);
+      return jsonResponse({ ok: true, requests });
+    }
+
+    // --- Admin: Approve Reset Request & Generate One-Time Reset Code ---
+    if (path.startsWith("/api/admin/reset-requests/") && path.endsWith("/approve") && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
+      const id = decodeURIComponent(
+        path.slice("/api/admin/reset-requests/".length, -"/approve".length)
+      ).trim();
+      if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
+      const issued = await approvePasswordResetRequest(db, admin, id);
+      return jsonResponse({ ok: true, ...issued });
+    }
+
+    // --- Admin: Reject Reset Request ---
+    if (path.startsWith("/api/admin/reset-requests/") && path.endsWith("/reject") && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
+      const id = decodeURIComponent(
+        path.slice("/api/admin/reset-requests/".length, -"/reject".length)
+      ).trim();
+      if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
+      await rejectPasswordResetRequest(db, admin, id);
+      return jsonResponse({ ok: true, id });
+    }
+
+    // --- Admin: Directly Issue One-Time Reset Code For Any Active Member ---
+    if (path.startsWith("/api/admin/users/") && path.endsWith("/reset-code") && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-reset-op", admin.id, 30, 5 * 60 * 1000);
+      const userId = decodeURIComponent(
+        path.slice("/api/admin/users/".length, -"/reset-code".length)
+      ).trim();
+      if (!userId || userId === admin.id) {
+        return failResponse("invalid_target", "無法為呢個帳戶產生重設碼。", 400);
+      }
+      const issued = await issueDirectResetCodeForMember(db, admin, userId);
+      return jsonResponse({ ok: true, ...issued });
     }
 
     // --- Admin: Enable / Disable Member (Fixed: selects `role`!) ---

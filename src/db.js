@@ -3,7 +3,10 @@ import {
   constantTimeEqualBytes,
   constantTimeEqualStrings,
   fromBase64,
+  generateResetCode,
   hashPasswordV2,
+  hashResetCode,
+  normalizeResetCode,
   randomToken,
   sha256Base64,
   toBase64,
@@ -320,3 +323,291 @@ export async function importLegacyHistoryForUser(db, userId, entries) {
   }
   return importedCount;
 }
+
+export const RESET_CODE_TTL_MS = 30 * 60 * 1000;
+export const MAX_RESET_ATTEMPTS = 5;
+
+export async function expireStaleResetRequests(db, now = Date.now()) {
+  await db
+    .prepare(
+      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
+        "WHERE status = 'approved' AND code_expires_at IS NOT NULL AND code_expires_at <= ?"
+    )
+    .bind(now, now)
+    .run()
+    .catch(() => {});
+}
+
+export async function submitPasswordResetRequest(env, rawUsername, rawNote = "") {
+  const db = requireDb(env);
+  const cleanUsername = validateUsername(rawUsername);
+  const note = String(rawNote ?? "").trim().slice(0, 200);
+  const now = Date.now();
+
+  const user = await db
+    .prepare("SELECT id, username, role, status FROM users WHERE username = ? COLLATE NOCASE LIMIT 1")
+    .bind(cleanUsername)
+    .first();
+
+  // Anti-enumeration: never reveal whether account exists, is disabled, or is an admin
+  if (!user || user.status !== "active" || user.role === "admin") {
+    return { recorded: false };
+  }
+
+  await expireStaleResetRequests(db, now);
+
+  const existingPending = await db
+    .prepare("SELECT id FROM password_reset_requests WHERE user_id = ? AND status = 'pending' LIMIT 1")
+    .bind(user.id)
+    .first();
+
+  if (existingPending) {
+    await db
+      .prepare("UPDATE password_reset_requests SET note = ?, updated_at = ? WHERE id = ?")
+      .bind(note, now, existingPending.id)
+      .run();
+    return { recorded: true, id: existingPending.id };
+  }
+
+  const id = crypto.randomUUID();
+  await db
+    .prepare(
+      "INSERT INTO password_reset_requests (id, user_id, username, note, status, attempts, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)"
+    )
+    .bind(id, user.id, user.username, note, now, now)
+    .run();
+
+  return { recorded: true, id };
+}
+
+export async function listPasswordResetRequests(db) {
+  const now = Date.now();
+  await expireStaleResetRequests(db, now);
+
+  const res = await db
+    .prepare(
+      "SELECT id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at " +
+        "FROM password_reset_requests " +
+        "ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, created_at DESC " +
+        "LIMIT 100"
+    )
+    .all();
+
+  return (res.results || []).map(row => ({
+    id: row.id,
+    userId: row.user_id,
+    username: row.username,
+    note: row.note || "",
+    status: row.status,
+    codeExpiresAt: row.code_expires_at ? Number(row.code_expires_at) : null,
+    attempts: Number(row.attempts) || 0,
+    createdAt: Number(row.created_at) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+    resolvedBy: row.resolved_by || null,
+    usedAt: row.used_at ? Number(row.used_at) : null
+  }));
+}
+
+export async function approvePasswordResetRequest(db, adminUser, requestId) {
+  const now = Date.now();
+  await expireStaleResetRequests(db, now);
+
+  const reqRow = await db
+    .prepare("SELECT id, user_id, username, status FROM password_reset_requests WHERE id = ? LIMIT 1")
+    .bind(requestId)
+    .first();
+
+  if (!reqRow || !["pending", "approved"].includes(reqRow.status)) {
+    throw new AppError("not_found", "搵唔到待處理嘅重設密碼申請。", 404);
+  }
+
+  const targetUser = await db
+    .prepare("SELECT id, username, role, status FROM users WHERE id = ? LIMIT 1")
+    .bind(reqRow.user_id)
+    .first();
+
+  if (!targetUser || targetUser.role === "admin" || targetUser.status !== "active") {
+    throw new AppError("invalid_target", "此會員帳戶目前無法重設密碼。", 400);
+  }
+
+  // Expire any other approved codes for the same member
+  await db
+    .prepare(
+      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
+        "WHERE user_id = ? AND status = 'approved' AND id != ?"
+    )
+    .bind(now, targetUser.id, reqRow.id)
+    .run();
+
+  const resetCode = generateResetCode();
+  const codeHash = await hashResetCode(resetCode, reqRow.id);
+  const expiresAt = now + RESET_CODE_TTL_MS;
+
+  await db
+    .prepare(
+      "UPDATE password_reset_requests " +
+        "SET status = 'approved', code_hash = ?, code_expires_at = ?, attempts = 0, resolved_by = ?, updated_at = ? " +
+        "WHERE id = ?"
+    )
+    .bind(codeHash, expiresAt, adminUser.username, now, reqRow.id)
+    .run();
+
+  return {
+    id: reqRow.id,
+    username: targetUser.username,
+    resetCode,
+    expiresAt
+  };
+}
+
+export async function issueDirectResetCodeForMember(db, adminUser, targetUserId) {
+  const now = Date.now();
+  await expireStaleResetRequests(db, now);
+
+  const targetUser = await db
+    .prepare("SELECT id, username, role, status FROM users WHERE id = ? LIMIT 1")
+    .bind(targetUserId)
+    .first();
+
+  if (!targetUser || targetUser.role === "admin") {
+    throw new AppError("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
+  }
+  if (targetUser.status !== "active") {
+    throw new AppError("account_disabled", "呢個會員帳戶已停用，請先重新啟用再產生重設碼。", 400);
+  }
+
+  // Expire any earlier pending/approved requests for this member
+  await db
+    .prepare(
+      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, updated_at = ? " +
+        "WHERE user_id = ? AND status IN ('pending', 'approved')"
+    )
+    .bind(now, targetUser.id)
+    .run();
+
+  const id = crypto.randomUUID();
+  const resetCode = generateResetCode();
+  const codeHash = await hashResetCode(resetCode, id);
+  const expiresAt = now + RESET_CODE_TTL_MS;
+
+  await db
+    .prepare(
+      "INSERT INTO password_reset_requests " +
+        "(id, user_id, username, note, status, code_hash, code_expires_at, attempts, created_at, updated_at, resolved_by) " +
+        "VALUES (?, ?, ?, ?, 'approved', ?, ?, 0, ?, ?, ?)"
+    )
+    .bind(id, targetUser.id, targetUser.username, "管理員直接發放重設碼", codeHash, expiresAt, now, now, adminUser.username)
+    .run();
+
+  return {
+    id,
+    username: targetUser.username,
+    resetCode,
+    expiresAt
+  };
+}
+
+export async function rejectPasswordResetRequest(db, adminUser, requestId) {
+  const now = Date.now();
+  const res = await db
+    .prepare(
+      "UPDATE password_reset_requests SET status = 'rejected', code_hash = NULL, resolved_by = ?, updated_at = ? " +
+        "WHERE id = ? AND status IN ('pending', 'approved')"
+    )
+    .bind(adminUser.username, now, requestId)
+    .run();
+
+  if (!res?.meta?.changes) {
+    throw new AppError("not_found", "搵唔到可以拒絕嘅申請。", 404);
+  }
+  return { id: requestId };
+}
+
+export async function completePasswordResetWithCode(request, env, rawUsername, rawCode, rawNewPassword, rawConfirmPassword) {
+  const db = requireDb(env);
+  const cleanUsername = String(rawUsername ?? "").trim();
+  const normalizedCode = normalizeResetCode(rawCode);
+  const newPassword = validatePassword(
+    rawNewPassword,
+    "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
+  );
+  if (newPassword !== String(rawConfirmPassword ?? "")) {
+    throw new AppError("password_mismatch", "新密碼與確認不一致。", 400);
+  }
+  if (!cleanUsername || normalizedCode.length !== 12) {
+    throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
+  }
+
+  const now = Date.now();
+  await expireStaleResetRequests(db, now);
+
+  const user = await db
+    .prepare("SELECT id, username, role, status, created_at FROM users WHERE username = ? COLLATE NOCASE LIMIT 1")
+    .bind(cleanUsername)
+    .first();
+
+  if (!user || user.status !== "active" || user.role === "admin") {
+    throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
+  }
+
+  const reqRow = await db
+    .prepare(
+      "SELECT id, code_hash, code_expires_at, attempts " +
+        "FROM password_reset_requests " +
+        "WHERE user_id = ? AND status = 'approved' AND code_hash IS NOT NULL AND code_expires_at > ? " +
+        "ORDER BY updated_at DESC LIMIT 1"
+    )
+    .bind(user.id, now)
+    .first();
+
+  if (!reqRow) {
+    throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
+  }
+
+  const candidateHash = await hashResetCode(normalizedCode, reqRow.id);
+  if (!constantTimeEqualStrings(candidateHash, reqRow.code_hash)) {
+    const nextAttempts = Number(reqRow.attempts || 0) + 1;
+    if (nextAttempts >= MAX_RESET_ATTEMPTS) {
+      await db
+        .prepare(
+          "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, attempts = ?, updated_at = ? WHERE id = ?"
+        )
+        .bind(nextAttempts, now, reqRow.id)
+        .run();
+    } else {
+      await db
+        .prepare("UPDATE password_reset_requests SET attempts = ?, updated_at = ? WHERE id = ?")
+        .bind(nextAttempts, now, reqRow.id)
+        .run();
+    }
+    throw new AppError("invalid_reset_code", "用戶名或一次性重設碼無效／已過期。", 401);
+  }
+
+  // Atomically consume the single-use reset code first
+  const consume = await db
+    .prepare(
+      "UPDATE password_reset_requests SET status = 'completed', code_hash = NULL, used_at = ?, updated_at = ? " +
+        "WHERE id = ? AND status = 'approved' AND code_hash = ?"
+    )
+    .bind(now, now, reqRow.id, reqRow.code_hash)
+    .run();
+
+  if (!consume?.meta || consume.meta.changes !== 1) {
+    throw new AppError("invalid_reset_code", "呢組重設碼已被使用或失效，請重新申請。", 409);
+  }
+
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const hash = await hashPasswordV2(newPassword, salt);
+  await db
+    .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?")
+    .bind(toBase64(salt), toBase64(hash), now, user.id)
+    .run();
+
+  // Revoke all old sessions across all devices and create a fresh session
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
+  const session = await createSession(request, db, user.id);
+
+  return { user, session };
+}
+

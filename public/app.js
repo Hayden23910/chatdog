@@ -44,6 +44,23 @@
       "#account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}" +
       "#account-security-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}" +
       "#account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}" +
+      "#account-reset-dialog{color-scheme:light dark;width:min(92vw,460px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0006}" +
+      "#account-reset-dialog::backdrop{background:#0008}" +
+      "#account-reset-dialog h2{margin:0 0 8px;font-size:20px}" +
+      ".account-reset-desc{margin:0 0 14px;font-size:13px;opacity:.78;line-height:1.55}" +
+      ".account-reset-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 16px;border-radius:10px;background:color-mix(in srgb,CanvasText 8%,transparent)}" +
+      ".account-reset-tab{border:0;border-radius:8px;padding:9px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;opacity:.75}" +
+      ".account-reset-tab[aria-selected=\"true\"]{background:Canvas;opacity:1;box-shadow:0 1px 4px #0002}" +
+      ".account-reset-form{display:grid;gap:12px}" +
+      ".account-reset-form label{display:grid;gap:6px;font:inherit;font-size:13px;font-weight:600}" +
+      ".account-reset-form input,.account-reset-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit;font-weight:400}" +
+      ".account-reset-form textarea{min-height:70px;resize:vertical}" +
+      ".account-reset-code-input{font-family:var(--mono),monospace!important;letter-spacing:.08em;text-transform:uppercase}" +
+      ".account-reset-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}" +
+      ".account-reset-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}" +
+      ".account-reset-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}" +
+      ".account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}" +
+      "#account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}" +
       ".nav-wrap{position:relative}" +
       ".menu{cursor:pointer;border-radius:8px;transition:background .2s ease}" +
       ".menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}" +
@@ -413,7 +430,21 @@
       pwSuccess: "密碼已更新，其他登入工作階段已登出。",
       pwInvalidOld: "舊密碼不正確。",
       pwSignedOut: "請先登入。",
-      pwError: "暫時無法更改密碼，請稍後再試。"
+      pwError: "暫時無法更改密碼，請稍後再試。",
+      resetTitle: "忘記密碼／重設密碼",
+      resetDesc: "ChatDOG 無需電郵。你可以提交重設申請俾管理員審批，取得一次性重設碼後即可自行設定新密碼。",
+      resetTabRequest: "提交重設申請",
+      resetTabRedeem: "我有重設碼",
+      resetNoteLabel: "身份核實備註（選填）",
+      resetNotePlaceholder: "例如你嘅名字、WhatsApp 或聯絡方法，方便管理員確認身份",
+      resetSubmitReq: "送出申請俾管理員",
+      resetSending: "處理中…",
+      resetReqSent: "已送出重設密碼申請！請聯絡管理員核實身份並領取 30 分鐘一次性重設碼。",
+      resetCodeLabel: "一次性重設碼",
+      resetCodePlaceholder: "例如 ABCD-EFGH-2345",
+      resetApplyBtn: "重設密碼並登入",
+      resetInvalidCode: "用戶名或一次性重設碼無效／已過期。",
+      resetClose: "關閉"
     },
     "zh-Hans": {
       language: "语言",
@@ -508,7 +539,21 @@
       pwSuccess: "密码已更新，其他登录会话已退出。",
       pwInvalidOld: "当前密码不正确。",
       pwSignedOut: "请先登录。",
-      pwError: "暂时无法修改密码，请稍后再试。"
+      pwError: "暂时无法修改密码，请稍后再试。",
+      resetTitle: "忘记密码／重置密码",
+      resetDesc: "ChatDOG 无需邮箱。你可以向管理员提交重置申请，获取一次性重置码后即可自行设置新密码。",
+      resetTabRequest: "提交重置申请",
+      resetTabRedeem: "我有重置码",
+      resetNoteLabel: "身份核实备注（选填）",
+      resetNotePlaceholder: "例如你的名字或联系方式，方便管理员确认身份",
+      resetSubmitReq: "提交申请给管理员",
+      resetSending: "处理中…",
+      resetReqSent: "已提交重置密码申请！请联系管理员核实身份并领取 30 分钟一次性重置码。",
+      resetCodeLabel: "一次性重置码",
+      resetCodePlaceholder: "例如 ABCD-EFGH-2345",
+      resetApplyBtn: "重置密码并登录",
+      resetInvalidCode: "用户名或一次性重置码无效／已过期。",
+      resetClose: "关闭"
     },
     en: {
       language: "Language",
@@ -603,7 +648,21 @@
       pwSuccess: "Password updated. Other sessions have been signed out.",
       pwInvalidOld: "The current password is incorrect.",
       pwSignedOut: "Please sign in first.",
-      pwError: "Password could not be changed. Please try again later."
+      pwError: "Password could not be changed. Please try again later.",
+      resetTitle: "Forgot / Reset password",
+      resetDesc: "ChatDOG doesn't use email. Submit a reset request to an administrator, then use the one-time 30-minute reset code to choose a new password.",
+      resetTabRequest: "Request reset",
+      resetTabRedeem: "I have a code",
+      resetNoteLabel: "Verification note (optional)",
+      resetNotePlaceholder: "Your name or how the admin can verify your identity",
+      resetSubmitReq: "Send request to admin",
+      resetSending: "Processing…",
+      resetReqSent: "Reset request submitted! Contact an administrator to verify your identity and receive a 30-minute one-time reset code.",
+      resetCodeLabel: "One-time reset code",
+      resetCodePlaceholder: "e.g. ABCD-EFGH-2345",
+      resetApplyBtn: "Reset password & sign in",
+      resetInvalidCode: "Invalid or expired username or reset code.",
+      resetClose: "Close"
     },
     ja: {
       language: "言語",
@@ -698,7 +757,21 @@
       pwSuccess: "パスワードを更新しました。他のセッションからログアウトしました。",
       pwInvalidOld: "現在のパスワードが正しくありません。",
       pwSignedOut: "先にログインしてください。",
-      pwError: "パスワードを変更できませんでした。後でもう一度お試しください。"
+      pwError: "パスワードを変更できませんでした。後でもう一度お試しください。",
+      resetTitle: "パスワードの再設定",
+      resetDesc: "ChatDOG はメール不要です。管理者に再設定を申請し、30分間有効なワンタイムコードを受け取って新しいパスワードを設定してください。",
+      resetTabRequest: "再設定を申請",
+      resetTabRedeem: "コードを入力",
+      resetNoteLabel: "本人確認メモ（任意）",
+      resetNotePlaceholder: "お名前や連絡先など、管理者が本人確認できる情報",
+      resetSubmitReq: "管理者に申請を送信",
+      resetSending: "処理中…",
+      resetReqSent: "申請を送信しました！管理者に本人確認の上、30分間有効なワンタイムコードを受け取ってください。",
+      resetCodeLabel: "ワンタイム再設定コード",
+      resetCodePlaceholder: "例: ABCD-EFGH-2345",
+      resetApplyBtn: "パスワードを再設定してログイン",
+      resetInvalidCode: "ユーザー名または再設定コードが無効か期限切れです。",
+      resetClose: "閉じる"
     }
   };
 
@@ -954,6 +1027,130 @@
   document.body.append(securityDialog);
 
   // =========================================================================
+  // 5b. Admin-Assisted Forgot / Reset Password Dialog
+  // =========================================================================
+  const resetDialog = document.createElement("dialog");
+  resetDialog.id = "account-reset-dialog";
+  resetDialog.setAttribute("aria-labelledby", "account-reset-title");
+
+  const resetTitle = document.createElement("h2");
+  resetTitle.id = "account-reset-title";
+
+  const resetDesc = document.createElement("p");
+  resetDesc.className = "account-reset-desc";
+
+  const resetTabBar = document.createElement("div");
+  resetTabBar.className = "account-reset-tabs";
+  resetTabBar.setAttribute("role", "tablist");
+  const resetTabReq = document.createElement("button");
+  resetTabReq.type = "button";
+  resetTabReq.className = "account-reset-tab";
+  resetTabReq.setAttribute("role", "tab");
+  resetTabReq.setAttribute("aria-selected", "true");
+  const resetTabRedeem = document.createElement("button");
+  resetTabRedeem.type = "button";
+  resetTabRedeem.className = "account-reset-tab";
+  resetTabRedeem.setAttribute("role", "tab");
+  resetTabRedeem.setAttribute("aria-selected", "false");
+  resetTabBar.append(resetTabReq, resetTabRedeem);
+
+  // Tab 1: Submit reset request to Admin
+  const resetReqForm = document.createElement("form");
+  resetReqForm.className = "account-reset-form";
+  resetReqForm.id = "account-reset-request-form";
+
+  const resetReqUserLabel = document.createElement("label");
+  const resetReqUserCaption = document.createElement("span");
+  const resetReqUserInput = document.createElement("input");
+  resetReqUserInput.type = "text";
+  resetReqUserInput.autocomplete = "username";
+  resetReqUserInput.minLength = 3;
+  resetReqUserInput.maxLength = 24;
+  resetReqUserInput.required = true;
+  resetReqUserLabel.append(resetReqUserCaption, resetReqUserInput);
+
+  const resetNoteLabel = document.createElement("label");
+  const resetNoteCaption = document.createElement("span");
+  const resetNoteInput = document.createElement("textarea");
+  resetNoteInput.maxLength = 200;
+  resetNoteLabel.append(resetNoteCaption, resetNoteInput);
+
+  const resetReqActions = document.createElement("div");
+  resetReqActions.className = "account-reset-actions";
+  const resetReqClose = document.createElement("button");
+  resetReqClose.type = "button";
+  const resetReqSubmit = document.createElement("button");
+  resetReqSubmit.type = "submit";
+  resetReqActions.append(resetReqClose, resetReqSubmit);
+  resetReqForm.append(resetReqUserLabel, resetNoteLabel, resetReqActions);
+
+  // Tab 2: Redeem admin-issued one-time code
+  const resetRedeemForm = document.createElement("form");
+  resetRedeemForm.className = "account-reset-form";
+  resetRedeemForm.id = "account-reset-redeem-form";
+  resetRedeemForm.hidden = true;
+
+  const resetRedeemUserLabel = document.createElement("label");
+  const resetRedeemUserCaption = document.createElement("span");
+  const resetRedeemUserInput = document.createElement("input");
+  resetRedeemUserInput.type = "text";
+  resetRedeemUserInput.autocomplete = "username";
+  resetRedeemUserInput.minLength = 3;
+  resetRedeemUserInput.maxLength = 24;
+  resetRedeemUserInput.required = true;
+  resetRedeemUserLabel.append(resetRedeemUserCaption, resetRedeemUserInput);
+
+  const resetCodeLabel = document.createElement("label");
+  const resetCodeCaption = document.createElement("span");
+  const resetCodeInput = document.createElement("input");
+  resetCodeInput.type = "text";
+  resetCodeInput.autocomplete = "one-time-code";
+  resetCodeInput.className = "account-reset-code-input";
+  resetCodeInput.maxLength = 24;
+  resetCodeInput.required = true;
+  resetCodeLabel.append(resetCodeCaption, resetCodeInput);
+
+  const resetNewPw = makePwField("account-reset-new-password", "new-password", 8);
+  const resetConfirmPw = makePwField("account-reset-confirm-password", "new-password", 8);
+
+  const resetRedeemActions = document.createElement("div");
+  resetRedeemActions.className = "account-reset-actions";
+  const resetRedeemClose = document.createElement("button");
+  resetRedeemClose.type = "button";
+  const resetRedeemSubmit = document.createElement("button");
+  resetRedeemSubmit.type = "submit";
+  resetRedeemActions.append(resetRedeemClose, resetRedeemSubmit);
+  resetRedeemForm.append(
+    resetRedeemUserLabel,
+    resetCodeLabel,
+    resetNewPw.label,
+    resetConfirmPw.label,
+    resetRedeemActions
+  );
+
+  const resetStatus = document.createElement("p");
+  resetStatus.id = "account-reset-status";
+  resetStatus.setAttribute("role", "status");
+  resetStatus.setAttribute("aria-live", "polite");
+
+  resetDialog.append(resetTitle, resetDesc, resetTabBar, resetReqForm, resetRedeemForm, resetStatus);
+  document.body.append(resetDialog);
+
+  function setResetTab(tab) {
+    const isRedeem = tab === "redeem";
+    resetTabReq.setAttribute("aria-selected", String(!isRedeem));
+    resetTabRedeem.setAttribute("aria-selected", String(isRedeem));
+    resetReqForm.hidden = isRedeem;
+    resetRedeemForm.hidden = !isRedeem;
+    resetStatus.textContent = "";
+    if (isRedeem && resetReqUserInput.value.trim() && !resetRedeemUserInput.value.trim()) {
+      resetRedeemUserInput.value = resetReqUserInput.value.trim();
+    } else if (!isRedeem && resetRedeemUserInput.value.trim() && !resetReqUserInput.value.trim()) {
+      resetReqUserInput.value = resetRedeemUserInput.value.trim();
+    }
+  }
+
+  // =========================================================================
   // 6. API Helper
   // =========================================================================
   async function apiRequest(path, options = {}) {
@@ -988,6 +1185,7 @@
       invalid_username: t("errInvalidUsername"),
       invalid_password: t("errInvalidPassword"),
       password_mismatch: t("errPasswordMismatch"),
+      invalid_reset_code: t("resetInvalidCode"),
       rate_limited: t("errRateLimited")
     };
     return map[code] || fallback || t("errGeneric");
@@ -1295,6 +1493,26 @@
     secConfirm.caption.textContent = t("pwConfirm");
     secCancel.textContent = t("pwCancel");
     secSave.textContent = t("pwSave");
+
+    // Forgot / Reset password dialog labels
+    resetTitle.textContent = t("resetTitle");
+    resetDesc.textContent = t("resetDesc");
+    resetTabReq.textContent = t("resetTabRequest");
+    resetTabRedeem.textContent = t("resetTabRedeem");
+    resetReqUserCaption.textContent = t("username");
+    resetReqUserInput.placeholder = t("usernamePlaceholder");
+    resetNoteCaption.textContent = t("resetNoteLabel");
+    resetNoteInput.placeholder = t("resetNotePlaceholder");
+    resetReqClose.textContent = t("resetClose");
+    if (!resetReqSubmit.disabled) resetReqSubmit.textContent = t("resetSubmitReq");
+    resetRedeemUserCaption.textContent = t("username");
+    resetRedeemUserInput.placeholder = t("usernamePlaceholder");
+    resetCodeCaption.textContent = t("resetCodeLabel");
+    resetCodeInput.placeholder = t("resetCodePlaceholder");
+    resetNewPw.caption.textContent = t("pwNext");
+    resetConfirmPw.caption.textContent = t("pwConfirm");
+    resetRedeemClose.textContent = t("resetClose");
+    if (!resetRedeemSubmit.disabled) resetRedeemSubmit.textContent = t("resetApplyBtn");
   }
 
   function applyAllTranslations() {
@@ -1827,7 +2045,7 @@
 
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      if (!overlay.hidden) closeAuthOverlay();
+      if (!overlay.hidden && !resetDialog.open) closeAuthOverlay();
       else if (workspace.classList.contains("sidebar-open")) closeDrawer(true);
     }
   });
@@ -1846,9 +2064,94 @@
   usernameInput?.addEventListener("input", updateAdminFieldVisibility);
 
   forgotBtn?.addEventListener("click", () => {
-    if (!forgotHelp) return;
-    forgotHelp.hidden = !forgotHelp.hidden;
-    forgotBtn.setAttribute("aria-expanded", String(!forgotHelp.hidden));
+    resetReqForm.reset();
+    resetRedeemForm.reset();
+    const typedUsername = (usernameInput?.value || "").trim();
+    if (typedUsername) {
+      resetReqUserInput.value = typedUsername;
+      resetRedeemUserInput.value = typedUsername;
+    }
+    setResetTab("request");
+    resetDialog.showModal();
+    resetReqUserInput.focus();
+  });
+
+  resetTabReq.addEventListener("click", () => setResetTab("request"));
+  resetTabRedeem.addEventListener("click", () => setResetTab("redeem"));
+  resetReqClose.addEventListener("click", () => resetDialog.close());
+  resetRedeemClose.addEventListener("click", () => resetDialog.close());
+
+  resetReqForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    resetStatus.textContent = "";
+    const uname = resetReqUserInput.value.trim();
+    if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {
+      resetStatus.textContent = t("errInvalidUsername");
+      return;
+    }
+    resetReqSubmit.disabled = true;
+    resetReqSubmit.textContent = t("resetSending");
+    try {
+      await apiRequest("/api/auth/reset-requests", {
+        method: "POST",
+        body: JSON.stringify({ username: uname, note: resetNoteInput.value.trim() })
+      });
+      resetNoteInput.value = "";
+      resetRedeemUserInput.value = uname;
+      resetStatus.textContent = t("resetReqSent");
+    } catch (error) {
+      resetStatus.textContent = error?.message || t("errGeneric");
+    } finally {
+      resetReqSubmit.disabled = false;
+      resetReqSubmit.textContent = t("resetSubmitReq");
+    }
+  });
+
+  resetRedeemForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    resetStatus.textContent = "";
+    const uname = resetRedeemUserInput.value.trim();
+    const code = resetCodeInput.value.trim();
+    const nextPw = resetNewPw.input.value;
+    const confirmPw = resetConfirmPw.input.value;
+    if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {
+      resetStatus.textContent = t("errInvalidUsername");
+      return;
+    }
+    if (!code) {
+      resetStatus.textContent = t("resetInvalidCode");
+      return;
+    }
+    if ([...nextPw].length < 8 || nextPw.length > 1024) {
+      resetStatus.textContent = t("errInvalidPassword");
+      return;
+    }
+    if (nextPw !== confirmPw) {
+      resetStatus.textContent = t("errPasswordMismatch");
+      return;
+    }
+    resetRedeemSubmit.disabled = true;
+    resetRedeemSubmit.textContent = t("resetSending");
+    try {
+      const result = await apiRequest("/api/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify({
+          username: uname,
+          resetCode: code,
+          newPassword: nextPw,
+          confirmPassword: confirmPw
+        })
+      });
+      resetRedeemForm.reset();
+      resetDialog.close();
+      await migrateLegacyHistoryIfAny(result.user);
+      activateWorkspace(result.user);
+    } catch (error) {
+      resetStatus.textContent = error?.message || t("resetInvalidCode");
+    } finally {
+      resetRedeemSubmit.disabled = false;
+      resetRedeemSubmit.textContent = t("resetApplyBtn");
+    }
   });
 
   authForm.addEventListener("submit", async event => {

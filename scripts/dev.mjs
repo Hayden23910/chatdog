@@ -8,7 +8,13 @@ const ROOT = process.cwd();
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "127.0.0.1";
 const PUBLIC_DIR = path.join(ROOT, "public");
-const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, "migrations", "0001_schema.sql"), "utf8");
+const MIGRATIONS_DIR = path.join(ROOT, "migrations");
+const SCHEMA_SQL = fs
+  .readdirSync(MIGRATIONS_DIR)
+  .filter(name => name.endsWith(".sql"))
+  .sort()
+  .map(name => fs.readFileSync(path.join(MIGRATIONS_DIR, name), "utf8"))
+  .join("\n\n");
 
 function loadDevVars() {
   const vars = {};

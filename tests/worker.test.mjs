@@ -10,7 +10,13 @@ import { toBase64, toBase64Url } from "../src/crypto.js";
 import quickEditWorker from "../dist/quick-edit-worker.js";
 
 const ROOT = process.cwd();
-const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, "migrations", "0001_schema.sql"), "utf8");
+const MIGRATIONS_DIR = path.join(ROOT, "migrations");
+const SCHEMA_SQL = fs
+  .readdirSync(MIGRATIONS_DIR)
+  .filter(name => name.endsWith(".sql"))
+  .sort()
+  .map(name => fs.readFileSync(path.join(MIGRATIONS_DIR, name), "utf8"))
+  .join("\n\n");
 const PUBLIC_INDEX_HTML = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
 const PUBLIC_APP_JS = fs.readFileSync(path.join(ROOT, "public", "app.js"), "utf8");
 
@@ -526,4 +532,223 @@ test("Quick Edit bundle compatibility: strips legacy inline script, serves fixed
   assert.match(rootHtml, /data-chatdog-version="2"/);
   assert.doesNotMatch(rootHtml, /LOCAL BROWSER DEMO/);
   assert.doesNotMatch(rootHtml, /本機示範/);
+});
+
+test("Admin-assisted password reset: anti-enumeration, approval code, single-use, session revocation, direct issue & brute-force lock", async () => {
+  const env = makeEnv();
+
+  // Register admin + member
+  const adminReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword1!", adminCode: "super-secret-admin-pass" }
+    }),
+    env
+  );
+  const adminCookie = extractCookie(adminReg);
+
+  const memberReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "ForgotMember", password: "OldMemberPass1!" }
+    }),
+    env
+  );
+  const memberData = await memberReg.json();
+  const oldMemberCookie = extractCookie(memberReg);
+
+  // Anti-enumeration: nonexistent user & admin return identical 200 OK without creating rows
+  const fakeReq = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "GhostUser99", note: "not real" },
+      ip: "203.0.113.21"
+    }),
+    env
+  );
+  assert.equal(fakeReq.status, 200);
+
+  const adminTargetReq = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "Hayden", note: "try resetting admin" },
+      ip: "203.0.113.22"
+    }),
+    env
+  );
+  assert.equal(adminTargetReq.status, 200);
+
+  // Legitimate member submits reset request with verification note
+  const memberReq = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "ForgotMember", note: "Hi Hayden, it's Ken (WhatsApp 9123)" },
+      ip: "203.0.113.23"
+    }),
+    env
+  );
+  assert.equal(memberReq.status, 200);
+
+  // Non-admin blocked from viewing reset requests
+  const memberListBlocked = await handleFetch(makeReq("/api/admin/reset-requests", { cookie: oldMemberCookie }), env);
+  assert.equal(memberListBlocked.status, 403);
+
+  // Admin sees ONLY the legitimate member request (not GhostUser99 or Hayden)
+  const listRes = await handleFetch(makeReq("/api/admin/reset-requests", { cookie: adminCookie }), env);
+  assert.equal(listRes.status, 200);
+  const listData = await listRes.json();
+  assert.equal(listData.requests.length, 1);
+  assert.equal(listData.requests[0].username, "ForgotMember");
+  assert.equal(listData.requests[0].status, "pending");
+  assert.match(listData.requests[0].note, /Ken/);
+  const reqId = listData.requests[0].id;
+
+  // Admin approves request -> receives 12-char formatted one-time code, DB stores only hash
+  const approveRes = await handleFetch(
+    makeReq(`/api/admin/reset-requests/${reqId}/approve`, { method: "POST", cookie: adminCookie, body: {} }),
+    env
+  );
+  assert.equal(approveRes.status, 200);
+  const approved = await approveRes.json();
+  assert.match(approved.resetCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  const dbRow = await env.DB.prepare("SELECT code_hash, status FROM password_reset_requests WHERE id = ?").bind(reqId).first();
+  assert.equal(dbRow.status, "approved");
+  assert.notEqual(dbRow.code_hash, approved.resetCode);
+
+  // Wrong code rejected with 401
+  const wrongCodeRes = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "ForgotMember",
+        resetCode: "AAAA-BBBB-CCCC",
+        newPassword: "NewMemberPass2!",
+        confirmPassword: "NewMemberPass2!"
+      },
+      ip: "203.0.113.24"
+    }),
+    env
+  );
+  assert.equal(wrongCodeRes.status, 401);
+
+  // Valid code (lowercase without dashes) succeeds, revokes old session, sets new password & logs in
+  const redeemRes = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "forgotmember",
+        resetCode: approved.resetCode.toLowerCase().replaceAll("-", ""),
+        newPassword: "NewMemberPass2!",
+        confirmPassword: "NewMemberPass2!"
+      },
+      ip: "203.0.113.25"
+    }),
+    env
+  );
+  assert.equal(redeemRes.status, 200);
+  const newMemberCookie = extractCookie(redeemRes);
+  assert.ok(newMemberCookie);
+  assert.notEqual(newMemberCookie, oldMemberCookie);
+
+  // Old session is revoked; new session is active
+  assert.equal((await handleFetch(makeReq("/api/auth/me", { cookie: oldMemberCookie }), env)).status, 401);
+  assert.equal((await handleFetch(makeReq("/api/auth/me", { cookie: newMemberCookie }), env)).status, 200);
+
+  // Code cannot be reused (single-use)
+  const reuseRes = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "ForgotMember",
+        resetCode: approved.resetCode,
+        newPassword: "AnotherPassword3!",
+        confirmPassword: "AnotherPassword3!"
+      },
+      ip: "203.0.113.26"
+    }),
+    env
+  );
+  assert.equal(reuseRes.status, 401);
+
+  // Old password fails, new password works
+  assert.equal(
+    (await handleFetch(makeReq("/api/auth/login", { method: "POST", body: { username: "ForgotMember", password: "OldMemberPass1!" } }), env)).status,
+    401
+  );
+  assert.equal(
+    (await handleFetch(makeReq("/api/auth/login", { method: "POST", body: { username: "ForgotMember", password: "NewMemberPass2!" } }), env)).status,
+    200
+  );
+
+  // Admin can directly issue reset code for active member, and revoke it via reject
+  const directRes = await handleFetch(
+    makeReq(`/api/admin/users/${memberData.user.id}/reset-code`, { method: "POST", cookie: adminCookie, body: {} }),
+    env
+  );
+  assert.equal(directRes.status, 200);
+  const directData = await directRes.json();
+  assert.match(directData.resetCode, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+  const revokeRes = await handleFetch(
+    makeReq(`/api/admin/reset-requests/${directData.id}/reject`, { method: "POST", cookie: adminCookie, body: {} }),
+    env
+  );
+  assert.equal(revokeRes.status, 200);
+
+  // Revoked code fails immediately
+  const revokedAttempt = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "ForgotMember",
+        resetCode: directData.resetCode,
+        newPassword: "ShouldFailPass4!",
+        confirmPassword: "ShouldFailPass4!"
+      },
+      ip: "203.0.113.27"
+    }),
+    env
+  );
+  assert.equal(revokedAttempt.status, 401);
+
+  // Direct reset code lock after 5 wrong guesses
+  const direct2 = await (
+    await handleFetch(
+      makeReq(`/api/admin/users/${memberData.user.id}/reset-code`, { method: "POST", cookie: adminCookie, body: {} }),
+      env
+    )
+  ).json();
+
+  for (let i = 0; i < 5; i += 1) {
+    const failTry = await handleFetch(
+      makeReq("/api/auth/reset-password", {
+        method: "POST",
+        body: {
+          username: "ForgotMember",
+          resetCode: "ZZZZ-ZZZZ-ZZZZ",
+          newPassword: "GuessPassword5!",
+          confirmPassword: "GuessPassword5!"
+        },
+        ip: `203.0.113.${30 + i}`
+      }),
+      env
+    );
+    assert.equal(failTry.status, 401);
+  }
+
+  // Even the real code is now locked/expired after 5 failed attempts
+  const lockedTry = await handleFetch(
+    makeReq("/api/auth/reset-password", {
+      method: "POST",
+      body: {
+        username: "ForgotMember",
+        resetCode: direct2.resetCode,
+        newPassword: "LockedOutPass6!",
+        confirmPassword: "LockedOutPass6!"
+      },
+      ip: "203.0.113.40"
+    }),
+    env
+  );
+  assert.equal(lockedTry.status, 401);
 });

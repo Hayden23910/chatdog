@@ -168,3 +168,25 @@ export async function deriveDummyLegacySaltBase64(secret, username) {
   );
   return toBase64(bytes.subarray(0, 16));
 }
+
+const RESET_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 chars (5 bits/char, no 0/O/1/I)
+
+export function generateResetCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  let raw = "";
+  for (let i = 0; i < 12; i += 1) {
+    raw += RESET_CODE_ALPHABET[bytes[i] & 31];
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+export function normalizeResetCode(value) {
+  return String(value ?? "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
+export async function hashResetCode(rawCode, requestId) {
+  return sha256Base64(`chatdog-reset-code:${requestId}:${normalizeResetCode(rawCode)}`);
+}
+
