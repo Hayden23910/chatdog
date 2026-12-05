@@ -24,9 +24,13 @@
       ".account-admin-link{display:block;margin:0 5px 8px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}" +
       ".account-admin-link:hover{background:#1b1e25}" +
       "@media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}" +
-      ".account-history-row{display:flex;align-items:center;gap:4px;width:100%;min-width:0}" +
-      ".account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0}" +
-      ".account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75}" +
+      ".account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}" +
+      ".account-main{grid-template-columns:minmax(0,1fr);z-index:1}" +
+      ".account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;-webkit-overflow-scrolling:touch}" +
+      ".account-history-row{display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto}" +
+      ".account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;touch-action:manipulation}" +
+      ".account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}" +
+      ".account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}" +
       ".account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}" +
       "@media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}" +
       ".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}" +
@@ -96,6 +100,33 @@
         output.closest(".reply")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       };
       qa(".prompt-card").forEach(btn => btn.addEventListener("click", () => respond(btn.dataset.prompt || "")));
+      const demoLinks = qa(".demo .side-link");
+      if (demoLinks.length >= 2) {
+        demoLinks[0].addEventListener("click", event => {
+          event.preventDefault();
+          demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 0));
+          if (output) {
+            output.textContent =
+              currentLanguage === "en"
+                ? "Good questions make great starting points. Tap a prompt above and let’s see where it takes us."
+                : currentLanguage === "ja"
+                  ? "いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。"
+                  : "好問題是很好的起點。點選上方提示，或者直接登入工作區開始真正對話。";
+          }
+        });
+        demoLinks[1].addEventListener("click", event => {
+          event.preventDefault();
+          demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 1));
+          if (output) {
+            output.textContent =
+              currentLanguage === "en"
+                ? "This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace."
+                : currentLanguage === "ja"
+                  ? "こちらはプレビューです。ログインするとワークスペースで保存済みの会話履歴を開けます。"
+                  : "這裡是首頁互動預覽；登入帳戶後即可在工作區左側「最近對話」查看及重開所有雲端紀錄。";
+          }
+        });
+      }
       composerForm.addEventListener("submit", event => {
         event.preventDefault();
         respond(field ? field.value : "");
@@ -972,8 +1003,8 @@
   let cachedConversations = [];
   let activeConversation = null; // { id, mode, title, messages: [{role, content, at}], createdAt, updatedAt }
   let pendingTurn = null; // { prompt, failed, errorText }
+  let activeSend = null; // { controller, mode, convId, isNew, prompt }
   let isSending = false;
-  let activeController = null;
   let forceShowAdminField = false;
   const modeDrafts = { chat: "", task: "" };
 
@@ -1225,7 +1256,7 @@
     workspace.classList.remove("sidebar-collapsed");
     if (narrowScreen.matches) workspace.classList.add("sidebar-open");
     syncSidebar();
-    sideToggle?.focus();
+    requestAnimationFrame(() => sideToggle?.focus({ preventScroll: true }));
   });
 
   sideToggle?.addEventListener("click", () => {
@@ -1235,6 +1266,8 @@
 
   sidebarBackdrop?.addEventListener("click", () => closeDrawer(true));
   narrowScreen.addEventListener("change", () => closeDrawer(false));
+  window.addEventListener("resize", syncSidebar);
+  window.addEventListener("pageshow", syncSidebar);
   syncSidebar();
 
   // =========================================================================
@@ -1439,7 +1472,7 @@
       const active = btn.dataset.chatMode === chatMode;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
-      btn.disabled = isSending;
+      btn.disabled = false;
     });
 
     setText("#account-mode-title", isTask ? t("taskModeName") : t("chatModeName"));
@@ -1631,24 +1664,37 @@
     return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
   }
 
+  function isViewingActiveSend() {
+    if (!activeSend || activeSend.mode !== chatMode) return false;
+    if (activeConversation) return String(activeConversation.id) === String(activeSend.convId);
+    return Boolean(activeSend.isNew);
+  }
+
   function setSendingState(sending) {
     isSending = sending;
     if (promptInput) promptInput.disabled = sending;
     if (sendBtn) sendBtn.disabled = sending;
-    if (newChatBtn) newChatBtn.disabled = sending;
-    qa("[data-chat-mode], .account-history-open, .account-history-delete", workspace).forEach(btn => {
-      btn.disabled = sending;
+    if (newChatBtn) newChatBtn.disabled = false;
+    qa("[data-chat-mode], .account-history-open", workspace).forEach(btn => {
+      btn.disabled = false;
+    });
+    qa(".account-history-delete", workspace).forEach(btn => {
+      btn.disabled = sending && Boolean(activeSend && btn.dataset.convId === String(activeSend.convId));
     });
   }
 
   function renderThread({ loading = false, animate = false, scrollToStart = false } = {}) {
     if (!threadSection) return;
-    const savedMessages = activeConversation?.messages || [];
-    const hasContent = savedMessages.length > 0 || Boolean(pendingTurn);
+    const savedMessages = Array.isArray(activeConversation?.messages) ? activeConversation.messages : [];
+    const showingActiveSend = isViewingActiveSend();
+    const effectivePending = showingActiveSend ? { prompt: activeSend.prompt, failed: false, errorText: "" } : pendingTurn;
+    const showLoading = Boolean(loading || showingActiveSend);
+    const hasContent = savedMessages.length > 0 || Boolean(effectivePending) || Boolean(activeConversation);
 
     // P0 FIX: explicitly toggle welcome home vs conversation thread!
     if (homeSection) homeSection.hidden = hasContent;
     threadSection.hidden = !hasContent;
+    workspace.classList.toggle("has-thread", hasContent);
     threadSection.replaceChildren();
 
     if (!hasContent) return;
@@ -1671,19 +1717,29 @@
       return div;
     };
 
+    if (!savedMessages.length && !effectivePending && activeConversation) {
+      const fallback = document.createElement("div");
+      fallback.className = "account-reply";
+      const p = document.createElement("p");
+      p.textContent = "（呢段對話暫時未有可顯示嘅訊息內容。）";
+      fallback.append(p);
+      threadSection.append(renderAssistantBubble(fallback, false));
+    }
+
     savedMessages.forEach((msg, index) => {
-      const isLast = !pendingTurn && index >= savedMessages.length - 2;
+      const isLast = !effectivePending && index >= savedMessages.length - 2;
       const withEnter = animate && isLast;
-      if (msg.role === "user") {
-        threadSection.append(renderUserBubble(msg.content, withEnter));
+      const content = typeof msg?.content === "string" ? msg.content : String(msg?.content ?? "");
+      if (msg?.role === "user") {
+        threadSection.append(renderUserBubble(content, withEnter));
       } else {
-        threadSection.append(renderAssistantBubble(renderMarkdownReply(msg.content), withEnter));
+        threadSection.append(renderAssistantBubble(renderMarkdownReply(content), withEnter));
       }
     });
 
-    if (pendingTurn) {
-      threadSection.append(renderUserBubble(pendingTurn.prompt, animate));
-      if (loading) {
+    if (effectivePending) {
+      threadSection.append(renderUserBubble(effectivePending.prompt, animate));
+      if (showLoading) {
         const thinking = document.createElement("span");
         thinking.className = "account-thinking";
         thinking.textContent = chatMode === "task" ? t("thinkingTask") : t("thinkingChat");
@@ -1693,8 +1749,8 @@
         dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
         thinking.append(dots);
         threadSection.append(renderAssistantBubble(thinking, animate));
-      } else if (pendingTurn.failed) {
-        const body = renderMarkdownReply(pendingTurn.errorText || t("errGeneric"));
+      } else if (effectivePending.failed) {
+        const body = renderMarkdownReply(effectivePending.errorText || t("errGeneric"));
         const retryBtn = document.createElement("button");
         retryBtn.type = "button";
         retryBtn.className = "account-retry";
@@ -1714,8 +1770,61 @@
     }
   }
 
+  function syncActiveHistorySelection() {
+    if (!historyList) return;
+    const activeId = activeConversation?.id ? String(activeConversation.id) : "";
+    qa(".account-history-open", historyList).forEach(btn => {
+      if (activeId && btn.dataset.convId === activeId) {
+        btn.setAttribute("aria-current", "true");
+      } else {
+        btn.removeAttribute("aria-current");
+      }
+    });
+  }
+
+  function openConversationById(convId) {
+    const item = cachedConversations.find(c => String(c.id) === String(convId));
+    if (!item) return;
+    activeConversation = {
+      ...item,
+      messages: Array.isArray(item.messages) ? item.messages.slice() : []
+    };
+    pendingTurn = null;
+    const viewingSend = isViewingActiveSend();
+    if (chatStatus) {
+      chatStatus.textContent = viewingSend
+        ? activeSend.mode === "task"
+          ? t("waitingTask")
+          : t("waitingChat")
+        : t("idleStatus");
+    }
+    renderThread({ loading: viewingSend, scrollToStart: true });
+    syncActiveHistorySelection();
+    closeDrawer(false);
+  }
+
+  async function deleteConversationById(convId, triggerBtn) {
+    if (activeSend && String(activeSend.convId) === String(convId)) return;
+    if (!window.confirm(t("deleteConfirm"))) return;
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      await apiRequest("/api/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
+      cachedConversations = cachedConversations.filter(c => String(c.id) !== String(convId));
+      if (activeConversation && String(activeConversation.id) === String(convId)) {
+        activeConversation = null;
+        pendingTurn = null;
+        renderThread();
+      }
+      renderHistoryList();
+    } catch (error) {
+      if (chatStatus) chatStatus.textContent = error.message;
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  }
+
   function renderHistoryList() {
     if (!historyList) return;
+    const prevScrollTop = historyList.scrollTop;
     const query = (searchInput?.value || "").trim().toLowerCase();
     historyList.replaceChildren();
 
@@ -1737,66 +1846,58 @@
       return;
     }
 
+    const fragment = document.createDocumentFragment();
     for (const item of filtered) {
+      const itemId = String(item.id);
       const row = document.createElement("div");
       row.className = "account-history-row";
 
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "account-history-open";
-      openBtn.disabled = isSending;
-      if (activeConversation?.id === item.id) {
+      openBtn.dataset.convId = itemId;
+      openBtn.disabled = false;
+      if (activeConversation && String(activeConversation.id) === itemId) {
         openBtn.setAttribute("aria-current", "true");
       }
       const label = document.createElement("span");
-      label.textContent = "◷　" + item.title;
+      label.textContent = "◷　" + (item.title || "對話記錄");
       const time = document.createElement("small");
       time.textContent = formatDate(item.updatedAt);
       openBtn.append(label, time);
-      openBtn.addEventListener("click", () => {
-        if (isSending) return;
-        activeConversation = {
-          ...item,
-          messages: Array.isArray(item.messages) ? item.messages.slice() : []
-        };
-        pendingTurn = null;
-        if (chatStatus) chatStatus.textContent = t("idleStatus");
-        renderThread({ scrollToStart: true });
-        renderHistoryList();
-        closeDrawer(false);
-      });
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "account-history-delete";
+      delBtn.dataset.convId = itemId;
       delBtn.textContent = "×";
-      delBtn.disabled = isSending;
+      delBtn.disabled = Boolean(activeSend && String(activeSend.convId) === itemId);
       delBtn.setAttribute("aria-label", t("deleteAria"));
       delBtn.title = t("deleteAria");
-      delBtn.addEventListener("click", async event => {
-        event.stopPropagation();
-        if (isSending) return;
-        if (!window.confirm(t("deleteConfirm"))) return;
-        delBtn.disabled = true;
-        try {
-          await apiRequest("/api/conversations/" + encodeURIComponent(item.id), { method: "DELETE" });
-          cachedConversations = cachedConversations.filter(c => c.id !== item.id);
-          if (activeConversation?.id === item.id) {
-            activeConversation = null;
-            pendingTurn = null;
-            renderThread();
-          }
-          renderHistoryList();
-        } catch (error) {
-          if (chatStatus) chatStatus.textContent = error.message;
-          delBtn.disabled = false;
-        }
-      });
 
       row.append(openBtn, delBtn);
-      historyList.append(row);
+      fragment.append(row);
     }
+    historyList.append(fragment);
+    historyList.scrollTop = prevScrollTop;
   }
+
+  historyList?.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const delBtn = target.closest(".account-history-delete");
+    if (delBtn && historyList.contains(delBtn)) {
+      event.stopPropagation();
+      const convId = delBtn.dataset.convId;
+      if (convId) deleteConversationById(convId, delBtn);
+      return;
+    }
+    const openBtn = target.closest(".account-history-open");
+    if (openBtn && historyList.contains(openBtn)) {
+      const convId = openBtn.dataset.convId;
+      if (convId) openConversationById(convId);
+    }
+  });
 
   async function refreshHistory() {
     if (!currentUser) return;
@@ -1815,22 +1916,28 @@
   }
 
   function startNewConversation() {
-    if (isSending) return;
     activeConversation = null;
     pendingTurn = null;
-    if (chatStatus) chatStatus.textContent = t("idleStatus");
-    renderThread();
-    renderHistoryList();
+    const viewingSend = isViewingActiveSend();
+    if (chatStatus) {
+      chatStatus.textContent = viewingSend
+        ? activeSend.mode === "task"
+          ? t("waitingTask")
+          : t("waitingChat")
+        : t("idleStatus");
+    }
+    renderThread({ loading: viewingSend });
+    syncActiveHistorySelection();
     if (promptInput) {
       promptInput.value = "";
       promptInput.style.height = "auto";
-      if (!matchMedia("(pointer: coarse)").matches) promptInput.focus();
+      if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) promptInput.focus();
     }
     closeDrawer(false);
   }
 
   function switchChatMode(nextMode) {
-    if (isSending || (nextMode !== "chat" && nextMode !== "task") || nextMode === chatMode) return;
+    if ((nextMode !== "chat" && nextMode !== "task") || nextMode === chatMode) return;
     if (promptInput) modeDrafts[chatMode] = promptInput.value;
     chatMode = nextMode;
     activeConversation = null;
@@ -1841,7 +1948,7 @@
       resizePrompt();
     }
     updateWorkspaceCopy();
-    renderThread();
+    renderThread({ loading: isViewingActiveSend() });
     closeDrawer(false);
     refreshHistory();
   }
@@ -1851,6 +1958,7 @@
     overlay.hidden = true;
     workspace.hidden = false;
     setBackgroundLock(true);
+    syncSidebar();
 
     const setText = (selector, value) => {
       const el = q(selector);
@@ -1888,10 +1996,10 @@
   // =========================================================================
   // 12. Chat Request Packing & Sending
   // =========================================================================
-  function buildChatPayloadMessages(promptText, mode) {
+  function buildChatPayloadMessages(promptText, mode, baseMessages = null) {
     const packed = [{ role: "user", content: promptText }];
     const encoder = new TextEncoder();
-    const history = (activeConversation?.messages || []).slice();
+    const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();
 
     // Walk backward in complete user+assistant pairs so history ALWAYS starts on a "user" turn
     for (let i = history.length - 1; i >= 1; i -= 1) {
@@ -1929,8 +2037,24 @@
     }
 
     const requestMode = chatMode;
+    const isNewConv = !activeConversation;
+    const baseConversation = activeConversation
+      ? {
+          ...activeConversation,
+          messages: Array.isArray(activeConversation.messages) ? activeConversation.messages.slice() : []
+        }
+      : null;
+    const targetConvId = baseConversation?.id || crypto.randomUUID();
+
     const controller = new AbortController();
-    activeController = controller;
+    const sendJob = {
+      controller,
+      mode: requestMode,
+      convId: targetConvId,
+      isNew: isNewConv,
+      prompt: text
+    };
+    activeSend = sendJob;
     const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
 
     if (!isRetry) {
@@ -1939,7 +2063,7 @@
       modeDrafts[requestMode] = "";
     }
 
-    pendingTurn = { prompt: text, failed: false, errorText: "" };
+    pendingTurn = null;
     setSendingState(true);
     if (chatStatus) {
       chatStatus.textContent = requestMode === "task" ? t("waitingTask") : t("waitingChat");
@@ -1947,75 +2071,91 @@
     renderThread({ loading: true, animate: true });
 
     try {
-      const payloadMessages = buildChatPayloadMessages(text, requestMode);
+      const payloadMessages = buildChatPayloadMessages(text, requestMode, baseConversation?.messages || []);
       const answer = await apiRequest("/api/chat", {
         method: "POST",
         body: JSON.stringify({ mode: requestMode, messages: payloadMessages }),
         signal: controller.signal
       });
 
-      if (activeController !== controller) return;
+      if (activeSend !== sendJob) return;
       if (typeof answer.reply !== "string" || !answer.reply.trim()) {
         throw new Error(t("errGeneric"));
       }
 
       const now = Date.now();
-      const existingMessages = activeConversation?.messages ? activeConversation.messages.slice() : [];
+      const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];
       const updatedMessages = existingMessages.concat([
         { role: "user", content: text, at: now },
         { role: "assistant", content: answer.reply.trim(), at: Date.now() }
       ]);
 
-      if (!activeConversation) {
-        activeConversation = {
-          id: crypto.randomUUID(),
-          mode: requestMode,
-          title: text.slice(0, 120),
-          messages: updatedMessages,
-          createdAt: now,
-          updatedAt: Date.now()
-        };
-      } else {
-        activeConversation.messages = updatedMessages;
-        activeConversation.updatedAt = Date.now();
-      }
+      const savedConversation = baseConversation
+        ? {
+            ...baseConversation,
+            messages: updatedMessages,
+            updatedAt: Date.now()
+          }
+        : {
+            id: targetConvId,
+            mode: requestMode,
+            title: text.slice(0, 120),
+            messages: updatedMessages,
+            createdAt: now,
+            updatedAt: Date.now()
+          };
 
-      pendingTurn = null;
-      renderThread({ animate: true });
+      const stillViewing = isViewingActiveSend();
+      activeSend = null;
+      if (stillViewing) {
+        activeConversation = {
+          ...savedConversation,
+          messages: savedConversation.messages.slice()
+        };
+        pendingTurn = null;
+        renderThread({ animate: true });
+      }
 
       try {
         await apiRequest("/api/conversations", {
           method: "POST",
-          body: JSON.stringify(activeConversation)
+          body: JSON.stringify(savedConversation)
         });
-        // Update local cache immediately and refresh list
-        cachedConversations = [
-          activeConversation,
-          ...cachedConversations.filter(c => c.id !== activeConversation.id)
-        ];
-        renderHistoryList();
+        if (requestMode === chatMode) {
+          cachedConversations = [
+            savedConversation,
+            ...cachedConversations.filter(c => String(c.id) !== String(savedConversation.id))
+          ];
+          renderHistoryList();
+        }
         if (chatStatus) chatStatus.textContent = t("idleStatus");
       } catch {
         // Keep AI reply visible even if cloud save transiently fails
         if (chatStatus) chatStatus.textContent = t("errSaveWarning");
       }
     } catch (error) {
-      if (activeController !== controller) return;
+      if (activeSend !== sendJob) return;
+      const stillViewing = isViewingActiveSend();
+      activeSend = null;
       const errorText =
         navigator.onLine === false
           ? t("errOffline")
           : error?.name === "AbortError"
             ? t("errGeneric")
             : error?.message || t("errGeneric");
-      pendingTurn = { prompt: text, failed: true, errorText };
-      renderThread({ animate: false });
-      if (chatStatus) chatStatus.textContent = t("retryStatus");
+      if (stillViewing) {
+        pendingTurn = { prompt: text, failed: true, errorText };
+        renderThread({ animate: false });
+        if (chatStatus) chatStatus.textContent = t("retryStatus");
+      }
     } finally {
       clearTimeout(timer);
-      if (activeController === controller) {
-        activeController = null;
+      if (activeSend === sendJob) {
+        activeSend = null;
+      }
+      if (!activeSend) {
         setSendingState(false);
-        if (!matchMedia("(pointer: coarse)").matches) {
+        if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) {
           promptInput.focus({ preventScroll: true });
         }
       }
@@ -2272,9 +2412,9 @@
 
   // Sign out (keeps background inert while login overlay stays open!)
   signoutBtn?.addEventListener("click", async () => {
-    if (activeController) {
-      activeController.abort();
-      activeController = null;
+    if (activeSend) {
+      activeSend.controller.abort();
+      activeSend = null;
       setSendingState(false);
     }
     await apiRequest("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});

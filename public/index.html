@@ -311,9 +311,13 @@
   .account-admin-link{display:block;margin:0 5px 8px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}
   .account-admin-link:hover{background:#1b1e25}
   @media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}
-  .account-history-row{display:flex;align-items:center;gap:4px;width:100%;min-width:0}
-  .account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0}
-  .account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75}
+  .account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}
+  .account-main{grid-template-columns:minmax(0,1fr);z-index:1}
+  .account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+  .account-history-row{display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto}
+  .account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;touch-action:manipulation}
+  .account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}
+  .account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}
   .account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}
   @media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}
   .account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -434,6 +438,6 @@
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js" defer></script>
+  <script src="/app.js?v=1.1.1" defer></script>
 </body>
 </html>

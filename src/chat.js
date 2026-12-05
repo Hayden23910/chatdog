@@ -15,8 +15,8 @@ export const MODELS = [
   "gemini-3.5-flash-lite"
 ];
 
-const RETRY_DELAYS_MS = [1000, 2000];
-const UPSTREAM_TIMEOUT_MS = 20000;
+const RETRY_DELAYS_MS = [800];
+const UPSTREAM_TIMEOUT_MS = 18000;
 export const MAX_CHAT_BODY_BYTES = 64 * 1024;
 export const MAX_MESSAGES = 20;
 export const MAX_USER_MESSAGE_CHARS = 800;
