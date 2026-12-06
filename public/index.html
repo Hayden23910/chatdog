@@ -359,6 +359,41 @@
   .account-reset-actions button[type="submit"]{background:#243c93;border-color:#243c93;color:#fff}
   .account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}
   #account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}
+  #account-delete-dialog{color-scheme:light dark;padding:0;border:0;background:transparent;color:#f3f4f4;width:min(92vw,430px);max-width:92vw;overflow:visible;opacity:0;transform:translateY(10px) scale(.96);transition:opacity .22s cubic-bezier(.22,1,.36,1),transform .24s cubic-bezier(.22,1,.36,1)}
+  #account-delete-dialog[open].is-open{opacity:1;transform:translateY(0) scale(1)}
+  #account-delete-dialog::backdrop{background:rgba(4,6,12,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);opacity:0;transition:opacity .22s ease}
+  #account-delete-dialog[open].is-open::backdrop{opacity:1}
+  .account-delete-card{position:relative;overflow:hidden;padding:24px;border-radius:22px;background:linear-gradient(165deg,#151925 0%,#0d1018 100%);border:1px solid rgba(248,113,113,.26);box-shadow:0 28px 80px rgba(0,0,0,.68),0 0 0 1px rgba(255,255,255,.05) inset;color:#f3f4f4}
+  .account-delete-card::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,rgba(248,113,113,.75),rgba(239,68,68,.9),transparent)}
+  .account-delete-head{display:flex;align-items:flex-start;gap:14px}
+  .account-delete-icon{width:44px;height:44px;border-radius:14px;flex:none;display:grid;place-items:center;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.3);color:#fca5a5}
+  .account-delete-titles{min-width:0;flex:1;padding-right:28px}
+  .account-delete-tag{font:600 10px var(--mono);letter-spacing:.1em;color:#fca5a5;text-transform:uppercase;margin:0 0 4px}
+  #account-delete-title{margin:0;font:700 19px/1.25 var(--display);letter-spacing:-.03em;color:#f7f8fa}
+  .account-delete-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#9ca3af;font-size:18px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}
+  .account-delete-close:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}
+  .account-delete-close:disabled{opacity:.45;cursor:not-allowed}
+  .account-delete-preview{margin:18px 0 14px;padding:14px 15px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);display:grid;gap:7px}
+  .account-delete-preview-top{display:flex;align-items:center;gap:8px}
+  .account-delete-mode-pill{font:600 11px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid transparent}
+  .account-delete-mode-pill[data-mode="chat"]{color:#a5b4fc;background:rgba(99,102,241,.16);border-color:rgba(129,140,248,.32)}
+  .account-delete-mode-pill[data-mode="task"]{color:#6ee7b7;background:rgba(16,185,129,.15);border-color:rgba(52,211,153,.32)}
+  .account-delete-meta{margin-left:auto;font:11px var(--mono);color:#8f98a8}
+  .account-delete-preview-title{font:600 14px/1.45 var(--sans);color:#eef0f4;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  #account-delete-desc{margin:0;font-size:13px;line-height:1.6;color:#a1a9b8}
+  #account-delete-error{min-height:0;margin:10px 0 0;font-size:12px;line-height:1.5;color:#fca5a5}
+  #account-delete-error:empty{display:none}
+  .account-delete-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+  .account-delete-actions button{min-height:42px;padding:10px 16px;border-radius:12px;font:600 13px var(--sans);cursor:pointer;transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease,opacity .16s ease}
+  .account-delete-cancel{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#e5e7eb}
+  .account-delete-cancel:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}
+  .account-delete-confirm{border:1px solid rgba(248,113,113,.45);background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;box-shadow:0 8px 22px rgba(220,38,38,.32)}
+  .account-delete-confirm:hover:not(:disabled){background:linear-gradient(135deg,#f87171,#dc2626);transform:translateY(-1px);box-shadow:0 12px 26px rgba(220,38,38,.4)}
+  .account-delete-confirm:active:not(:disabled){transform:scale(.98)}
+  .account-delete-close:focus-visible,.account-delete-actions button:focus-visible{outline:2px solid #fca5a5;outline-offset:2px}
+  .account-delete-actions button:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}
+  @media(max-width:480px){.account-delete-card{padding:20px 18px;border-radius:20px}.account-delete-actions{display:grid;grid-template-columns:1fr 1fr}}
+  @media(prefers-color-scheme:light){#account-delete-dialog::backdrop{background:rgba(18,28,20,.42)}.account-delete-card{background:linear-gradient(165deg,#ffffff 0%,#f8faf6 100%);border-color:#ecd2d2;box-shadow:0 24px 64px rgba(24,34,24,.18);color:#202820}.account-delete-icon{background:#fef2f2;border-color:#fecaca;color:#dc2626}.account-delete-tag{color:#b91c1c}#account-delete-title{color:#1b241c}.account-delete-close{border-color:#dde3da;background:#f3f6f0;color:#5c675d}.account-delete-close:hover:not(:disabled){background:#e6ece2;color:#202820}.account-delete-preview{background:#f3f6f0;border-color:#dfe6db}.account-delete-mode-pill[data-mode="chat"]{background:#e7ecfc;border-color:#c5d1f8;color:#2b449e}.account-delete-mode-pill[data-mode="task"]{background:#e1f5ee;border-color:#b4e4d3;color:#156d5d}.account-delete-meta{color:#6c776d}.account-delete-preview-title{color:#1f2a20}#account-delete-desc{color:#566357}#account-delete-error{color:#b91c1c}.account-delete-cancel{border-color:#d3dcd0;background:#eef2ea;color:#263228}.account-delete-cancel:hover:not(:disabled){background:#e3e9de}}
   .account-workspace{transition:grid-template-columns .3s cubic-bezier(.22,1,.36,1)}
   .account-workspace .account-sidebar{width:278px;min-width:278px;overflow-y:auto;overflow-x:hidden;visibility:visible;opacity:1;transform:translateX(0);transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}
   .account-workspace.sidebar-collapsed{grid-template-columns:0px minmax(0,1fr)}
@@ -412,7 +447,7 @@
     .nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}
   }
   @media(prefers-reduced-motion:reduce){
-    .account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}
+    #account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}
   }
 </style>
 </head>

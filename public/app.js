@@ -69,6 +69,41 @@
       ".account-reset-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}" +
       ".account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}" +
       "#account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}" +
+      "#account-delete-dialog{color-scheme:light dark;padding:0;border:0;background:transparent;color:#f3f4f4;width:min(92vw,430px);max-width:92vw;overflow:visible;opacity:0;transform:translateY(10px) scale(.96);transition:opacity .22s cubic-bezier(.22,1,.36,1),transform .24s cubic-bezier(.22,1,.36,1)}" +
+      "#account-delete-dialog[open].is-open{opacity:1;transform:translateY(0) scale(1)}" +
+      "#account-delete-dialog::backdrop{background:rgba(4,6,12,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);opacity:0;transition:opacity .22s ease}" +
+      "#account-delete-dialog[open].is-open::backdrop{opacity:1}" +
+      ".account-delete-card{position:relative;overflow:hidden;padding:24px;border-radius:22px;background:linear-gradient(165deg,#151925 0%,#0d1018 100%);border:1px solid rgba(248,113,113,.26);box-shadow:0 28px 80px rgba(0,0,0,.68),0 0 0 1px rgba(255,255,255,.05) inset;color:#f3f4f4}" +
+      ".account-delete-card::before{content:\"\";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,rgba(248,113,113,.75),rgba(239,68,68,.9),transparent)}" +
+      ".account-delete-head{display:flex;align-items:flex-start;gap:14px}" +
+      ".account-delete-icon{width:44px;height:44px;border-radius:14px;flex:none;display:grid;place-items:center;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.3);color:#fca5a5}" +
+      ".account-delete-titles{min-width:0;flex:1;padding-right:28px}" +
+      ".account-delete-tag{font:600 10px var(--mono);letter-spacing:.1em;color:#fca5a5;text-transform:uppercase;margin:0 0 4px}" +
+      "#account-delete-title{margin:0;font:700 19px/1.25 var(--display);letter-spacing:-.03em;color:#f7f8fa}" +
+      ".account-delete-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#9ca3af;font-size:18px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}" +
+      ".account-delete-close:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}" +
+      ".account-delete-close:disabled{opacity:.45;cursor:not-allowed}" +
+      ".account-delete-preview{margin:18px 0 14px;padding:14px 15px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);display:grid;gap:7px}" +
+      ".account-delete-preview-top{display:flex;align-items:center;gap:8px}" +
+      ".account-delete-mode-pill{font:600 11px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid transparent}" +
+      ".account-delete-mode-pill[data-mode=\"chat\"]{color:#a5b4fc;background:rgba(99,102,241,.16);border-color:rgba(129,140,248,.32)}" +
+      ".account-delete-mode-pill[data-mode=\"task\"]{color:#6ee7b7;background:rgba(16,185,129,.15);border-color:rgba(52,211,153,.32)}" +
+      ".account-delete-meta{margin-left:auto;font:11px var(--mono);color:#8f98a8}" +
+      ".account-delete-preview-title{font:600 14px/1.45 var(--sans);color:#eef0f4;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}" +
+      "#account-delete-desc{margin:0;font-size:13px;line-height:1.6;color:#a1a9b8}" +
+      "#account-delete-error{min-height:0;margin:10px 0 0;font-size:12px;line-height:1.5;color:#fca5a5}" +
+      "#account-delete-error:empty{display:none}" +
+      ".account-delete-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}" +
+      ".account-delete-actions button{min-height:42px;padding:10px 16px;border-radius:12px;font:600 13px var(--sans);cursor:pointer;transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease,opacity .16s ease}" +
+      ".account-delete-cancel{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#e5e7eb}" +
+      ".account-delete-cancel:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}" +
+      ".account-delete-confirm{border:1px solid rgba(248,113,113,.45);background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;box-shadow:0 8px 22px rgba(220,38,38,.32)}" +
+      ".account-delete-confirm:hover:not(:disabled){background:linear-gradient(135deg,#f87171,#dc2626);transform:translateY(-1px);box-shadow:0 12px 26px rgba(220,38,38,.4)}" +
+      ".account-delete-confirm:active:not(:disabled){transform:scale(.98)}" +
+      ".account-delete-close:focus-visible,.account-delete-actions button:focus-visible{outline:2px solid #fca5a5;outline-offset:2px}" +
+      ".account-delete-actions button:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}" +
+      "@media(max-width:480px){.account-delete-card{padding:20px 18px;border-radius:20px}.account-delete-actions{display:grid;grid-template-columns:1fr 1fr}}" +
+      "@media(prefers-color-scheme:light){#account-delete-dialog::backdrop{background:rgba(18,28,20,.42)}.account-delete-card{background:linear-gradient(165deg,#ffffff 0%,#f8faf6 100%);border-color:#ecd2d2;box-shadow:0 24px 64px rgba(24,34,24,.18);color:#202820}.account-delete-icon{background:#fef2f2;border-color:#fecaca;color:#dc2626}.account-delete-tag{color:#b91c1c}#account-delete-title{color:#1b241c}.account-delete-close{border-color:#dde3da;background:#f3f6f0;color:#5c675d}.account-delete-close:hover:not(:disabled){background:#e6ece2;color:#202820}.account-delete-preview{background:#f3f6f0;border-color:#dfe6db}.account-delete-mode-pill[data-mode=\"chat\"]{background:#e7ecfc;border-color:#c5d1f8;color:#2b449e}.account-delete-mode-pill[data-mode=\"task\"]{background:#e1f5ee;border-color:#b4e4d3;color:#156d5d}.account-delete-meta{color:#6c776d}.account-delete-preview-title{color:#1f2a20}#account-delete-desc{color:#566357}#account-delete-error{color:#b91c1c}.account-delete-cancel{border-color:#d3dcd0;background:#eef2ea;color:#263228}.account-delete-cancel:hover:not(:disabled){background:#e3e9de}}" +
       ".account-workspace{transition:grid-template-columns .3s cubic-bezier(.22,1,.36,1)}" +
       ".account-workspace .account-sidebar{width:278px;min-width:278px;overflow-y:auto;overflow-x:hidden;visibility:visible;opacity:1;transform:translateX(0);transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}" +
       ".account-workspace.sidebar-collapsed{grid-template-columns:0px minmax(0,1fr)}" +
@@ -91,7 +126,7 @@
       ".nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}" +
       "@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease .08s,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease 0s,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease}.nav-wrap .links>:nth-child(1){transition-delay:.10s}.nav-wrap .links>:nth-child(2){transition-delay:.08s}.nav-wrap .links>:nth-child(3){transition-delay:.06s}.nav-wrap .links>:nth-child(4){transition-delay:.04s}.nav-wrap .links>:nth-child(5){transition-delay:.02s}.nav-wrap .links>:nth-child(6){transition-delay:0s}.nav-wrap.open .links>*{opacity:1;transform:translateY(0);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}" +
       "@media(max-width:650px) and (prefers-color-scheme:dark){.nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}}" +
-      "@media(prefers-reduced-motion:reduce){.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}}";
+      "@media(prefers-reduced-motion:reduce){#account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}}";
     document.head.append(style);
   }
 
@@ -472,6 +507,12 @@
       retryStatus: "未收到回覆，可以再試一次。",
       deleteConfirm: "確定要永久刪除呢段對話嗎？",
       deleteAria: "刪除對話",
+      deleteTag: "永久刪除",
+      deleteTitle: "刪除呢段對話？",
+      deleteDesc: "刪除後將無法復原，對話記錄亦會同步從雲端永久移除。",
+      deleteConfirmBtn: "永久刪除",
+      deletingBtn: "刪除中…",
+      deleteMsgCount: "{n} 則訊息",
       pwTitle: "更改密碼",
       pwOld: "舊密碼",
       pwNext: "新密碼",
@@ -589,6 +630,12 @@
       retryStatus: "未收到回复，可以重试。",
       deleteConfirm: "确定要永久删除这段对话吗？",
       deleteAria: "删除对话",
+      deleteTag: "永久删除",
+      deleteTitle: "删除这段对话？",
+      deleteDesc: "删除后将无法恢复，对话记录也会同步从云端永久移除。",
+      deleteConfirmBtn: "永久删除",
+      deletingBtn: "删除中…",
+      deleteMsgCount: "{n} 条消息",
       pwTitle: "修改密码",
       pwOld: "当前密码",
       pwNext: "新密码",
@@ -706,6 +753,13 @@
       retryStatus: "No reply received. You can try again.",
       deleteConfirm: "Permanently delete this conversation?",
       deleteAria: "Delete conversation",
+      deleteTag: "PERMANENT DELETE",
+      deleteTitle: "Delete this conversation?",
+      deleteDesc: "This action cannot be undone. The conversation will be permanently removed from Cloudflare.",
+      deleteConfirmBtn: "Delete permanently",
+      deletingBtn: "Deleting…",
+      deleteMsgCount: "{n} messages",
+      deleteMsgOne: "1 message",
       pwTitle: "Change password",
       pwOld: "Current password",
       pwNext: "New password",
@@ -823,6 +877,12 @@
       retryStatus: "応答を受信できませんでした。再試行できます。",
       deleteConfirm: "この会話を完全に削除しますか？",
       deleteAria: "会話を削除",
+      deleteTag: "完全削除",
+      deleteTitle: "この会話を削除しますか？",
+      deleteDesc: "この操作は取り消せません。会話履歴はクラウドから完全に削除されます。",
+      deleteConfirmBtn: "完全に削除",
+      deletingBtn: "削除中…",
+      deleteMsgCount: "{n} 件のメッセージ",
       pwTitle: "パスワードを変更",
       pwOld: "現在のパスワード",
       pwNext: "新しいパスワード",
@@ -1065,6 +1125,11 @@
   let isResetSubmitting = false;
   let lastFocusedBeforeOverlay = null;
   let lastCompositionEndAt = 0;
+  let pendingDeleteConvId = null;
+  let pendingDeleteItem = null;
+  let isDeleteSubmitting = false;
+  let deleteDialogCloseTimer = null;
+  let lastFocusedBeforeDelete = null;
   const modeDrafts = { chat: "", task: "" };
 
   function getPendingKey(mode, convId, isNew) {
@@ -1269,6 +1334,99 @@
   }
 
   // =========================================================================
+  // 5c. Delete Conversation Confirmation Dialog
+  // =========================================================================
+  const deleteDialog = document.createElement("dialog");
+  deleteDialog.id = "account-delete-dialog";
+  deleteDialog.setAttribute("role", "alertdialog");
+  deleteDialog.setAttribute("aria-modal", "true");
+  deleteDialog.setAttribute("aria-labelledby", "account-delete-title");
+  deleteDialog.setAttribute("aria-describedby", "account-delete-desc");
+
+  const deleteCard = document.createElement("div");
+  deleteCard.className = "account-delete-card";
+
+  const deleteHead = document.createElement("div");
+  deleteHead.className = "account-delete-head";
+
+  const deleteIconWrap = document.createElement("div");
+  deleteIconWrap.className = "account-delete-icon";
+  const svgNs = "http://www.w3.org/2000/svg";
+  const trashSvg = document.createElementNS(svgNs, "svg");
+  trashSvg.setAttribute("width", "20");
+  trashSvg.setAttribute("height", "20");
+  trashSvg.setAttribute("viewBox", "0 0 24 24");
+  trashSvg.setAttribute("fill", "none");
+  trashSvg.setAttribute("stroke", "currentColor");
+  trashSvg.setAttribute("stroke-width", "1.9");
+  trashSvg.setAttribute("stroke-linecap", "round");
+  trashSvg.setAttribute("stroke-linejoin", "round");
+  trashSvg.setAttribute("aria-hidden", "true");
+  for (const d of [
+    "M3 6h18",
+    "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2",
+    "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6",
+    "M10 11v6",
+    "M14 11v6"
+  ]) {
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("d", d);
+    trashSvg.append(path);
+  }
+  deleteIconWrap.append(trashSvg);
+
+  const deleteTitles = document.createElement("div");
+  deleteTitles.className = "account-delete-titles";
+  const deleteTag = document.createElement("p");
+  deleteTag.className = "account-delete-tag";
+  const deleteTitle = document.createElement("h2");
+  deleteTitle.id = "account-delete-title";
+  deleteTitles.append(deleteTag, deleteTitle);
+
+  const deleteCloseBtn = document.createElement("button");
+  deleteCloseBtn.type = "button";
+  deleteCloseBtn.className = "account-delete-close";
+  deleteCloseBtn.textContent = "×";
+
+  deleteHead.append(deleteIconWrap, deleteTitles, deleteCloseBtn);
+
+  const deletePreview = document.createElement("div");
+  deletePreview.className = "account-delete-preview";
+  const deletePreviewTop = document.createElement("div");
+  deletePreviewTop.className = "account-delete-preview-top";
+  const deleteModePill = document.createElement("span");
+  deleteModePill.className = "account-delete-mode-pill";
+  deleteModePill.dataset.mode = "chat";
+  const deleteMeta = document.createElement("span");
+  deleteMeta.className = "account-delete-meta";
+  deletePreviewTop.append(deleteModePill, deleteMeta);
+  const deletePreviewTitle = document.createElement("div");
+  deletePreviewTitle.className = "account-delete-preview-title";
+  deletePreview.append(deletePreviewTop, deletePreviewTitle);
+
+  const deleteDesc = document.createElement("p");
+  deleteDesc.id = "account-delete-desc";
+
+  const deleteError = document.createElement("p");
+  deleteError.id = "account-delete-error";
+  deleteError.setAttribute("role", "alert");
+  deleteError.setAttribute("aria-live", "assertive");
+
+  const deleteActions = document.createElement("div");
+  deleteActions.className = "account-delete-actions";
+  const deleteCancelBtn = document.createElement("button");
+  deleteCancelBtn.type = "button";
+  deleteCancelBtn.className = "account-delete-cancel";
+  const deleteConfirmBtn = document.createElement("button");
+  deleteConfirmBtn.type = "button";
+  deleteConfirmBtn.className = "account-delete-confirm";
+  deleteActions.append(deleteCancelBtn, deleteConfirmBtn);
+
+  deleteCard.append(deleteHead, deletePreview, deleteDesc, deleteError, deleteActions);
+  deleteDialog.append(deleteCard);
+  document.body.append(deleteDialog);
+
+  // =========================================================================
   // 6. API Helper
   // =========================================================================
   function handleSessionExpired() {
@@ -1280,6 +1438,7 @@
     }
     if (securityDialog.open) securityDialog.close();
     if (resetDialog.open) resetDialog.close();
+    forceCloseDeleteDialog();
     currentUser = null;
     resetSessionWorkspaceState();
     closeDrawer(false);
@@ -1666,6 +1825,20 @@
     resetConfirmPw.caption.textContent = t("pwConfirm");
     resetRedeemClose.textContent = t("resetClose");
     if (!resetRedeemSubmit.disabled) resetRedeemSubmit.textContent = t("resetApplyBtn");
+
+    // Delete confirmation dialog labels
+    deleteTag.textContent = t("deleteTag");
+    deleteTitle.textContent = t("deleteTitle");
+    deleteDesc.textContent = t("deleteDesc");
+    deleteCloseBtn.setAttribute("aria-label", t("pwCancel"));
+    deleteCancelBtn.textContent = t("pwCancel");
+    deleteConfirmBtn.textContent = isDeleteSubmitting ? t("deletingBtn") : t("deleteConfirmBtn");
+    if (pendingDeleteItem) {
+      deleteModePill.textContent = pendingDeleteItem.mode === "task" ? t("taskModeName") : t("chatModeName");
+      const dateStr = formatDate(pendingDeleteItem.updatedAt);
+      const countText = formatDeleteMessageCount(pendingDeleteItem.msgCount);
+      deleteMeta.textContent = dateStr ? `${countText} · ${dateStr}` : countText;
+    }
   }
 
   function applyAllTranslations() {
@@ -1962,14 +2135,133 @@
     closeDrawer(false);
   }
 
-  async function deleteConversationById(convId) {
+  function formatDeleteMessageCount(count) {
+    const safeCount = Math.max(0, Number(count) || 0);
+    if (safeCount === 1 && currentLanguage === "en") return t("deleteMsgOne");
+    return t("deleteMsgCount").replace("{n}", String(safeCount));
+  }
+
+  function setDeleteDialogBusy(busy) {
+    isDeleteSubmitting = Boolean(busy);
+    deleteConfirmBtn.disabled = isDeleteSubmitting;
+    deleteCancelBtn.disabled = isDeleteSubmitting;
+    deleteCloseBtn.disabled = isDeleteSubmitting;
+    deleteConfirmBtn.textContent = isDeleteSubmitting ? t("deletingBtn") : t("deleteConfirmBtn");
+  }
+
+  function forceCloseDeleteDialog() {
+    if (deleteDialogCloseTimer) {
+      clearTimeout(deleteDialogCloseTimer);
+      deleteDialogCloseTimer = null;
+    }
+    deleteDialog.classList.remove("is-open");
+    pendingDeleteConvId = null;
+    pendingDeleteItem = null;
+    lastFocusedBeforeDelete = null;
+    setDeleteDialogBusy(false);
+    deleteError.textContent = "";
+    if (deleteDialog.open) deleteDialog.close();
+  }
+
+  function closeDeleteDialog({ restoreFocus = true, afterDelete = false } = {}) {
+    if (isDeleteSubmitting) return;
+    if (deleteDialogCloseTimer) {
+      clearTimeout(deleteDialogCloseTimer);
+      deleteDialogCloseTimer = null;
+    }
+    const prevFocus = lastFocusedBeforeDelete;
+    pendingDeleteConvId = null;
+    pendingDeleteItem = null;
+    lastFocusedBeforeDelete = null;
+    deleteDialog.classList.remove("is-open");
+
+    const finishClose = () => {
+      deleteDialogCloseTimer = null;
+      if (deleteDialog.open) deleteDialog.close();
+      deleteError.textContent = "";
+      if (restoreFocus) {
+        if (!afterDelete && prevFocus && document.contains(prevFocus) && !prevFocus.disabled) {
+          prevFocus.focus({ preventScroll: true });
+        } else if (afterDelete && currentUser && !workspace.hidden) {
+          const fallbackTarget =
+            newChatBtn && !sidebar?.inert
+              ? newChatBtn
+              : promptInput && !q(".account-main", workspace)?.inert && !promptInput.disabled
+                ? promptInput
+                : topToggle;
+          fallbackTarget?.focus?.({ preventScroll: true });
+        }
+      }
+    };
+
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || !deleteDialog.open) {
+      finishClose();
+    } else {
+      deleteDialogCloseTimer = setTimeout(finishClose, 220);
+    }
+  }
+
+  function openDeleteDialog(convId, triggerEl = null) {
     const idStr = String(convId);
+    if ((activeSend && String(activeSend.convId) === idStr) || deletingIds.has(idStr) || isDeleteSubmitting) return;
+    const item =
+      cachedConversations.find(c => String(c.id) === idStr) ||
+      (activeConversation && String(activeConversation.id) === idStr ? activeConversation : null);
+    if (!item) return;
+
+    if (deleteDialogCloseTimer) {
+      clearTimeout(deleteDialogCloseTimer);
+      deleteDialogCloseTimer = null;
+    }
+    if (deleteDialog.open) {
+      deleteDialog.classList.remove("is-open");
+      deleteDialog.close();
+    }
+
+    const itemMode = item.mode === "task" ? "task" : "chat";
+    const msgCount = Array.isArray(item.messages) ? item.messages.length : 0;
+    const dateStr = formatDate(item.updatedAt);
+    const titleText = item.title || t("historyFallback");
+
+    pendingDeleteConvId = idStr;
+    pendingDeleteItem = { title: titleText, mode: itemMode, msgCount, updatedAt: item.updatedAt };
+    lastFocusedBeforeDelete =
+      triggerEl instanceof HTMLElement
+        ? triggerEl
+        : document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+
+    deleteModePill.dataset.mode = itemMode;
+    deleteModePill.textContent = itemMode === "task" ? t("taskModeName") : t("chatModeName");
+    const countText = formatDeleteMessageCount(msgCount);
+    deleteMeta.textContent = dateStr ? `${countText} · ${dateStr}` : countText;
+    deletePreviewTitle.textContent = titleText;
+    deleteError.textContent = "";
+    setDeleteDialogBusy(false);
+
+    deleteDialog.classList.remove("is-open");
+    deleteDialog.showModal();
+    requestAnimationFrame(() => {
+      if (deleteDialog.open && pendingDeleteConvId === idStr) {
+        deleteDialog.classList.add("is-open");
+      }
+    });
+    deleteCancelBtn.focus({ preventScroll: true });
+  }
+
+  async function confirmDeleteConversation() {
+    if (!pendingDeleteConvId || isDeleteSubmitting || !currentUser) return;
+    const idStr = pendingDeleteConvId;
     if ((activeSend && String(activeSend.convId) === idStr) || deletingIds.has(idStr)) return;
-    if (!window.confirm(t("deleteConfirm"))) return;
+
+    deleteError.textContent = "";
+    setDeleteDialogBusy(true);
     deletingIds.add(idStr);
     renderHistoryList();
     try {
-      await apiRequest("/api/conversations/" + encodeURIComponent(convId), { method: "DELETE" });
+      await apiRequest("/api/conversations/" + encodeURIComponent(idStr), { method: "DELETE" });
       failedTurns.delete(getPendingKey("chat", idStr, false));
       failedTurns.delete(getPendingKey("task", idStr, false));
       cachedConversations = cachedConversations.filter(c => String(c.id) !== idStr);
@@ -1978,8 +2270,13 @@
         pendingTurn = null;
         renderThread();
       }
+      setDeleteDialogBusy(false);
+      closeDeleteDialog({ restoreFocus: true, afterDelete: true });
     } catch (error) {
-      if (chatStatus) chatStatus.textContent = error.message;
+      setDeleteDialogBusy(false);
+      if (currentUser) {
+        deleteError.textContent = error?.message || t("errGeneric");
+      }
     } finally {
       deletingIds.delete(idStr);
       if (currentUser) renderHistoryList();
@@ -2055,7 +2352,7 @@
     if (delBtn && historyList.contains(delBtn)) {
       event.stopPropagation();
       const convId = delBtn.dataset.convId;
-      if (convId) deleteConversationById(convId);
+      if (convId) openDeleteDialog(convId, delBtn);
       return;
     }
     const openBtn = target.closest(".account-history-open");
@@ -2369,6 +2666,7 @@
           !workspace.hidden &&
           !securityDialog.open &&
           !resetDialog.open &&
+          !deleteDialog.open &&
           !matchMedia("(pointer: coarse)").matches &&
           !promptInput.disabled
         ) {
@@ -2401,7 +2699,7 @@
 
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.defaultPrevented) {
-      if (securityDialog.open || resetDialog.open) return;
+      if (securityDialog.open || resetDialog.open || deleteDialog.open) return;
       if (!overlay.hidden) closeAuthOverlay();
       else if (workspace.classList.contains("sidebar-open")) closeDrawer(true);
     }
@@ -2413,6 +2711,17 @@
   resetDialog.addEventListener("cancel", event => {
     event.stopPropagation();
     if (isResetSubmitting) event.preventDefault();
+  });
+  deleteCancelBtn.addEventListener("click", () => closeDeleteDialog());
+  deleteCloseBtn.addEventListener("click", () => closeDeleteDialog());
+  deleteConfirmBtn.addEventListener("click", () => confirmDeleteConversation());
+  deleteDialog.addEventListener("click", event => {
+    if (event.target === deleteDialog && !isDeleteSubmitting) closeDeleteDialog();
+  });
+  deleteDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isDeleteSubmitting) closeDeleteDialog();
   });
 
   qa(".account-show", overlay).forEach(btn => {
@@ -2696,6 +3005,7 @@
         setSendingState(false);
       }
       await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => {});
+      forceCloseDeleteDialog();
       currentUser = null;
       resetSessionWorkspaceState();
       closeDrawer(false);

@@ -530,12 +530,15 @@ test("Quick Edit bundle compatibility: strips legacy inline script, serves fixed
   assert.match(appHtml, /\/api\/chatdog-cloud\.js/);
   assert.equal(appRes.headers.get("X-Frame-Options"), "DENY");
 
-  // Test embedded /api/chatdog-cloud.js contains P0 thread-visibility fix
+  // Test embedded /api/chatdog-cloud.js contains P0 thread-visibility fix & custom delete dialog
   const jsRes = await quickEditWorker.fetch(makeReq("/api/chatdog-cloud.js", { origin: null }), legacyEnv);
   assert.equal(jsRes.status, 200);
   const jsText = await jsRes.text();
   assert.match(jsText, /homeSection\.hidden = hasContent/);
   assert.match(jsText, /threadSection\.hidden = !hasContent/);
+  assert.match(PUBLIC_APP_JS, /account-delete-dialog/);
+  assert.doesNotMatch(PUBLIC_APP_JS, /window\.confirm\(/);
+  assert.match(PUBLIC_INDEX_HTML, /#account-delete-dialog/);
 
   // Test clean v2 root HTML served directly
   const v2Env = makeEnv();
