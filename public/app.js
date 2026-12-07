@@ -248,7 +248,60 @@
       ".nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}" +
       "@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease .08s,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease 0s,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease}.nav-wrap .links>:nth-child(1){transition-delay:.10s}.nav-wrap .links>:nth-child(2){transition-delay:.08s}.nav-wrap .links>:nth-child(3){transition-delay:.06s}.nav-wrap .links>:nth-child(4){transition-delay:.04s}.nav-wrap .links>:nth-child(5){transition-delay:.02s}.nav-wrap .links>:nth-child(6){transition-delay:0s}.nav-wrap.open .links>*{opacity:1;transform:translateY(0);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}" +
       "@media(max-width:650px) and (prefers-color-scheme:dark){.nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}}" +
-      "@media(prefers-reduced-motion:reduce){#account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}.account-stream-cursor{animation:none!important;opacity:.6}}";
+      ".account-assistant-message.is-waiting .account-assistant-avatar{transition:box-shadow .24s ease,border-color .24s ease}" +
+      ".account-assistant-message.is-waiting[data-effort=\"low\"] .account-assistant-avatar{border-color:#d9f16c;animation:chatdog-avatar-lite 1.15s ease-in-out infinite}" +
+      ".account-assistant-message.is-waiting[data-effort=\"medium\"] .account-assistant-avatar{border-color:#c084fc;animation:chatdog-avatar-pro 1.65s ease-in-out infinite}" +
+      ".account-assistant-message.is-waiting[data-effort=\"high\"] .account-assistant-avatar{border-color:#fb923c;animation:chatdog-avatar-ultra 2.1s ease-in-out infinite}" +
+      "@keyframes chatdog-avatar-lite{0%,100%{box-shadow:0 0 0 0 rgba(217,241,108,.48)}50%{box-shadow:0 0 0 6px rgba(217,241,108,0)}}" +
+      "@keyframes chatdog-avatar-pro{0%,100%{box-shadow:0 0 0 1px rgba(192,132,252,.35),0 0 12px rgba(96,165,250,.2)}50%{box-shadow:0 0 0 5px rgba(192,132,252,.12),0 0 18px rgba(192,132,252,.42)}}" +
+      "@keyframes chatdog-avatar-ultra{0%,100%{box-shadow:0 0 0 1.5px rgba(251,146,60,.45),0 0 14px rgba(168,85,247,.25)}50%{box-shadow:0 0 0 6px rgba(244,63,94,.16),0 0 22px rgba(251,146,60,.48)}}" +
+      ".account-wait-card{position:relative;overflow:hidden;min-width:min(280px,calc(100vw - 96px));max-width:440px;padding:12px 15px 13px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(155deg,rgba(22,25,35,.94),rgba(13,15,22,.96));box-shadow:0 12px 30px rgba(0,0,0,.35);display:grid;gap:9px;white-space:normal}" +
+      ".account-wait-card[data-effort=\"low\"]{border-color:rgba(217,241,108,.26);background:linear-gradient(155deg,rgba(22,29,20,.94),rgba(12,16,14,.96))}" +
+      ".account-wait-card[data-effort=\"medium\"]{border-color:rgba(192,132,252,.28);background:linear-gradient(155deg,rgba(24,20,38,.94),rgba(13,15,24,.96))}" +
+      ".account-wait-card[data-effort=\"high\"]{border-color:rgba(251,146,60,.34);background:linear-gradient(155deg,rgba(35,20,28,.95),rgba(16,14,26,.97));box-shadow:0 14px 36px rgba(0,0,0,.42),0 0 24px rgba(251,146,60,.08)}" +
+      ".account-wait-rail{position:absolute;top:0;left:0;right:0;height:2px;background:rgba(255,255,255,.06);overflow:hidden}" +
+      ".account-wait-rail::after{content:\"\";position:absolute;top:0;bottom:0;width:44%;left:-44%;border-radius:999px}" +
+      ".account-wait-card[data-effort=\"low\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#a3e635,#d9f16c,transparent);animation:chatdog-wait-sweep 1.05s cubic-bezier(.4,0,.2,1) infinite}" +
+      ".account-wait-card[data-effort=\"medium\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#60a5fa,#c084fc,transparent);animation:chatdog-wait-sweep 1.55s ease-in-out infinite}" +
+      ".account-wait-card[data-effort=\"high\"] .account-wait-rail::after{width:56%;left:-56%;background:linear-gradient(90deg,transparent,#fb923c,#f43f5e,#a855f7,transparent);animation:chatdog-wait-sweep 2.1s ease-in-out infinite}" +
+      "@keyframes chatdog-wait-sweep{0%{transform:translateX(0)}100%{transform:translateX(330%)}}" +
+      ".account-wait-head{display:flex;align-items:center;gap:9px;min-width:0}" +
+      ".account-wait-emblem{width:22px;height:22px;flex:none;display:grid;place-items:center;position:relative}" +
+      ".account-wait-bars{display:flex;align-items:flex-end;justify-content:center;gap:2.5px;height:15px}" +
+      ".account-wait-bars i{display:block;width:3px;height:6px;border-radius:999px;background:#d9f16c;animation:chatdog-wait-bar .72s ease-in-out infinite}" +
+      ".account-wait-bars i:nth-child(2){animation-delay:.12s;background:#bef264}" +
+      ".account-wait-bars i:nth-child(3){animation-delay:.24s;background:#86efac}" +
+      ".account-wait-bars i:nth-child(4){animation-delay:.36s;background:#d9f16c}" +
+      "@keyframes chatdog-wait-bar{0%,100%{height:5px;opacity:.45}50%{height:15px;opacity:1}}" +
+      ".account-wait-orbit{position:relative;width:20px;height:20px;display:grid;place-items:center}" +
+      ".account-wait-orbit::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(192,132,252,.2);border-top-color:#c084fc;border-right-color:#60a5fa;animation:chatdog-wait-spin 1.25s linear infinite}" +
+      ".account-wait-orbit i{width:6px;height:6px;border-radius:50%;background:linear-gradient(135deg,#c084fc,#60a5fa);animation:chatdog-wait-core 1.25s ease-in-out infinite}" +
+      "@keyframes chatdog-wait-spin{to{transform:rotate(360deg)}}" +
+      "@keyframes chatdog-wait-core{0%,100%{transform:scale(.78);opacity:.65}50%{transform:scale(1.22);opacity:1}}" +
+      ".account-wait-ultra{position:relative;width:22px;height:22px;display:grid;place-items:center}" +
+      ".account-wait-ultra::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:#fb923c;border-right-color:#f43f5e;animation:chatdog-wait-spin 1.8s linear infinite}" +
+      ".account-wait-ultra::after{content:\"\";position:absolute;inset:3px;border-radius:50%;border:1.5px solid transparent;border-bottom-color:#a855f7;border-left-color:#fbbf24;animation:chatdog-wait-spin 1.25s linear infinite reverse}" +
+      ".account-wait-ultra i{width:5.5px;height:5.5px;border-radius:50%;background:radial-gradient(circle,#fde047 0%,#fb923c 55%,#f43f5e 100%);box-shadow:0 0 10px rgba(251,146,60,.8);animation:chatdog-wait-core 1.6s ease-in-out infinite}" +
+      ".account-wait-badge{flex:none;padding:2px 7px;border-radius:999px;font:700 10px/1.3 var(--mono);letter-spacing:.03em}" +
+      ".account-wait-card[data-effort=\"low\"] .account-wait-badge{background:rgba(217,241,108,.16);color:#e4f88a;border:1px solid rgba(217,241,108,.3)}" +
+      ".account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:rgba(192,132,252,.16);color:#e2c6ff;border:1px solid rgba(192,132,252,.32)}" +
+      ".account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,rgba(251,146,60,.22),rgba(168,85,247,.22));color:#fed7aa;border:1px solid rgba(251,146,60,.36)}" +
+      ".account-wait-label{min-width:0;flex:1;font:500 13px/1.35 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:chatdog-text-shimmer 2.1s linear infinite}" +
+      ".account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#aeb8a6 0%,#f0fcd0 50%,#aeb8a6 100%);animation-duration:1.45s}" +
+      ".account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#b7b0d6 0%,#f3e8ff 48%,#bae6fd 62%,#b7b0d6 100%);animation-duration:1.95s}" +
+      ".account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#d4a998 0%,#ffedd5 45%,#f5d0fe 65%,#d4a998 100%);animation-duration:2.35s}" +
+      "@keyframes chatdog-text-shimmer{0%{background-position:100% 0}100%{background-position:-120% 0}}" +
+      ".account-wait-timer{flex:none;font:600 11px/1 var(--mono);color:#8f96a6;font-variant-numeric:tabular-nums}" +
+      ".account-wait-lines{display:grid;gap:6px}" +
+      ".account-wait-line{height:6px;border-radius:999px;background-size:240% 100%;animation:chatdog-line-shimmer 1.6s ease-in-out infinite}" +
+      ".account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(217,241,108,.08) 0%,rgba(217,241,108,.24) 50%,rgba(217,241,108,.08) 100%);animation-duration:1.2s}" +
+      ".account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(192,132,252,.09) 0%,rgba(192,132,252,.26) 50%,rgba(96,165,250,.12) 75%,rgba(192,132,252,.09) 100%);animation-duration:1.65s}" +
+      ".account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(251,146,60,.1) 0%,rgba(244,63,94,.24) 45%,rgba(168,85,247,.26) 70%,rgba(251,146,60,.1) 100%);animation-duration:2.1s}" +
+      ".account-wait-line:nth-child(2){animation-delay:.18s}" +
+      ".account-wait-line:nth-child(3){animation-delay:.36s}" +
+      "@keyframes chatdog-line-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}" +
+      "@media(prefers-color-scheme:light){.account-wait-card{box-shadow:0 8px 22px rgba(24,36,24,.08)}.account-wait-card[data-effort=\"low\"]{background:linear-gradient(155deg,#f8fcf0,#eef5e3);border-color:#c6dca0}.account-wait-card[data-effort=\"medium\"]{background:linear-gradient(155deg,#faf6ff,#f0ebfc);border-color:#d8c4f7}.account-wait-card[data-effort=\"high\"]{background:linear-gradient(155deg,#fff8f3,#fdf0f5);border-color:#f6c5a3;box-shadow:0 10px 26px rgba(194,65,12,.09)}.account-wait-rail{background:rgba(0,0,0,.04)}.account-wait-bars i{background:#4d7c0f}.account-wait-bars i:nth-child(2){background:#65a30d}.account-wait-bars i:nth-child(3){background:#15803d}.account-wait-bars i:nth-child(4){background:#4d7c0f}.account-wait-orbit::before{border-color:rgba(124,58,237,.16);border-top-color:#7c3aed;border-right-color:#2563eb}.account-wait-orbit i{background:linear-gradient(135deg,#7c3aed,#2563eb)}.account-wait-ultra::before{border-top-color:#ea580c;border-right-color:#e11d48}.account-wait-ultra::after{border-bottom-color:#9333ea;border-left-color:#d97706}.account-wait-card[data-effort=\"low\"] .account-wait-badge{background:#e7f3cf;color:#365314;border-color:#bfd692}.account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:#ede4ff;color:#5b21b6;border-color:#d4bdfb}.account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,#ffedd5,#f3e8ff);color:#9a3412;border-color:#fdba74}.account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#3f6212 0%,#1a2e05 50%,#3f6212 100%)}.account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#5b21b6 0%,#1e3a8a 50%,#5b21b6 100%)}.account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#9a3412 0%,#6b21a8 50%,#9a3412 100%)}.account-wait-timer{color:#5b675b}.account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(77,124,15,.1) 0%,rgba(77,124,15,.26) 50%,rgba(77,124,15,.1) 100%)}.account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(124,58,237,.1) 0%,rgba(124,58,237,.25) 50%,rgba(37,99,235,.14) 75%,rgba(124,58,237,.1) 100%)}.account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(234,88,12,.11) 0%,rgba(225,29,72,.22) 48%,rgba(147,51,234,.22) 72%,rgba(234,88,12,.11) 100%)}}" +
+      "@media(prefers-reduced-motion:reduce){#account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}.account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line{animation:none!important}.account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}.account-stream-cursor{opacity:.6}}";
     document.head.append(style);
   }
 
@@ -742,6 +795,12 @@
       promptTask: "描述想完成嘅任務，可加相片、檔案或語音…",
       thinkingChat: "諗緊",
       thinkingTask: "整理步驟中",
+      waitingEffortLow: "極速整理回覆中…",
+      waitingEffortLowTask: "極速拆解步驟中…",
+      waitingEffortMedium: "均衡推理分析中…",
+      waitingEffortMediumTask: "均衡規劃步驟中…",
+      waitingEffortHigh: "深度推理思考中…",
+      waitingEffortHighTask: "深度推演方案中…",
       waitingChat: "正在等候 AI 回覆…",
       waitingTask: "正在整理任務步驟…",
       retryBtn: "再試一次",
@@ -926,6 +985,12 @@
       promptTask: "描述想完成的任务，可加图片、文件或语音…",
       thinkingChat: "思考中",
       thinkingTask: "整理步骤中",
+      waitingEffortLow: "极速整理回复中…",
+      waitingEffortLowTask: "极速拆解步骤中…",
+      waitingEffortMedium: "均衡推理分析中…",
+      waitingEffortMediumTask: "均衡规划步骤中…",
+      waitingEffortHigh: "深度推理思考中…",
+      waitingEffortHighTask: "深度推演方案中…",
       waitingChat: "正在等待 AI 回复…",
       waitingTask: "正在整理任务步骤…",
       retryBtn: "重试",
@@ -1110,6 +1175,12 @@
       promptTask: "Describe your task — add photos, files, or voice…",
       thinkingChat: "Thinking",
       thinkingTask: "Planning steps",
+      waitingEffortLow: "Drafting a fast reply…",
+      waitingEffortLowTask: "Drafting quick steps…",
+      waitingEffortMedium: "Analyzing with balanced reasoning…",
+      waitingEffortMediumTask: "Planning balanced steps…",
+      waitingEffortHigh: "Deep reasoning in progress…",
+      waitingEffortHighTask: "Building deep action plan…",
       waitingChat: "Waiting for AI reply…",
       waitingTask: "Preparing task steps…",
       retryBtn: "Try again",
@@ -1294,6 +1365,12 @@
       promptTask: "タスクを入力（写真・ファイル・音声対応）…",
       thinkingChat: "考え中",
       thinkingTask: "手順を整理中",
+      waitingEffortLow: "すばやく回答を作成中…",
+      waitingEffortLowTask: "すばやく手順を整理中…",
+      waitingEffortMedium: "バランスよく推論・分析中…",
+      waitingEffortMediumTask: "バランスよく手順を設計中…",
+      waitingEffortHigh: "深く推論・思考中…",
+      waitingEffortHighTask: "深い実行プランを構築中…",
       waitingChat: "AI の応答を待っています…",
       waitingTask: "タスク手順を整理しています…",
       retryBtn: "もう一度試す",
@@ -1926,7 +2003,8 @@
   const deletingIds = new Set();
   const deletedConvIds = new Set();
   const saveQueueByConvId = new Map();
-  let activeSend = null; // { controller, saving, mode, convId, isNew, prompt, attachments, streamText, userStopped }
+  let waitingTimerId = null;
+  let activeSend = null; // { controller, saving, mode, effort, startedAt, convId, isNew, prompt, attachments, streamText, userStopped }
   let isSending = false;
   let forceShowAdminField = false;
   let historyRequestSeq = 0;
@@ -3999,8 +4077,123 @@
     });
   }
 
+  function stopWaitingTimer() {
+    if (waitingTimerId) {
+      clearInterval(waitingTimerId);
+      waitingTimerId = null;
+    }
+  }
+
+  function syncWaitingTimer() {
+    stopWaitingTimer();
+    if (!activeSend || activeSend.saving || activeSend.streamText || !isViewingActiveSend()) return;
+    const job = activeSend;
+    waitingTimerId = setInterval(() => {
+      if (activeSend !== job || job.saving || job.streamText || !isViewingActiveSend()) {
+        stopWaitingTimer();
+        return;
+      }
+      const timerEl = threadSection ? q('[data-waiting-timer="true"]', threadSection) : null;
+      if (!timerEl) {
+        stopWaitingTimer();
+        return;
+      }
+      const sec = Math.max(0, Math.floor((Date.now() - job.startedAt) / 1000));
+      timerEl.textContent = `${sec}s`;
+    }, 500);
+  }
+
+  function renderWaitingNode(effort, mode, startedAt) {
+    const safeEffort = EFFORT_LEVELS.includes(effort) ? effort : "low";
+    const isTask = mode === "task";
+    const card = document.createElement("div");
+    card.className = "account-wait-card";
+    card.dataset.effort = safeEffort;
+    card.setAttribute("role", "status");
+    card.setAttribute("aria-live", "polite");
+
+    const rail = document.createElement("div");
+    rail.className = "account-wait-rail";
+    rail.setAttribute("aria-hidden", "true");
+
+    const head = document.createElement("div");
+    head.className = "account-wait-head";
+
+    const emblem = document.createElement("span");
+    emblem.className = "account-wait-emblem";
+    emblem.setAttribute("aria-hidden", "true");
+    if (safeEffort === "low") {
+      const bars = document.createElement("span");
+      bars.className = "account-wait-bars";
+      bars.append(
+        document.createElement("i"),
+        document.createElement("i"),
+        document.createElement("i"),
+        document.createElement("i")
+      );
+      emblem.append(bars);
+    } else if (safeEffort === "medium") {
+      const orbit = document.createElement("span");
+      orbit.className = "account-wait-orbit";
+      orbit.append(document.createElement("i"));
+      emblem.append(orbit);
+    } else {
+      const ultra = document.createElement("span");
+      ultra.className = "account-wait-ultra";
+      ultra.append(document.createElement("i"));
+      emblem.append(ultra);
+    }
+
+    const badge = document.createElement("span");
+    badge.className = "account-wait-badge";
+    badge.textContent =
+      safeEffort === "high"
+        ? t("effortHighModel")
+        : safeEffort === "medium"
+          ? t("effortMediumModel")
+          : t("effortLowModel");
+
+    const label = document.createElement("span");
+    label.className = "account-wait-label";
+    label.textContent =
+      safeEffort === "high"
+        ? isTask
+          ? t("waitingEffortHighTask")
+          : t("waitingEffortHigh")
+        : safeEffort === "medium"
+          ? isTask
+            ? t("waitingEffortMediumTask")
+            : t("waitingEffortMedium")
+          : isTask
+            ? t("waitingEffortLowTask")
+            : t("waitingEffortLow");
+
+    const timerEl = document.createElement("span");
+    timerEl.className = "account-wait-timer";
+    timerEl.dataset.waitingTimer = "true";
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - (startedAt || Date.now())) / 1000));
+    timerEl.textContent = `${elapsedSec}s`;
+
+    head.append(emblem, badge, label, timerEl);
+
+    const lines = document.createElement("div");
+    lines.className = "account-wait-lines";
+    lines.setAttribute("aria-hidden", "true");
+    const widths = safeEffort === "high" ? ["94%", "76%", "48%"] : safeEffort === "medium" ? ["82%", "54%"] : ["62%"];
+    for (const w of widths) {
+      const line = document.createElement("span");
+      line.className = "account-wait-line";
+      line.style.width = w;
+      lines.append(line);
+    }
+
+    card.append(rail, head, lines);
+    return card;
+  }
+
   function renderThread({ loading = false, animate = false, scrollToStart = false } = {}) {
     if (!threadSection) return;
+    stopWaitingTimer();
     const savedMessages = Array.isArray(activeConversation?.messages) ? activeConversation.messages : [];
     const showingActiveSend = isViewingActiveSend();
     const effectivePending = getCurrentPendingTurn();
@@ -4085,22 +4278,25 @@
       threadSection.append(renderUserBubble(effectivePending.prompt, animate, effectivePending.attachments || null));
       if (showLoading) {
         let contentNode;
+        let isWaitingState = false;
+        let waitEffort = thinkingEffort;
         if (isViewingActiveSend() && activeSend.streamText) {
           contentNode = renderStreamingReplyNode(activeSend.streamText);
         } else {
-          const thinking = document.createElement("span");
-          thinking.className = "account-thinking";
-          thinking.textContent = chatMode === "task" ? t("thinkingTask") : t("thinkingChat");
-          const dots = document.createElement("span");
-          dots.className = "account-thinking-dots";
-          dots.setAttribute("aria-hidden", "true");
-          dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
-          thinking.append(dots);
-          contentNode = thinking;
+          isWaitingState = true;
+          waitEffort = isViewingActiveSend() ? activeSend.effort : thinkingEffort;
+          const waitMode = isViewingActiveSend() ? activeSend.mode : chatMode;
+          const waitStartedAt = isViewingActiveSend() ? activeSend.startedAt : Date.now();
+          contentNode = renderWaitingNode(waitEffort, waitMode, waitStartedAt);
         }
         const bubble = renderAssistantBubble(contentNode, animate);
         bubble.dataset.streamingBubble = "true";
+        if (isWaitingState) {
+          bubble.classList.add("is-waiting");
+          bubble.dataset.effort = waitEffort;
+        }
         threadSection.append(bubble);
+        if (isWaitingState) syncWaitingTimer();
       } else if (effectivePending.failed) {
         const body = renderMarkdownReply(effectivePending.errorText || t("errGeneric"));
         const retryBtn = document.createElement("button");
@@ -4462,6 +4658,7 @@
   }
 
   function resetSessionWorkspaceState() {
+    stopWaitingTimer();
     stopAllVoice({ cancel: true });
     closeComposerPopovers();
     setSendingState(false);
@@ -4724,6 +4921,8 @@
       saving: false,
       userStopped: false,
       mode: requestMode,
+      effort: thinkingEffort,
+      startedAt: Date.now(),
       convId: targetConvId,
       isNew: isNewConv,
       prompt: text,
@@ -4756,6 +4955,9 @@
       const bubble = q('[data-streaming-bubble="true"]', threadSection);
       const nearBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight < 120;
       if (bubble) {
+        stopWaitingTimer();
+        bubble.classList.remove("is-waiting");
+        delete bubble.dataset.effort;
         const avatar = q(".account-assistant-avatar", bubble);
         const contentNode = renderStreamingReplyNode(sendJob.streamText);
         if (avatar) {
@@ -4838,6 +5040,9 @@
         pendingTurn = null;
         const streamBubble = streamedVisibly && threadSection ? q('[data-streaming-bubble="true"]', threadSection) : null;
         if (streamBubble) {
+          stopWaitingTimer();
+          streamBubble.classList.remove("is-waiting");
+          delete streamBubble.dataset.effort;
           const nearBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight < 120;
           const avatar = q(".account-assistant-avatar", streamBubble);
           const finalNode = renderMarkdownReply(cleanReply);
@@ -4997,6 +5202,7 @@
       }
     } finally {
       cancelPendingStreamRender();
+      stopWaitingTimer();
       clearTimeout(timer);
       const finishedCurrent = activeSend === sendJob;
       if (finishedCurrent) {

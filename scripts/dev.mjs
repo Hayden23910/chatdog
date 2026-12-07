@@ -189,6 +189,30 @@ function createLocalMockGeminiFetch() {
       : `你好！收到你問：**${lastUser}**${attachmentSummary}\n\n呢個係 **ChatDOG v2.0 本機預覽模式** 嘅即時串流模擬回覆（\`${dogModelLabel}\` · effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- 支援圖片、檔案同語音轉文字輸入\n- 本機 SQLite 雲端同步模擬儲存\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 AI！`;
     void modelName;
 
+    const waitWithSignal = (ms, signal) =>
+      new Promise(resolve => {
+        if (!ms || ms <= 0 || signal?.aborted) {
+          resolve();
+          return;
+        }
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener?.("abort", onAbort);
+          resolve();
+        }, ms);
+        signal?.addEventListener?.("abort", onAbort, { once: true });
+      });
+
+    const defaultDelayMap = { low: 650, medium: 1100, high: 1600, xhigh: 1600 };
+    const rawDelay = process.env.LOCAL_MOCK_DELAY_MS;
+    const envDelay = rawDelay !== undefined && rawDelay !== "" ? Number(rawDelay) : NaN;
+    const firstTokenDelayMs = Number.isFinite(envDelay) && envDelay >= 0
+      ? envDelay
+      : (defaultDelayMap[effortLevel] ?? 900);
+
     if (String(url || "").includes(":streamGenerateContent")) {
       const encoder = new TextEncoder();
       const chars = [...reply];
@@ -201,6 +225,9 @@ function createLocalMockGeminiFetch() {
       const stream = new ReadableStream({
         async start(ctrl) {
           try {
+            if (firstTokenDelayMs > 0) {
+              await waitWithSignal(firstTokenDelayMs, options?.signal);
+            }
             for (let i = 0; i < parts.length; i += 1) {
               if (streamClosed || options?.signal?.aborted) break;
               const isLast = i === parts.length - 1;
@@ -213,7 +240,7 @@ function createLocalMockGeminiFetch() {
                 ]
               };
               ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
-              if (!isLast) await new Promise(r => setTimeout(r, 18));
+              if (!isLast) await waitWithSignal(18, options?.signal);
             }
           } catch {}
           if (!streamClosed) {
@@ -232,6 +259,9 @@ function createLocalMockGeminiFetch() {
       });
     }
 
+    if (firstTokenDelayMs > 0) {
+      await waitWithSignal(firstTokenDelayMs, options?.signal);
+    }
     return new Response(
       JSON.stringify({
         candidates: [{ finishReason: "STOP", content: { parts: [{ text: reply }] } }]

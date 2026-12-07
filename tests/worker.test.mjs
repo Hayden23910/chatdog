@@ -2463,11 +2463,18 @@ test("Latency optimizations preserve exact models while enabling includeThoughts
   }
   assert.ok(elapsedMs < 1000, `Expected fast SSE failover without 400ms primary retries, took ${elapsedMs}ms`);
 
-  // 2) Frontend latency optimization markers
+  // 2) Frontend latency optimization & tiered waiting animation markers
   assert.ok(PUBLIC_APP_JS.includes("saveQueueByConvId"));
   assert.ok(PUBLIC_APP_JS.includes("scheduleStreamPaint"));
   assert.ok(PUBLIC_APP_JS.includes("OLD_ASSISTANT_TRIM_CHARS"));
   assert.ok(PUBLIC_APP_JS.includes("keepalive: true"));
+  assert.ok(PUBLIC_APP_JS.includes("renderWaitingNode"));
+  assert.ok(PUBLIC_APP_JS.includes("account-wait-bars"));
+  assert.ok(PUBLIC_APP_JS.includes("account-wait-orbit"));
+  assert.ok(PUBLIC_APP_JS.includes("account-wait-ultra"));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"low\"]"));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"medium\"]"));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"high\"]"));
 });
 
 
