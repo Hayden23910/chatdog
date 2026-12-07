@@ -2883,20 +2883,23 @@ function renderUpgradePage() {
 
 // === src/chat.js ===
 const EFFORT_MODEL_CHAINS = {
-  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low) -> fallback 3.8-flash (low)
+  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low, 16s 快速切換) -> 3.8-flash (low) -> 3.5-flash-lite (low 兜底)
   low: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 45000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 30000 }
+    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 16000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 }
   ],
-  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium) -> fallback 3.8-flash (medium)
+  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium, 30s 快速切換) -> 3.8-flash (medium) -> 3.5-flash-lite (medium 兜底)
   medium: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 75000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 35000 }
+    { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 30000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 15000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 20000 }
   ],
-  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh) -> fallback 3.8-flash (high)
+  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 90s) -> 3.8-flash (high) -> 3.5-flash-lite (high 兜底)
   high: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 115000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 45000 }
+    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 90000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 20000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 25000 }
   ]
 };
 const MODELS = [
@@ -2905,7 +2908,7 @@ const MODELS = [
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite"
 ];
-const CHAT_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"];
+const CHAT_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
 const THINKING_EFFORTS = ["low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
@@ -2916,9 +2919,9 @@ const STREAM_CHUNK_TIMEOUT_MS = 20000;
 const STREAM_KEEPALIVE_MS = 8000;
 const TOTAL_CHAT_BUDGET_MS = 180000;
 const EFFORT_TIMEOUTS_MS = {
-  low: { connect: 45000, buffered: 50000, budget: 75000 },
-  medium: { connect: 75000, buffered: 80000, budget: 120000 },
-  high: { connect: 115000, buffered: 120000, budget: 180000 }
+  low: { connect: 16000, buffered: 22000, budget: 60000 },
+  medium: { connect: 30000, buffered: 38000, budget: 95000 },
+  high: { connect: 90000, buffered: 98000, budget: 180000 }
 };
 const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_TRANSCRIBE_BODY_BYTES = 6 * 1024 * 1024;
@@ -3616,6 +3619,7 @@ async function handleStreamingChat(
           const targetTimeoutMs = connectTimeoutMs
             ? connectTimeoutMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
             : firstTokenTimeoutMs;
+          const attemptStartedAt = Date.now();
 
           const opened = await openGeminiSseStream(
             model,
@@ -3709,7 +3713,8 @@ async function handleStreamingChat(
 
           activeController = opened.controller;
           detachExternal = opened.detachExternal || null;
-          const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, targetTimeoutMs);
+          const remainingFirstTokenMs = Math.max(500, targetTimeoutMs - (Date.now() - attemptStartedAt));
+          const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, remainingFirstTokenMs);
           activeIterator = iterator;
 
           let firstText = "";
