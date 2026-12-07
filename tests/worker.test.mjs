@@ -2328,6 +2328,77 @@ test("Authenticated workspace bootstrap eliminates landing-page flash on /admin 
   assert.ok(PUBLIC_APP_JS.includes("pageshow"));
 });
 
+test("Full 4-language parity across UI_COPY, LANDING_TRANSLATIONS, login modal, upgrade page & backend error codes", () => {
+  // 1) Strict key-set parity across zh-Hant, zh-Hans, en, ja in UI_COPY
+  const uiMatch = PUBLIC_APP_JS.match(/const UI_COPY = (\{[\s\S]*?\n  \});\n\n  let currentLanguage/);
+  assert.ok(uiMatch);
+  const UI_COPY = new Function("MAX_ATTACHMENTS", "MAX_USER_CHARS", `return ${uiMatch[1]}`)(5, 8000);
+  const langs = ["zh-Hant", "zh-Hans", "en", "ja"];
+  const baseKeys = Object.keys(UI_COPY["zh-Hant"]).sort();
+  assert.ok(baseKeys.length >= 180);
+  for (const lang of langs) {
+    assert.deepEqual(Object.keys(UI_COPY[lang]).sort(), baseKeys, `UI_COPY keys mismatch in ${lang}`);
+  }
+  // English UI strings must contain zero CJK/kana leakage
+  for (const [k, v] of Object.entries(UI_COPY.en)) {
+    assert.equal(/[\u4e00-\u9fff\u3040-\u30ff]/.test(String(v)), false, `Unexpected CJK in en.${k}`);
+  }
+
+  // 2) LANDING_TRANSLATIONS key parity + attribute coverage (aria-label, placeholder, title, data-prompt)
+  const ltMatch = PUBLIC_APP_JS.match(/const LANDING_TRANSLATIONS = (\{[\s\S]*?\n  \});\n\n  const UI_COPY/);
+  assert.ok(ltMatch);
+  const LT = new Function(`return ${ltMatch[1]}`)();
+  const ltKeys = Object.keys(LT["zh-Hant"]).sort();
+  for (const lang of ["zh-Hans", "ja"]) {
+    assert.deepEqual(Object.keys(LT[lang]).sort(), ltKeys, `LANDING_TRANSLATIONS mismatch in ${lang}`);
+  }
+  const bodyMatch = PUBLIC_INDEX_HTML.match(/<body>([\s\S]*?)<div class="account-overlay"/);
+  const footerMatch = PUBLIC_INDEX_HTML.match(/<footer class="footer">([\s\S]*?)<\/footer>/);
+  const landingHtml = (bodyMatch?.[1] || "") + "\n" + (footerMatch?.[1] || "");
+  for (const m of landingHtml.matchAll(/\b(?:aria-label|placeholder|title|data-prompt)=(["'])([^"']+)\1/g)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(LT["zh-Hant"], m[2]), `Missing landing attr translation: ${m[2]}`);
+  }
+
+  // 3) Login modal & auth controls translated + never falls back to raw Cantonese server errors when lang !== zh-Hant
+  assert.ok(PUBLIC_APP_JS.includes("sideHeadlineEm"));
+  assert.ok(PUBLIC_APP_JS.includes("closeSignIn"));
+  assert.ok(PUBLIC_APP_JS.includes("homeAriaLabel"));
+  assert.ok(PUBLIC_APP_JS.includes("authTabsAriaLabel"));
+  assert.ok(PUBLIC_APP_JS.includes('currentLanguage === "zh-Hant" && fallback'));
+  assert.ok(PUBLIC_APP_JS.includes("toLocaleDateString(currentLanguage)"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("chatdog-lang-pending"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("chatdog-ws-lang-pending"));
+
+  // 4) Every backend error code across src/*.js is explicitly mapped in mapServerError
+  const srcFiles = fs.readdirSync(path.join(ROOT, "src")).filter(f => f.endsWith(".js"));
+  const codes = new Set();
+  for (const file of srcFiles) {
+    const src = fs.readFileSync(path.join(ROOT, "src", file), "utf8");
+    for (const m of src.matchAll(/(?:failResponse|new AppError)\(\s*["']([a-zA-Z0-9_]+)["']/g)) {
+      codes.add(m[1]);
+    }
+  }
+  const mapMatch = PUBLIC_APP_JS.match(/function mapServerError\(code, fallback\) \{([\s\S]*?)\n  \}/);
+  assert.ok(mapMatch);
+  for (const code of codes) {
+    assert.ok(mapMatch[1].includes(`${code}:`), `Unmapped backend error code in mapServerError: ${code}`);
+  }
+
+  // 5) /api/auth/upgrade page supports all 4 languages cleanly
+  const pagesSource = fs.readFileSync(path.join(ROOT, "src", "pages.js"), "utf8");
+  const upgMatch = pagesSource.match(/const UPGRADE_COPY = (\{[\s\S]*?\n  \});\n\n  let lang/);
+  assert.ok(upgMatch);
+  const UPGRADE_COPY = new Function(`return ${upgMatch[1]}`)();
+  const upgBase = Object.keys(UPGRADE_COPY["zh-Hant"]).sort();
+  for (const lang of langs) {
+    assert.deepEqual(Object.keys(UPGRADE_COPY[lang]).sort(), upgBase, `UPGRADE_COPY mismatch in ${lang}`);
+  }
+  for (const [k, v] of Object.entries(UPGRADE_COPY.en)) {
+    const str = typeof v === "string" ? v : JSON.stringify(v);
+    assert.equal(/[\u4e00-\u9fff\u3040-\u30ff]/.test(str), false, `Unexpected CJK in UPGRADE_COPY.en.${k}`);
+  }
+});
+
 
 
 

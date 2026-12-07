@@ -35,9 +35,12 @@
     html.chatdog-boot-workspace,html.chatdog-boot-workspace body{background:#050609;height:100%;overflow:hidden}
     @media (prefers-color-scheme: light){html.chatdog-boot-workspace,html.chatdog-boot-workspace body{background:#f7f8f3}}
     html.chatdog-boot-workspace .announcement,html.chatdog-boot-workspace .nav-wrap,html.chatdog-boot-workspace #top,html.chatdog-boot-workspace .footer{display:none!important}
+    html.chatdog-lang-pending .announcement>*,html.chatdog-lang-pending .nav>*,html.chatdog-lang-pending main#top>*,html.chatdog-lang-pending .footer>*{visibility:hidden}
+    html.chatdog-ws-lang-pending #account-workspace>*{visibility:hidden}
     .account-overlay,.account-workspace{overscroll-behavior:contain}
     .account-thread,.account-history{overscroll-behavior:contain}
   </style>
+  <script>(function(){try{var d=document.documentElement,l=localStorage.getItem("chatdog-intro-language"),eff=(l==="en"||l==="zh-Hans"||l==="ja"||l==="zh-Hant")?l:"zh-Hant";d.lang=eff;if(eff!=="en")d.classList.add("chatdog-lang-pending");if(eff!=="zh-Hant")d.classList.add("chatdog-ws-lang-pending");setTimeout(function(){d.classList.remove("chatdog-lang-pending","chatdog-ws-lang-pending");},1000);}catch(e){}})();</script>
   <style>
     .mark{background-color:var(--lime);background-image:url("chatdog-mark.png");background-position:center 36%;background-size:cover;transform:none;overflow:hidden}
     .mark i{display:none}
@@ -572,7 +575,7 @@
       <div class="hero-bottom"><span>SCROLL TO EXPLORE</span><span class="scroll"></span><span class="mono">CHATDOG STUDIO · 2026</span></div>
     </section>
     <section id="product" class="section product"><div class="section-head"><div><div class="eyebrow">YOUR THINKING PARTNER</div><h2 class="section-title">A good idea<br>likes <span class="serif">company.</span></h2></div><p>Somewhere between “I have a question” and “look what I made” there’s a lot of room to explore. ChatDOG is here for all of it.</p></div>
-      <div class="demo" id="try"><aside class="sidebar"><a class="mini-brand" href="#top"><span class="mark"><i></i><i></i><i></i></span>ChatDOG</a><div class="side-label">YOUR SPACE</div><a class="side-link active" href="#try">✳ &nbsp; New conversation</a><a class="side-link" href="#try">◷ &nbsp; Recent ideas</a><div class="profile"><span class="avatar">C</span> Curious by nature <span class="more">···</span></div></aside>
+      <div class="demo" id="try"><aside class="sidebar"><a class="mini-brand" href="#top"><span class="mark"><i></i><i></i><i></i></span>ChatDOG</a><div class="side-label">YOUR SPACE</div><a class="side-link active" href="#try">✳ &nbsp; <span>New conversation</span></a><a class="side-link" href="#try">◷ &nbsp; <span>Recent ideas</span></a><div class="profile"><span class="avatar">C</span> Curious by nature <span class="more">···</span></div></aside>
         <div class="chat"><div class="chat-top"><span><span class="online"></span>ChatDOG <span class="preview">PREVIEW</span></span><span>···</span></div><div class="chat-inner"><div class="welcome"><div class="welcome-icon"><span class="mark"><i></i><i></i><i></i></span></div><p>Hey there, curious human.</p><h3>What’s on your mind?</h3><small>Pick a starting point, or bring your own big idea.</small></div>
           <div class="cards"><button class="prompt-card" data-prompt="Help me make a hard thing feel simple"><span class="icon">✳</span><span><b>Make it make sense</b><small>Turn a tricky topic into a clear explanation</small></span><span class="plus">+</span></button><button class="prompt-card" data-prompt="Help me find a fresh angle for a project"><span class="icon purple">↗</span><span><b>Find a fresh angle</b><small>Get unstuck and explore a new direction</small></span><span class="plus">+</span></button></div>
           <div class="reply"><img class="reply-mark" src="avatar.jpg" alt="ChatDOG"><div><p class="reply-label">A NOTE FROM CHATDOG</p><p class="reply-text">Good questions make great starting points. Tap a prompt above and let’s see where it takes us.</p></div></div>
@@ -611,6 +614,6 @@
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.0.5" defer></script>
+  <script src="/app.js?v=2.0.6" defer></script>
 </body>
 </html>

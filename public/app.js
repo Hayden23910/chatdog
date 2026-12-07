@@ -262,16 +262,40 @@
     const menu = q(".menu");
     if (composerForm && !composerForm.dataset.chatdogDemoBound) {
       composerForm.dataset.chatdogDemoBound = "1";
-      const replies = [
-        "I like that starting point. Let’s make the tricky part smaller: what’s one piece you already understand? We can build from there.",
-        "Fresh angles are fun. Try flipping the question around: what would make this idea more surprising, more useful, or more you? Pick one and we’ll explore it.",
-        "That’s a good thing to wonder about. We can break it into smaller questions, map the options, or follow the most interesting thread. Where should we start?"
-      ];
+      const demoRepliesByLang = {
+        "zh-Hant": [
+          "呢個起點幾好！我哋可以先將難題拆細：邊一小部分你已經有頭緒？可以從嗰度開始推演。",
+          "換個新角度好有趣。試下反問自己：點樣做可以令呢個想法更驚喜、更實用，或者更似你？揀一個方向我哋一齊拆解。",
+          "呢個問題好值得諗深一層。我哋可以分拆成幾個小問題、列好選項，或者順住最吸引你嘅脈絡試下去。你想由邊度入手？"
+        ],
+        "zh-Hans": [
+          "这个起点很不错！我们可以先把难题拆小：哪一小部分你已经有头绪了？可以从那里开始推演。",
+          "换个新角度很有趣。试着反问自己：怎么做能让这个想法更惊喜、更实用，或者更有你的风格？选一个方向我们一起拆解。",
+          "这个问题很值得深想。我们可以拆成几个小问题、列出选项，或者顺着最吸引你的思路往下推演。想从哪里开始？"
+        ],
+        en: [
+          "I like that starting point. Let’s make the tricky part smaller: what’s one piece you already understand? We can build from there.",
+          "Fresh angles are fun. Try flipping the question around: what would make this idea more surprising, more useful, or more you? Pick one and we’ll explore it.",
+          "That’s a good thing to wonder about. We can break it into smaller questions, map the options, or follow the most interesting thread. Where should we start?"
+        ],
+        ja: [
+          "いい出発点ですね。まずは難しい部分を小さく分けてみましょう。すでに分かっているところはどこですか？そこから組み立てていけます。",
+          "新しい視点は楽しいですよね。逆に『もっと驚くように、もっと実用的に、もっとあなたらしくするには？』と問いかけてみましょう。気になるものを一つ深掘りしましょう。",
+          "それは考えがいのあるテーマです。小さな問いに分けたり、選択肢を整理したり、一番おもしろい筋道をたどったりできます。どこから始めましょうか？"
+        ]
+      };
       let turn = 0;
       const respond = text => {
         if (!text.trim() || !output || !field) return;
         output.dataset.chatdogDemoEdited = "1";
-        output.textContent = "“" + text.trim() + "” — " + replies[turn % replies.length];
+        output.dataset.chatdogDemoState = "custom";
+        const lang = LANDING_TRANSLATIONS[currentLanguage] ? currentLanguage : "en";
+        const pool = demoRepliesByLang[lang] || demoRepliesByLang.en;
+        const reply = pool[turn % pool.length];
+        output.textContent =
+          lang === "ja" || lang === "zh-Hant" || lang === "zh-Hans"
+            ? `「${text.trim()}」—— ${reply}`
+            : `“${text.trim()}” — ${reply}`;
         turn += 1;
         field.value = "";
         field.style.height = "auto";
@@ -284,13 +308,15 @@
           event.preventDefault();
           demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 0));
           if (output) {
-            output.dataset.chatdogDemoEdited = "1";
-            output.textContent =
-              currentLanguage === "en"
-                ? "Good questions make great starting points. Tap a prompt above and let’s see where it takes us."
-                : currentLanguage === "ja"
-                  ? "いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。"
-                  : "好問題是很好的起點。點選上方提示，或者直接登入工作區開始真正對話。";
+            delete output.dataset.chatdogDemoEdited;
+            output.dataset.chatdogDemoState = "welcome";
+            const copyMap = {
+              en: "Good questions make great starting points. Tap a prompt above and let’s see where it takes us.",
+              ja: "いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。",
+              "zh-Hans": "好问题是很好的起点。点击上方提示，或者直接登录工作区开始真正对话。",
+              "zh-Hant": "好問題是很好的起點。點選上方提示，或者直接登入工作區開始真正對話。"
+            };
+            output.textContent = copyMap[currentLanguage] || copyMap["zh-Hant"];
           }
         });
         demoLinks[1].addEventListener("click", event => {
@@ -298,12 +324,14 @@
           demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 1));
           if (output) {
             output.dataset.chatdogDemoEdited = "1";
-            output.textContent =
-              currentLanguage === "en"
-                ? "This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace."
-                : currentLanguage === "ja"
-                  ? "こちらはプレビューです。ログインするとワークスペースで保存済みの会話履歴を開けます。"
-                  : "這裡是首頁互動預覽；登入帳戶後即可在工作區左側「最近對話」查看及重開所有雲端紀錄。";
+            output.dataset.chatdogDemoState = "recent";
+            const recentMap = {
+              en: "This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace.",
+              ja: "こちらはプレビューです。ログインするとワークスペースで保存済みの会話履歴を開けます。",
+              "zh-Hans": "这里是首页互动预览；登录账户后即可在工作区左侧“最近对话”查看并重开所有云端记录。",
+              "zh-Hant": "這裡是首頁互動預覽；登入帳戶後即可在工作區左側「最近對話」查看及重開所有雲端紀錄。"
+            };
+            output.textContent = recentMap[currentLanguage] || recentMap["zh-Hant"];
           }
         });
       }
@@ -373,6 +401,28 @@
       "About": "關於",
       "Sign in": "登入",
       "Create account": "建立帳戶",
+      "Main navigation": "主導覽列",
+      "ChatDOG home": "ChatDOG 首頁",
+      "Open navigation": "開啟導覽選單",
+      "Close navigation": "關閉導覽選單",
+      "ChatDOG hero photo gently floating": "ChatDOG 主視覺人物輕柔浮動",
+      "What if": "如果我哋",
+      "we tried?": "試一次呢？",
+      "Thinking": "陪你一齊",
+      "with you": "慢慢諗",
+      "A little curiosity goes a long way.": "少少好奇心，可以帶你走得好遠。",
+      "SCROLL TO EXPLORE": "向下捲動探索",
+      "YOUR THINKING PARTNER": "你的思考夥伴",
+      "New conversation": "新對話",
+      "Recent ideas": "最近靈感",
+      "Help me make a hard thing feel simple": "幫我把複雜的事變得簡單易懂",
+      "Help me find a fresh angle for a project": "幫我的專題尋找一個全新角度",
+      "VCDog can be powerful and still feel": "VCDog 可以很強大，同時依然保有",
+      "HI,": "嗨，",
+      "THINKER!": "思考者！",
+      "© 2026": "© 2026",
+      "MADE OF IDEAS": "以靈感打造",
+      "+ A LITTLE JOY": "＋ 一點點快樂",
       "HUMAN IDEAS, MEET VC": "人類創意，遇上 VC",
       "Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.": "認識 ChatDOG——陪你理清想法、創作新事物，繼續向前的 AI 夥伴。",
       "Meet your new sidekick": "認識你的新夥伴",
@@ -435,6 +485,28 @@
       "About": "关于",
       "Sign in": "登录",
       "Create account": "创建账户",
+      "Main navigation": "主导航栏",
+      "ChatDOG home": "ChatDOG 首页",
+      "Open navigation": "打开导航菜单",
+      "Close navigation": "关闭导航菜单",
+      "ChatDOG hero photo gently floating": "ChatDOG 主视觉人物轻柔浮动",
+      "What if": "如果我们",
+      "we tried?": "试一次呢？",
+      "Thinking": "陪你一起",
+      "with you": "理清想法",
+      "A little curiosity goes a long way.": "一点点好奇心，可以带你走得很远。",
+      "SCROLL TO EXPLORE": "向下滚动探索",
+      "YOUR THINKING PARTNER": "你的思考伙伴",
+      "New conversation": "新对话",
+      "Recent ideas": "最近灵感",
+      "Help me make a hard thing feel simple": "帮我把复杂的事情变得简单易懂",
+      "Help me find a fresh angle for a project": "帮我的项目寻找一个全新角度",
+      "VCDog can be powerful and still feel": "VCDog 可以很强大，同时依然保持",
+      "HI,": "嗨，",
+      "THINKER!": "思考者！",
+      "© 2026": "© 2026",
+      "MADE OF IDEAS": "以灵感打造",
+      "+ A LITTLE JOY": "＋ 一点点快乐",
       "HUMAN IDEAS, MEET VC": "人类创意，遇见 VC",
       "Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.": "认识 ChatDOG——陪你理清想法、创作新事物并继续前进的 AI 伙伴。",
       "Meet your new sidekick": "认识你的新伙伴",
@@ -497,6 +569,28 @@
       "About": "概要",
       "Sign in": "ログイン",
       "Create account": "アカウント作成",
+      "Main navigation": "メインナビゲーション",
+      "ChatDOG home": "ChatDOG ホーム",
+      "Open navigation": "ナビゲーションを開く",
+      "Close navigation": "ナビゲーションを閉じる",
+      "ChatDOG hero photo gently floating": "ChatDOG のメインビジュアルがやさしく浮かぶアニメーション",
+      "What if": "もしも",
+      "we tried?": "試してみたら？",
+      "Thinking": "あなたと一緒に",
+      "with you": "考える",
+      "A little curiosity goes a long way.": "小さな好奇心が、遠くまで連れていってくれる。",
+      "SCROLL TO EXPLORE": "スクロールして探索",
+      "YOUR THINKING PARTNER": "あなたの思考パートナー",
+      "New conversation": "新しいチャット",
+      "Recent ideas": "最近のアイデア",
+      "Help me make a hard thing feel simple": "難しいことをシンプルに分かりやすく説明して",
+      "Help me find a fresh angle for a project": "プロジェクトの新しい切り口を一緒に見つけて",
+      "VCDog can be powerful and still feel": "VCDog はパワフルでありながら、らしさもある：",
+      "HI,": "やあ、",
+      "THINKER!": "アイデア探検家！",
+      "© 2026": "© 2026",
+      "MADE OF IDEAS": "アイデアから生まれた",
+      "+ A LITTLE JOY": "＋ ささやかな喜び",
       "HUMAN IDEAS, MEET VC": "人のアイデアと VC が出会う",
       "Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.": "ChatDOG は、考えを整理し、新しいものをつくり、前へ進むのを手伝う AI パートナーです。",
       "Meet your new sidekick": "新しい相棒に会う",
@@ -555,8 +649,14 @@
 
   const UI_COPY = {
     "zh-Hant": {
+      pageTitle: "ChatDOG — 好點子，值得有人同行",
       language: "語言",
       selectLanguage: "選擇語言",
+      homeAriaLabel: "ChatDOG 首頁",
+      closeSignIn: "關閉登入視窗",
+      authTabsAriaLabel: "選擇登入或建立帳戶",
+      sideHeadlineBefore: "好點子，值得",
+      sideHeadlineEm: "有人同行。",
       accountTag: "CHATDOG 帳戶",
       sideBadge: "帳戶存取 · 雲端同步",
       sideSubtitle: "登入或建立 ChatDOG 帳戶，無需電郵。",
@@ -591,6 +691,16 @@
       errUsernameExists: "呢個用戶名已經存在。",
       errAccountDisabled: "呢個帳戶暫時未能使用，請聯絡管理員。",
       errAdminCode: "管理員確認密碼不正確。",
+      errAdminSetupRequired: "管理員確認密碼尚未設定，請稍後再試。",
+      errAdminOnly: "只有管理員可以執行此操作。",
+      errPasswordUpgradeRequired: "此帳戶需先升級密碼方可登入。",
+      errAuthConflict: "帳戶安全狀態已更新，請重新整理後再試。",
+      errBadRequest: "請求格式無效，請檢查輸入內容後再試。",
+      errServiceUnavailable: "雲端服務暫時無法使用，請稍後再試。",
+      errInvalidChatInput: "對話內容或模型選項格式無效，請檢查後重試。",
+      errConversationAction: "對話紀錄已更新或找不到該對話，請重新整理。",
+      errContentFiltered: "AI 回應因安全政策未能顯示，請調整提問再試。",
+      errUpstreamTimeout: "AI 回應逾時，請再試一次。",
       errRateLimited: "操作太頻繁，請稍候再試。",
       errGeneric: "AI 而家忙緊，陣間再試吓。",
       errOffline: "網絡已中斷，連線後可以再試。",
@@ -643,6 +753,7 @@
       deleteDesc: "刪除後將無法復原，對話記錄亦會同步從雲端永久移除。",
       deleteConfirmBtn: "永久刪除",
       deletingBtn: "刪除中…",
+      deleteMsgOne: "1 則訊息",
       deleteMsgCount: "{n} 則訊息",
       effortAria: "DOG 模型與思考強度",
       effortLabel: "DOG 模型與思考強度",
@@ -713,6 +824,8 @@
       errPromptTooLong: `每則提問不可超過 ${MAX_USER_CHARS} 個字。`,
       emptyFallback: "（此段對話暫時未有可顯示的訊息內容。）",
       historyFallback: "對話記錄",
+      photoFallback: "相片",
+      fileFallback: "檔案",
       wsAriaLabel: "ChatDOG 工作區",
       navAriaLabel: "選擇工作區",
       sidebarCloseAria: "收合側欄",
@@ -720,8 +833,14 @@
       promptLabelAria: "輸入訊息"
     },
     "zh-Hans": {
+      pageTitle: "ChatDOG — 好点子，值得有人同行",
       language: "语言",
       selectLanguage: "选择语言",
+      homeAriaLabel: "ChatDOG 首页",
+      closeSignIn: "关闭登录窗口",
+      authTabsAriaLabel: "选择登录或创建账户",
+      sideHeadlineBefore: "好点子，值得",
+      sideHeadlineEm: "有人同行。",
       accountTag: "CHATDOG 账户",
       sideBadge: "账户访问 · 云端同步",
       sideSubtitle: "登录或创建 ChatDOG 账户，无需邮箱。",
@@ -756,6 +875,16 @@
       errUsernameExists: "该用户名已存在。",
       errAccountDisabled: "该账户暂时无法使用，请联系管理员。",
       errAdminCode: "管理员确认密码不正确。",
+      errAdminSetupRequired: "管理员确认密码尚未设置，请稍后再试。",
+      errAdminOnly: "仅管理员可执行此操作。",
+      errPasswordUpgradeRequired: "此账户需先升级密码后才可登录。",
+      errAuthConflict: "账户安全状态已更改，请刷新后重试。",
+      errBadRequest: "请求格式无效，请检查输入内容后重试。",
+      errServiceUnavailable: "云端服务暂时不可用，请稍后再试。",
+      errInvalidChatInput: "对话内容或模型选项格式无效，请检查后重试。",
+      errConversationAction: "对话记录已更改或未找到该对话，请刷新重试。",
+      errContentFiltered: "由于安全策略未能显示 AI 回复，请调整问题后重试。",
+      errUpstreamTimeout: "AI 响应超时，请再试一次。",
       errRateLimited: "操作过于频繁，请稍后再试。",
       errGeneric: "AI 暂时繁忙，请稍后再试。",
       errOffline: "网络已断开，连接后可以重试。",
@@ -808,6 +937,7 @@
       deleteDesc: "删除后将无法恢复，对话记录也会同步从云端永久移除。",
       deleteConfirmBtn: "永久删除",
       deletingBtn: "删除中…",
+      deleteMsgOne: "1 条消息",
       deleteMsgCount: "{n} 条消息",
       effortAria: "DOG 模型与思考强度",
       effortLabel: "DOG 模型与思考强度",
@@ -878,6 +1008,8 @@
       errPromptTooLong: `每条提问不可超过 ${MAX_USER_CHARS} 个字。`,
       emptyFallback: "（此段对话暂时没有可显示的消息内容。）",
       historyFallback: "对话记录",
+      photoFallback: "图片",
+      fileFallback: "文件",
       wsAriaLabel: "ChatDOG 工作区",
       navAriaLabel: "选择工作区",
       sidebarCloseAria: "收起侧栏",
@@ -885,8 +1017,14 @@
       promptLabelAria: "输入消息"
     },
     en: {
+      pageTitle: "ChatDOG — Good company for big ideas",
       language: "Language",
       selectLanguage: "Select language",
+      homeAriaLabel: "ChatDOG home",
+      closeSignIn: "Close sign in",
+      authTabsAriaLabel: "Choose sign in or account creation",
+      sideHeadlineBefore: "Good ideas like ",
+      sideHeadlineEm: "company.",
       accountTag: "CHATDOG ACCOUNT",
       sideBadge: "ACCOUNT ACCESS · CLOUD SYNC",
       sideSubtitle: "Sign in or create your ChatDOG account. No email needed.",
@@ -921,6 +1059,16 @@
       errUsernameExists: "That username is already taken.",
       errAccountDisabled: "This account is disabled. Please contact an administrator.",
       errAdminCode: "Incorrect admin confirmation password.",
+      errAdminSetupRequired: "Admin confirmation password is not configured on the server yet.",
+      errAdminOnly: "Administrator access is required for this action.",
+      errPasswordUpgradeRequired: "This account requires a password upgrade before signing in.",
+      errAuthConflict: "Account credentials changed recently. Please refresh and try again.",
+      errBadRequest: "Invalid request. Please check your input and try again.",
+      errServiceUnavailable: "Cloud service is temporarily unavailable. Please try again shortly.",
+      errInvalidChatInput: "Invalid message format or model option. Please review and try again.",
+      errConversationAction: "That conversation could not be updated or was not found.",
+      errContentFiltered: "The AI response could not be shown due to safety filters. Please rephrase and try again.",
+      errUpstreamTimeout: "The AI took too long to respond. Please try again.",
       errRateLimited: "Too many requests. Please wait a moment and try again.",
       errGeneric: "ChatDOG is busy right now. Please try again shortly.",
       errOffline: "You appear to be offline. Reconnect and try again.",
@@ -1044,6 +1192,8 @@
       errPromptTooLong: `Each message cannot exceed ${MAX_USER_CHARS} characters.`,
       emptyFallback: "(No visible messages in this conversation yet.)",
       historyFallback: "Conversation",
+      photoFallback: "photo",
+      fileFallback: "file",
       wsAriaLabel: "ChatDOG workspace",
       navAriaLabel: "Choose workspace",
       sidebarCloseAria: "Collapse sidebar",
@@ -1051,8 +1201,14 @@
       promptLabelAria: "Message input"
     },
     ja: {
+      pageTitle: "ChatDOG — いいアイデアに、いい仲間を",
       language: "言語",
       selectLanguage: "言語を選択",
+      homeAriaLabel: "ChatDOG ホーム",
+      closeSignIn: "ログイン画面を閉じる",
+      authTabsAriaLabel: "ログインまたはアカウント作成を選択",
+      sideHeadlineBefore: "いいアイデアには",
+      sideHeadlineEm: "仲間がいる。",
       accountTag: "CHATDOG アカウント",
       sideBadge: "アカウント · クラウド同期",
       sideSubtitle: "ログインまたは ChatDOG アカウントを作成。メールは不要です。",
@@ -1087,6 +1243,16 @@
       errUsernameExists: "そのユーザー名はすでに使われています。",
       errAccountDisabled: "このアカウントは現在無効です。管理者に連絡してください。",
       errAdminCode: "管理者確認用パスワードが正しくありません。",
+      errAdminSetupRequired: "管理者確認用パスワードがサーバーに未設定です。しばらくしてからお試しください。",
+      errAdminOnly: "この操作には管理者権限が必要です。",
+      errPasswordUpgradeRequired: "ログイン前にパスワードの更新が必要です。",
+      errAuthConflict: "アカウントの状態が更新されました。再読み込みしてお試しください。",
+      errBadRequest: "入力内容またはリクエスト形式が正しくありません。",
+      errServiceUnavailable: "クラウドサービスが一時的に利用できません。しばらくしてからお試しください。",
+      errInvalidChatInput: "メッセージ形式またはモデル選択が無効です。内容を確認して再試行してください。",
+      errConversationAction: "会話が見つからないか、更新できませんでした。再読み込みしてください。",
+      errContentFiltered: "安全性フィルターにより応答を表示できませんでした。表現を変えてお試しください。",
+      errUpstreamTimeout: "AI の応答がタイムアウトしました。もう一度お試しください。",
       errRateLimited: "リクエストが多すぎます。しばらくしてから再試行してください。",
       errGeneric: "AI が混み合っています。しばらくしてからお試しください。",
       errOffline: "オフラインのようです。接続を確認して再試行してください。",
@@ -1139,6 +1305,7 @@
       deleteDesc: "この操作は取り消せません。会話履歴はクラウドから完全に削除されます。",
       deleteConfirmBtn: "完全に削除",
       deletingBtn: "削除中…",
+      deleteMsgOne: "1 件のメッセージ",
       deleteMsgCount: "{n} 件のメッセージ",
       effortAria: "DOG モデルと思考レベル",
       effortLabel: "DOG モデル",
@@ -1209,6 +1376,8 @@
       errPromptTooLong: `1回の質問は ${MAX_USER_CHARS} 文字以内にしてください。`,
       emptyFallback: "（表示できるメッセージがまだありません。）",
       historyFallback: "会話履歴",
+      photoFallback: "写真",
+      fileFallback: "ファイル",
       wsAriaLabel: "ChatDOG ワークスペース",
       navAriaLabel: "ワークスペースを選択",
       sidebarCloseAria: "サイドバーを閉じる",
@@ -1233,6 +1402,7 @@
   function translateLandingPage(langCode) {
     const dict = LANDING_TRANSLATIONS[langCode] || {};
     document.documentElement.lang = langCode;
+    document.title = t("pageTitle");
 
     for (const root of landingRoots()) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -1252,23 +1422,42 @@
         }
       }
 
-      qa("[placeholder], [aria-label], [title]", root).forEach(el => {
+      qa("[placeholder], [aria-label], [title], [data-prompt]", root).forEach(el => {
         if (el.closest("#chatdog-language-control")) return;
         if (!landingAttrOriginals.has(el)) {
           landingAttrOriginals.set(el, {
             placeholder: el.getAttribute("placeholder"),
             "aria-label": el.getAttribute("aria-label"),
-            title: el.getAttribute("title")
+            title: el.getAttribute("title"),
+            "data-prompt": el.getAttribute("data-prompt")
           });
         }
         const origs = landingAttrOriginals.get(el);
-        for (const attr of ["placeholder", "aria-label", "title"]) {
+        for (const attr of ["placeholder", "aria-label", "title", "data-prompt"]) {
           const orig = origs[attr];
           if (orig === null) continue;
           const next = dict[orig.trim()] || orig;
           if (el.getAttribute(attr) !== next) el.setAttribute(attr, next);
         }
       });
+    }
+
+    const demoOut = q(".reply-text");
+    if (demoOut?.dataset?.chatdogDemoState === "recent") {
+      const recentMap = {
+        en: "This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace.",
+        ja: "こちらはプレビューです。ログインするとワークスペースで保存済みの会話履歴を開けます。",
+        "zh-Hans": "这里是首页互动预览；登录账户后即可在工作区左侧“最近对话”查看并重开所有云端记录。",
+        "zh-Hant": "這裡是首頁互動預覽；登入帳戶後即可在工作區左側「最近對話」查看及重開所有雲端紀錄。"
+      };
+      demoOut.textContent = recentMap[langCode] || recentMap["zh-Hant"];
+    }
+
+    const menuBtn = q(".menu");
+    if (menuBtn) {
+      const menuOpen = q(".nav-wrap")?.classList.contains("open");
+      const key = menuOpen ? "Close navigation" : "Open navigation";
+      menuBtn.setAttribute("aria-label", dict[key] || key);
     }
 
     const langLabel = q("#chatdog-language-control span");
@@ -2129,24 +2318,79 @@
   function mapServerError(code, fallback) {
     const map = {
       invalid_credentials: t("errInvalidCredentials"),
+      invalid_current_password: t("pwInvalidOld"),
       account_not_found: t("errAccountNotFound"),
       username_exists: t("errUsernameExists"),
       account_disabled: t("errAccountDisabled"),
       admin_verification_failed: t("errAdminCode"),
+      admin_setup_required: t("errAdminSetupRequired"),
+      admin_only: t("errAdminOnly"),
       invalid_username: t("errInvalidUsername"),
       invalid_password: t("errInvalidPassword"),
       password_mismatch: t("errPasswordMismatch"),
+      password_upgrade_required: t("errPasswordUpgradeRequired"),
+      password_conflict: t("errAuthConflict"),
+      upgrade_conflict: t("errAuthConflict"),
+      invalid_challenge: t("errAuthConflict"),
       invalid_reset_code: t("resetInvalidCode"),
       not_signed_in: t("pwSignedOut"),
       rate_limited: t("errRateLimited"),
+      forbidden_origin: t("errBadRequest"),
+      method_not_allowed: t("errBadRequest"),
+      invalid_request: t("errBadRequest"),
+      invalid_json: t("errBadRequest"),
+      unsupported_media_type: t("errBadRequest"),
+      request_too_large: t("errBadRequest"),
+      storage_unavailable: t("errServiceUnavailable"),
+      server_error: t("errServiceUnavailable"),
+      service_not_configured: t("errServiceUnavailable"),
+      server_misconfigured: t("errServiceUnavailable"),
+      assets_unavailable: t("errServiceUnavailable"),
       attachment_too_large: t("errAttachmentTooLarge"),
       unsupported_attachment_type: t("errUnsupportedFile"),
       invalid_attachment: t("errAttachmentRead"),
       audio_too_large: t("errAttachmentTooLarge"),
       unsupported_audio_type: t("errTranscribeFailed"),
-      invalid_audio: t("errTranscribeFailed")
+      invalid_audio: t("errTranscribeFailed"),
+      invalid_encoding: t("errTranscribeFailed"),
+      invalid_mode: t("errInvalidChatInput"),
+      invalid_messages: t("errInvalidChatInput"),
+      invalid_message: t("errInvalidChatInput"),
+      invalid_message_length: t("errInvalidChatInput"),
+      invalid_turn: t("errInvalidChatInput"),
+      invalid_thinking_effort: t("errInvalidChatInput"),
+      invalid_conversation: t("errConversationAction"),
+      conversation_too_large: t("errConversationAction"),
+      conversation_conflict: t("errConversationAction"),
+      not_found: t("errConversationAction"),
+      invalid_target: t("errBadRequest"),
+      invalid_status: t("errBadRequest"),
+      invalid_import_payload: t("errBadRequest"),
+      invalid_account_record: t("errBadRequest"),
+      duplicate_account_record: t("errBadRequest"),
+      account_conflict: t("errAuthConflict"),
+      invalid_history_group: t("errBadRequest"),
+      invalid_history_entry: t("errBadRequest"),
+      invalid_history_record: t("errBadRequest"),
+      unsupported_history_record: t("errBadRequest"),
+      invalid_history_message: t("errBadRequest"),
+      duplicate_history_record: t("errBadRequest"),
+      history_record_too_large: t("errConversationAction"),
+      history_count_mismatch: t("errBadRequest"),
+      archive_count_mismatch: t("errBadRequest"),
+      invalid_archive_record: t("errBadRequest"),
+      archive_conflict: t("errConversationAction"),
+      content_filtered: t("errContentFiltered"),
+      upstream_timeout: t("errUpstreamTimeout"),
+      upstream_unavailable: t("errGeneric"),
+      upstream_error: t("errGeneric"),
+      empty_reply: t("errGeneric"),
+      incomplete_reply: t("errGeneric")
     };
-    return map[code] || fallback || t("errGeneric");
+    if (map[code]) return map[code];
+    // Never leak untranslated backend Cantonese/Traditional Chinese error messages into non-zh-Hant UIs
+    if (currentLanguage === "zh-Hant" && fallback) return fallback;
+    return t("errGeneric");
   }
 
   // =========================================================================
@@ -2381,6 +2625,19 @@
     if (authIntro) authIntro.textContent = creating ? t("createIntro") : t("signInIntro");
     if (authSubmit && !authSubmit.disabled) {
       authSubmit.textContent = creating ? t("createAccount") : t("signIn");
+    }
+    if (closeAuthBtn) closeAuthBtn.setAttribute("aria-label", t("closeSignIn"));
+    q(".account-side a[href='#top']", overlay)?.setAttribute("aria-label", t("homeAriaLabel"));
+    q(".account-tabs", overlay)?.setAttribute("aria-label", t("authTabsAriaLabel"));
+    const sideHeading = q(".account-side h2", overlay);
+    if (sideHeading) {
+      const em = document.createElement("em");
+      em.textContent = t("sideHeadlineEm");
+      sideHeading.replaceChildren(
+        document.createTextNode(t("sideHeadlineBefore")),
+        document.createElement("br"),
+        em
+      );
     }
     const tagEl = q(".account-tag", overlay);
     if (tagEl) tagEl.textContent = t("accountTag");
@@ -3547,7 +3804,11 @@
     translateLandingPage(currentLanguage);
     updateAuthModalCopy();
     updateWorkspaceCopy();
-    if (currentUser) renderHistoryList();
+    if (currentUser) {
+      renderHistoryList();
+      if (!isSending) renderThread({ animate: false });
+    }
+    document.documentElement.classList.remove("chatdog-lang-pending", "chatdog-ws-lang-pending");
   }
 
   // =========================================================================
@@ -3699,7 +3960,12 @@
   // =========================================================================
   function formatDate(ts) {
     const date = new Date(Number(ts) || Date.now());
-    return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+    if (Number.isNaN(date.getTime())) return "";
+    try {
+      return date.toLocaleDateString(currentLanguage);
+    } catch {
+      return date.toLocaleDateString();
+    }
   }
 
   function isViewingActiveSend() {
@@ -3757,7 +4023,7 @@
             const img = document.createElement("img");
             img.className = "account-msg-photo";
             img.src = att.preview;
-            img.alt = att.name || "photo";
+            img.alt = att.name || t("photoFallback");
             gallery.append(img);
           } else {
             const pill = document.createElement("div");
@@ -3766,7 +4032,7 @@
             badge.className = "account-att-badge";
             badge.textContent = getFileBadge(att?.name, att?.mimeType);
             const nameSpan = document.createElement("span");
-            nameSpan.textContent = att?.name || "file";
+            nameSpan.textContent = att?.name || t("fileFallback");
             pill.append(badge, nameSpan);
             gallery.append(pill);
           }
@@ -5037,9 +5303,12 @@
         invalid_current_password: t("pwInvalidOld"),
         invalid_password: t("errInvalidPassword"),
         password_mismatch: t("errPasswordMismatch"),
-        not_signed_in: t("pwSignedOut")
+        not_signed_in: t("pwSignedOut"),
+        rate_limited: t("errRateLimited"),
+        account_disabled: t("errAccountDisabled"),
+        password_conflict: t("errAuthConflict")
       };
-      secStatus.textContent = codeMap[error?.code] || t("pwError");
+      secStatus.textContent = codeMap[error?.code] || error?.message || t("pwError");
     } finally {
       isSecSubmitting = false;
       secSave.disabled = false;
