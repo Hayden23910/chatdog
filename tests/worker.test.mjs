@@ -1565,5 +1565,177 @@ test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-co
   assert.equal(taskEvents.find(e => e.type === "done")?.model, "gemini-3.6-flash");
 });
 
+test("Chat thinkingEffort: validation, model routing, minimal clamping on failover, and frontend UI presence", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "EffortTester", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const parseSseEvents = async res => {
+    const raw = await res.text();
+    const events = [];
+    for (const block of raw.split(/\r?\n\r?\n/)) {
+      const dataLines = block
+        .split(/\r?\n/)
+        .filter(line => line.startsWith("data:"))
+        .map(line => line.slice(5).trimStart());
+      if (dataLines.length) events.push(JSON.parse(dataLines.join("\n")));
+    }
+    return events;
+  };
+
+  const makeSseResponse = frames => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        for (const frame of frames) {
+          ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+        }
+        ctrl.close();
+      }
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8" }
+    });
+  };
+
+  // 1) Invalid thinkingEffort values are rejected with 400 invalid_thinking_effort
+  for (const badEffort of ["ultra", 123]) {
+    const badRes = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie,
+        body: { mode: "chat", thinkingEffort: badEffort, messages: [{ role: "user", content: "hi" }] }
+      }),
+      env,
+      async () => new Response("should not call upstream", { status: 500 })
+    );
+    assert.equal(badRes.status, 400);
+    assert.equal((await badRes.json()).error.code, "invalid_thinking_effort");
+  }
+
+  // 2) minimal tries flash-lite with thinkingConfig undefined; failover to 3.8-flash clamps minimal -> low
+  const minimalCalls = [];
+  const minimalFailoverFetch = async (url, init) => {
+    minimalCalls.push({ url, config: JSON.parse(init.body).generationConfig });
+    if (url.includes("/models/gemini-3.5-flash-lite:streamGenerateContent")) {
+      return new Response("busy", { status: 503 });
+    }
+    if (url.includes("/models/gemini-3.8-flash:streamGenerateContent")) {
+      return makeSseResponse([
+        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "clamped-ok" }] } }] }
+      ]);
+    }
+    return new Response("unexpected", { status: 500 });
+  };
+  const minimalRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "minimal", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env,
+    minimalFailoverFetch
+  );
+  assert.equal(minimalRes.status, 200);
+  const flashLiteCalls = minimalCalls.filter(c => c.url.includes("/models/gemini-3.5-flash-lite:"));
+  const failoverFlashCalls = minimalCalls.filter(c => c.url.includes("/models/gemini-3.8-flash:"));
+  assert.ok(flashLiteCalls.length >= 1);
+  for (const call of flashLiteCalls) {
+    assert.equal(call.config.thinkingConfig, undefined);
+  }
+  assert.equal(failoverFlashCalls.length, 1);
+  assert.equal(failoverFlashCalls[0].config.thinkingConfig?.thinkingLevel, "low");
+  const minimalEvents = await parseSseEvents(minimalRes);
+  const minimalDone = minimalEvents.find(e => e.type === "done");
+  assert.equal(minimalDone?.model, "gemini-3.8-flash");
+  assert.equal(minimalDone?.thinkingEffort, "minimal");
+
+  // 3) low in chat mode stays on flash-lite with thinkingLevel: low
+  const lowCalls = [];
+  const lowRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "low", messages: [{ role: "user", content: "brief" }] }
+    }),
+    env,
+    async (url, init) => {
+      lowCalls.push({ url, config: JSON.parse(init.body).generationConfig });
+      return makeSseResponse([
+        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "low-ok" }] } }] }
+      ]);
+    }
+  );
+  assert.equal(lowRes.status, 200);
+  assert.equal(lowCalls.length, 1);
+  assert.ok(lowCalls[0].url.includes("/models/gemini-3.5-flash-lite:"));
+  assert.equal(lowCalls[0].config.thinkingConfig?.thinkingLevel, "low");
+  assert.equal((await parseSseEvents(lowRes)).find(e => e.type === "done")?.thinkingEffort, "low");
+
+  // 4) medium in chat mode routes directly to gemini-3.8-flash (non-streaming JSON check)
+  const mediumCalls = [];
+  const mediumRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", thinkingEffort: "medium", messages: [{ role: "user", content: "analyze" }] }
+    }),
+    env,
+    async (url, init) => {
+      mediumCalls.push({ url, config: JSON.parse(init.body).generationConfig });
+      return new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "medium-ok" }] } }]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(mediumRes.status, 200);
+  assert.equal(mediumCalls.length, 1);
+  assert.ok(mediumCalls[0].url.includes("/models/gemini-3.8-flash:generateContent"));
+  assert.equal(mediumCalls[0].config.thinkingConfig?.thinkingLevel, "medium");
+  const mediumJson = await mediumRes.json();
+  assert.equal(mediumJson.reply, "medium-ok");
+  assert.equal(mediumJson.model, "gemini-3.8-flash");
+  assert.equal(mediumJson.thinkingEffort, "medium");
+
+  // 5) high in chat mode routes directly to gemini-3.8-flash with thinkingLevel: high over SSE
+  const highCalls = [];
+  const highRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "high", messages: [{ role: "user", content: "deep proof" }] }
+    }),
+    env,
+    async (url, init) => {
+      highCalls.push({ url, config: JSON.parse(init.body).generationConfig });
+      return makeSseResponse([
+        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "high-ok" }] } }] }
+      ]);
+    }
+  );
+  assert.equal(highRes.status, 200);
+  assert.equal(highCalls.length, 1);
+  assert.ok(highCalls[0].url.includes("/models/gemini-3.8-flash:streamGenerateContent"));
+  assert.equal(highCalls[0].config.thinkingConfig?.thinkingLevel, "high");
+  const highEvents = await parseSseEvents(highRes);
+  assert.equal(highEvents.find(e => e.type === "done")?.thinkingEffort, "high");
+
+  // 6) Frontend assets include effort selector UI & persistence hook
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-effort-bar"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="minimal"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="high"'));
+  assert.ok(PUBLIC_APP_JS.includes("EFFORT_STORAGE_KEY"));
+  assert.ok(PUBLIC_APP_JS.includes("thinkingEffort"));
+});
+
+
 
 

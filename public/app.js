@@ -3,6 +3,8 @@
   window.__chatdogAppV2 = true;
 
   const LANGUAGE_STORAGE_KEY = "chatdog-intro-language";
+  const EFFORT_STORAGE_KEY = "chatdog-thinking-effort";
+  const EFFORT_LEVELS = ["minimal", "low", "medium", "high"];
   const CHAT_TIMEOUT_MS = 90000;
   const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;
   const MAX_CONTEXT_MESSAGES = 20;
@@ -36,6 +38,23 @@
       ".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}" +
       ".account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}" +
       "@keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}" +
+      ".account-composer-bottom{gap:8px;margin-top:6px;min-width:0}" +
+      ".account-composer-bottom #account-chat-status{margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+      ".account-composer-bottom .account-send{flex:none}" +
+      ".account-effort-bar{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:#101218;border:1px solid #262a35;flex:0 1 auto;min-width:0;max-width:calc(100% - 42px);overflow-x:auto;scrollbar-width:none}" +
+      ".account-effort-bar::-webkit-scrollbar{display:none}" +
+      ".account-effort-label{font:600 10px var(--mono);color:#858d9c;padding:0 5px 0 7px;white-space:nowrap;user-select:none}" +
+      ".account-effort-btn{border:0;background:transparent;color:#969fae;font:600 11px/1 var(--sans);padding:6px 9px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:background .18s ease,color .18s ease,box-shadow .18s ease,transform .14s ease}" +
+      ".account-effort-btn:hover:not(:disabled){color:#eef0f4;background:rgba(255,255,255,.06)}" +
+      ".account-effort-btn:active:not(:disabled){transform:scale(.96)}" +
+      ".account-effort-btn:disabled{opacity:.48;cursor:not-allowed}" +
+      ".account-effort-btn[data-effort=\"minimal\"][aria-checked=\"true\"]{background:rgba(217,241,108,.18);color:#e4f88a;box-shadow:inset 0 0 0 1px rgba(217,241,108,.38)}" +
+      ".account-effort-btn[data-effort=\"low\"][aria-checked=\"true\"]{background:rgba(129,140,248,.22);color:#cdd4ff;box-shadow:inset 0 0 0 1px rgba(129,140,248,.42)}" +
+      ".account-effort-btn[data-effort=\"medium\"][aria-checked=\"true\"]{background:rgba(168,85,247,.24);color:#e9d5ff;box-shadow:inset 0 0 0 1px rgba(192,132,252,.45)}" +
+      ".account-effort-btn[data-effort=\"high\"][aria-checked=\"true\"]{background:rgba(251,146,60,.22);color:#fed7aa;box-shadow:inset 0 0 0 1px rgba(251,146,60,.46)}" +
+      "@media(max-width:560px){.account-composer-bottom{flex-wrap:wrap}.account-composer-bottom #account-chat-status{order:3;flex:1 0 100%;margin-left:4px}.account-composer-bottom .account-send{margin-left:auto}}" +
+      "@media(max-width:440px){.account-effort-label{display:none}.account-effort-btn{padding:6px 8px}}" +
+      "@media(prefers-color-scheme:light){.account-effort-bar{background:#eef2ea;border-color:#d6dfd2}.account-effort-label{color:#677468}.account-effort-btn{color:#566357}.account-effort-btn:hover:not(:disabled){color:#1f2a20;background:rgba(0,0,0,.04)}.account-effort-btn[data-effort=\"minimal\"][aria-checked=\"true\"]{background:#e6f4b2;color:#2f4311;box-shadow:inset 0 0 0 1px #b8cf6a}.account-effort-btn[data-effort=\"low\"][aria-checked=\"true\"]{background:#e3e8fc;color:#253b8a;box-shadow:inset 0 0 0 1px #b5c3f5}.account-effort-btn[data-effort=\"medium\"][aria-checked=\"true\"]{background:#f0e6fe;color:#5b21b6;box-shadow:inset 0 0 0 1px #d0b4fc}.account-effort-btn[data-effort=\"high\"][aria-checked=\"true\"]{background:#ffedd5;color:#9a3412;box-shadow:inset 0 0 0 1px #fdba74}}" +
       "@media(prefers-color-scheme:light){.account-reply pre{background:#e9eee6;color:#202820;border:1px solid #d4ddd1}.account-reply hr{border-top-color:#d4ddd1}}" +
       ".account-message{font-size:12px;line-height:1.45}" +
       "@media(prefers-color-scheme:dark){.account-message{color:#b8df9e}}" +
@@ -515,6 +534,16 @@
       deleteConfirmBtn: "永久刪除",
       deletingBtn: "刪除中…",
       deleteMsgCount: "{n} 則訊息",
+      effortAria: "AI 思考強度",
+      effortLabel: "思考",
+      effortMinimal: "極速",
+      effortMinimalTip: "極速回覆（最少思考時間）",
+      effortLow: "輕量",
+      effortLowTip: "輕量思考（兼顧速度與準確度）",
+      effortMedium: "均衡",
+      effortMediumTip: "中等思考（較深入分析問題）",
+      effortHigh: "深度",
+      effortHighTip: "深度思考（適合複雜推理與規劃）",
       pwTitle: "更改密碼",
       pwOld: "舊密碼",
       pwNext: "新密碼",
@@ -638,6 +667,16 @@
       deleteConfirmBtn: "永久删除",
       deletingBtn: "删除中…",
       deleteMsgCount: "{n} 条消息",
+      effortAria: "AI 思考强度",
+      effortLabel: "思考",
+      effortMinimal: "极速",
+      effortMinimalTip: "极速回复（最少思考时间）",
+      effortLow: "轻量",
+      effortLowTip: "轻量思考（兼顾速度与准确度）",
+      effortMedium: "均衡",
+      effortMediumTip: "中等思考（较深入分析问题）",
+      effortHigh: "深度",
+      effortHighTip: "深度思考（适合复杂推理与规划）",
       pwTitle: "修改密码",
       pwOld: "当前密码",
       pwNext: "新密码",
@@ -762,6 +801,16 @@
       deletingBtn: "Deleting…",
       deleteMsgCount: "{n} messages",
       deleteMsgOne: "1 message",
+      effortAria: "AI thinking effort",
+      effortLabel: "Think",
+      effortMinimal: "Minimal",
+      effortMinimalTip: "Fastest replies with minimal thinking",
+      effortLow: "Low",
+      effortLowTip: "Light thinking for quick, clear answers",
+      effortMedium: "Medium",
+      effortMediumTip: "Balanced reasoning for harder prompts",
+      effortHigh: "High",
+      effortHighTip: "Deepest thinking for complex reasoning",
       pwTitle: "Change password",
       pwOld: "Current password",
       pwNext: "New password",
@@ -885,6 +934,16 @@
       deleteConfirmBtn: "完全に削除",
       deletingBtn: "削除中…",
       deleteMsgCount: "{n} 件のメッセージ",
+      effortAria: "AI 思考レベル",
+      effortLabel: "思考",
+      effortMinimal: "最速",
+      effortMinimalTip: "最小限の思考で最速応答",
+      effortLow: "低",
+      effortLowTip: "軽い思考で素早く回答",
+      effortMedium: "中",
+      effortMediumTip: "バランスの取れた推論",
+      effortHigh: "高",
+      effortHighTip: "複雑な課題向けの深い思考",
       pwTitle: "パスワードを変更",
       pwOld: "現在のパスワード",
       pwNext: "新しいパスワード",
@@ -1108,12 +1167,46 @@
   const sendBtn = q(".account-send", workspace);
   const chatStatus = q("#account-chat-status");
 
+  // Ensure AI Thinking Effort selector exists (also supports legacy HTML via Quick Edit)
+  let effortBar = q("#account-effort-bar", workspace);
+  let effortLabelEl = q("#account-effort-label", workspace);
+  if (!effortBar && chatForm) {
+    const composerBottom = q(".account-composer-bottom", chatForm);
+    if (composerBottom) {
+      effortBar = document.createElement("div");
+      effortBar.className = "account-effort-bar";
+      effortBar.id = "account-effort-bar";
+      effortBar.setAttribute("role", "radiogroup");
+      effortLabelEl = document.createElement("span");
+      effortLabelEl.className = "account-effort-label";
+      effortLabelEl.id = "account-effort-label";
+      effortBar.append(effortLabelEl);
+      for (const level of EFFORT_LEVELS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "account-effort-btn";
+        btn.setAttribute("role", "radio");
+        btn.dataset.effort = level;
+        btn.setAttribute("aria-checked", String(level === "minimal"));
+        btn.tabIndex = level === "minimal" ? 0 : -1;
+        effortBar.append(btn);
+      }
+      composerBottom.prepend(effortBar);
+    }
+  }
+  const effortButtons = effortBar ? qa(".account-effort-btn", effortBar) : [];
+
   // =========================================================================
   // 4. State
   // =========================================================================
   let authMode = "login"; // "login" | "create"
   let currentUser = null;
   let chatMode = workspace.dataset.mode === "task" ? "task" : "chat";
+  let thinkingEffort = "minimal";
+  try {
+    const savedEffort = localStorage.getItem(EFFORT_STORAGE_KEY);
+    if (savedEffort && EFFORT_LEVELS.includes(savedEffort)) thinkingEffort = savedEffort;
+  } catch {}
   let cachedConversations = [];
   let activeConversation = null; // { id, mode, title, messages: [{role, content, at}], createdAt, updatedAt }
   let pendingTurn = null; // { prompt, failed, errorText }
@@ -1841,6 +1934,40 @@
       const countText = formatDeleteMessageCount(pendingDeleteItem.msgCount);
       deleteMeta.textContent = dateStr ? `${countText} · ${dateStr}` : countText;
     }
+
+    // Thinking effort selector labels
+    if (effortBar) effortBar.setAttribute("aria-label", t("effortAria"));
+    if (effortLabelEl) effortLabelEl.textContent = t("effortLabel");
+    const effortCopyMap = {
+      minimal: { label: t("effortMinimal"), tip: t("effortMinimalTip") },
+      low: { label: t("effortLow"), tip: t("effortLowTip") },
+      medium: { label: t("effortMedium"), tip: t("effortMediumTip") },
+      high: { label: t("effortHigh"), tip: t("effortHighTip") }
+    };
+    effortButtons.forEach(btn => {
+      const level = btn.dataset.effort;
+      const copy = effortCopyMap[level];
+      if (!copy) return;
+      btn.textContent = copy.label;
+      btn.title = copy.tip;
+      const active = level === thinkingEffort;
+      btn.setAttribute("aria-checked", String(active));
+      btn.tabIndex = active ? 0 : -1;
+    });
+  }
+
+  function setThinkingEffort(nextEffort, { focusButton = false } = {}) {
+    if (!EFFORT_LEVELS.includes(nextEffort) || isSending) return;
+    thinkingEffort = nextEffort;
+    try {
+      localStorage.setItem(EFFORT_STORAGE_KEY, thinkingEffort);
+    } catch {}
+    effortButtons.forEach(btn => {
+      const active = btn.dataset.effort === thinkingEffort;
+      btn.setAttribute("aria-checked", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      if (active && focusButton) btn.focus({ preventScroll: true });
+    });
   }
 
   function applyAllTranslations() {
@@ -2007,6 +2134,9 @@
     isSending = sending;
     if (promptInput) promptInput.disabled = sending;
     if (sendBtn) sendBtn.disabled = sending;
+    effortButtons.forEach(btn => {
+      btn.disabled = sending;
+    });
     if (newChatBtn) newChatBtn.disabled = false;
     qa("[data-chat-mode], .account-history-open", workspace).forEach(btn => {
       btn.disabled = false;
@@ -2703,7 +2833,7 @@
     try {
       const payloadMessages = buildChatPayloadMessages(text, requestMode, baseConversation?.messages || []);
       const answer = await sendChatStream(
-        { mode: requestMode, messages: payloadMessages },
+        { mode: requestMode, thinkingEffort, messages: payloadMessages },
         controller.signal,
         partialText => {
           if (activeSend !== sendJob || !currentUser) return;
@@ -3141,6 +3271,21 @@
   // Workspace controls
   qa("[data-chat-mode]", workspace).forEach(btn => {
     btn.addEventListener("click", () => switchChatMode(btn.dataset.chatMode));
+  });
+
+  effortButtons.forEach((btn, idx) => {
+    btn.addEventListener("click", () => setThinkingEffort(btn.dataset.effort));
+    btn.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextBtn = effortButtons[(idx + 1) % effortButtons.length];
+        if (nextBtn) setThinkingEffort(nextBtn.dataset.effort, { focusButton: true });
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const prevBtn = effortButtons[(idx - 1 + effortButtons.length) % effortButtons.length];
+        if (prevBtn) setThinkingEffort(prevBtn.dataset.effort, { focusButton: true });
+      }
+    });
   });
 
   newChatBtn?.addEventListener("click", startNewConversation);

@@ -142,10 +142,13 @@ function createLocalMockGeminiFetch() {
     const reqBody = JSON.parse(options.body || "{}");
     const lastUser = [...(reqBody.contents || [])].reverse().find(m => m.role === "user")?.parts?.[0]?.text || "";
     const isTask = String(reqBody.systemInstruction?.parts?.[0]?.text || "").includes("分步驟");
+    const effortLevel = reqBody.generationConfig?.thinkingConfig?.thinkingLevel || "minimal";
+    const modelMatch = String(url || "").match(/\/models\/([^:?/]+)/);
+    const modelName = modelMatch ? modelMatch[1] : "local-mock";
 
     const reply = isTask
-      ? `### 任務拆解（本機預覽模擬回覆）\n\n收到你嘅目標：**${lastUser}**\n\n1. **確認核心目標**：先寫清楚今次最想完成嘅成果。\n2. **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n3. **檢查同調整**：完成每一步之後記錄進度。\n\n\`\`\`\n提示：目前係本機測試模式（未設定 GEMINI_API_KEY），部署上 Cloudflare 後就會自動連接真正 Gemini AI。\n\`\`\``
-      : `你好！收到你問：**${lastUser}**\n\n呢個係 **ChatDOG v2.0 本機預覽模式** 嘅即時串流模擬回覆：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- **粗體**、\`行內程式碼\` 同清單 Markdown 即時渲染\n- 本機 SQLite 雲端同步模擬儲存\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 Gemini！`;
+      ? `### 任務拆解（本機預覽模擬回覆 · ${modelName} / effort: ${effortLevel}）\n\n收到你嘅目標：**${lastUser}**\n\n1. **確認核心目標**：先寫清楚今次最想完成嘅成果。\n2. **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n3. **檢查同調整**：完成每一步之後記錄進度。\n\n\`\`\`\n提示：目前係本機測試模式（未設定 GEMINI_API_KEY），部署上 Cloudflare 後就會自動連接真正 Gemini AI。\n\`\`\``
+      : `你好！收到你問：**${lastUser}**\n\n呢個係 **ChatDOG v2.0 本機預覽模式** 嘅即時串流模擬回覆（\`${modelName}\` · thinking effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- **粗體**、\`行內程式碼\` 同清單 Markdown 即時渲染\n- 本機 SQLite 雲端同步模擬儲存\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 Gemini！`;
 
     if (String(url || "").includes(":streamGenerateContent")) {
       const encoder = new TextEncoder();
