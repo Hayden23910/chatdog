@@ -10,13 +10,28 @@ import {
 import { checkRateLimit } from "./rate-limit.js";
 import { getSessionUser } from "./db.js";
 
+export const EFFORT_MODEL_CHAINS = {
+  // 最快檔：gemini-3.5-flash-lite (thinking low) -> 失敗 fallback 去 gemini-3.6-flash (thinking low)
+  minimal: [
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
+    { model: "gemini-3.6-flash", thinkingLevel: "low" }
+  ],
+  // 中間檔位：一律用 gemini-3.8-flash，thinking level 跟返嗰檔
+  low: [{ model: "gemini-3.8-flash", thinkingLevel: "low" }],
+  medium: [{ model: "gemini-3.8-flash", thinkingLevel: "medium" }],
+  // 深度思考／最高檔：gemini-4-hydrogen (thinking xhigh) -> 失敗 fallback 去 gemini-3.8-flash (thinking high)
+  high: [
+    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh" },
+    { model: "gemini-3.8-flash", thinkingLevel: "high" }
+  ]
+};
 export const MODELS = [
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite"
 ];
-export const CHAT_MODELS = MODELS;
+export const CHAT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 export const THINKING_EFFORTS = ["minimal", "low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
@@ -24,12 +39,12 @@ const RETRY_DELAYS_MS = [400];
 const UPSTREAM_TIMEOUT_MS = 12000;
 const STREAM_FIRST_TOKEN_TIMEOUT_MS = 8500;
 const STREAM_CHUNK_TIMEOUT_MS = 12000;
-const TOTAL_CHAT_BUDGET_MS = 60000;
+const TOTAL_CHAT_BUDGET_MS = 90000;
 const EFFORT_TIMEOUTS_MS = {
   minimal: { connect: 8500, buffered: 12000 },
   low: { connect: 10000, buffered: 14000 },
   medium: { connect: 16000, buffered: 22000 },
-  high: { connect: 26000, buffered: 34000 }
+  high: { connect: 65000, buffered: 75000 }
 };
 export const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024;
 export const MAX_TRANSCRIBE_BODY_BYTES = 6 * 1024 * 1024;
@@ -208,29 +223,18 @@ const SYSTEM_INSTRUCTIONS = {
   task: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）回答，直接回應問題；遇到唔確定嘅資料要坦白講。用分步驟方式協助用戶完成任務，先列出清楚步驟，再補充必要提示。"
 };
 
-function getModelsForRequest(mode, thinkingEffort) {
-  void mode;
-  void thinkingEffort;
-  return MODELS;
+function getModelTargetsForRequest(thinkingEffort) {
+  return EFFORT_MODEL_CHAINS[thinkingEffort] || EFFORT_MODEL_CHAINS.minimal;
 }
 
-function buildGenerationConfig(model, thinkingEffort = "low") {
+function buildGenerationConfig(model, thinkingLevel = "low") {
+  void model;
   const config = {
     temperature: 0.7,
     maxOutputTokens: MAX_OUTPUT_TOKENS
   };
-  // gemini-4-hydrogen requests always carry thinkingLevel "low";
-  // gemini-3.5-flash-lite supports minimal/low/medium/high (defaults to minimal);
-  // gemini-3.8-flash / 3.6-flash support low/medium/high (clamp minimal -> low to avoid 400).
-  if (model === "gemini-4-hydrogen") {
-    config.thinkingConfig = { thinkingLevel: "low" };
-  } else if (model.includes("flash-lite")) {
-    if (thinkingEffort !== "minimal") {
-      config.thinkingConfig = { thinkingLevel: thinkingEffort };
-    }
-  } else {
-    const effectiveLevel = thinkingEffort === "minimal" ? "low" : thinkingEffort;
-    config.thinkingConfig = { thinkingLevel: effectiveLevel };
+  if (thinkingLevel) {
+    config.thinkingConfig = { thinkingLevel };
   }
   return config;
 }
@@ -361,7 +365,8 @@ async function requestCompleteReply(
   fetchImpl = fetch,
   deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS,
   thinkingEffort = "low",
-  hasAttachments = false
+  hasAttachments = false,
+  thinkingLevel = "low"
 ) {
   let contents = originalContents;
   let reply = "";
@@ -372,7 +377,7 @@ async function requestCompleteReply(
     const payload = JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents,
-      generationConfig: buildGenerationConfig(model, thinkingEffort)
+      generationConfig: buildGenerationConfig(model, thinkingLevel)
     });
 
     const result = await requestModel(model, payload, apiKey, fetchImpl, deadlineAt, bufferedTimeoutMs);
@@ -435,12 +440,13 @@ async function openGeminiSseStream(
   fetchImpl = fetch,
   deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS,
   thinkingEffort = "low",
-  hasAttachments = false
+  hasAttachments = false,
+  thinkingLevel = "low"
 ) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents,
-    generationConfig: buildGenerationConfig(model, thinkingEffort)
+    generationConfig: buildGenerationConfig(model, thinkingLevel)
   });
   const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
 
@@ -637,14 +643,15 @@ async function handleStreamingChat(
   deadlineAt,
   hasAttachments = false
 ) {
+  const startedAt = Date.now();
   const encoder = new TextEncoder();
-  const modelsToTry = getModelsForRequest(mode, thinkingEffort);
+  const targetsToTry = getModelTargetsForRequest(thinkingEffort);
   const systemInstruction = SYSTEM_INSTRUCTIONS[mode];
   const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
   let lastFailure = null;
   let sawRateLimit = false;
 
-  for (const model of modelsToTry) {
+  for (const { model, thinkingLevel } of targetsToTry) {
     const opened = await openGeminiSseStream(
       model,
       systemInstruction,
@@ -653,7 +660,8 @@ async function handleStreamingChat(
       fetchImpl,
       deadlineAt,
       thinkingEffort,
-      hasAttachments
+      hasAttachments,
+      thinkingLevel
     );
 
     if (!opened?.ok) {
@@ -665,6 +673,7 @@ async function handleStreamingChat(
           stream: true,
           model,
           thinkingEffort,
+          thinkingLevel,
           colo: request.cf?.colo || null,
           status: upstreamStatus || null,
           upstreamErrorStatus: opened?.upstreamError?.status || null,
@@ -694,10 +703,22 @@ async function handleStreamingChat(
         lastFailure = { model, emptyReply: true };
         continue;
       }
+      console.log(
+        JSON.stringify({
+          level: "info",
+          event: "chat_upstream_succeeded",
+          stream: true,
+          model,
+          thinkingEffort,
+          thinkingLevel,
+          colo: request.cf?.colo || null,
+          latencyMs: Date.now() - startedAt
+        })
+      );
       const stream = new ReadableStream({
         start(ctrl) {
           ctrl.enqueue(encodeSseEvent(encoder, { type: "delta", text }));
-          ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, truncated: false }));
+          ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: false }));
           ctrl.close();
         }
       });
@@ -817,7 +838,9 @@ async function handleStreamingChat(
               env.GEMINI_API_KEY,
               fetchImpl,
               deadlineAt,
-              thinkingEffort
+              thinkingEffort,
+              hasAttachments,
+              thinkingLevel
             );
             if (!contOpened?.ok || !contOpened.response?.body) {
               truncated = true;
@@ -855,7 +878,19 @@ async function handleStreamingChat(
 
           if (finishReason === "MAX_TOKENS") truncated = true;
           if (!cancelled) {
-            ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, truncated }));
+            console.log(
+              JSON.stringify({
+                level: "info",
+                event: "chat_upstream_succeeded",
+                stream: true,
+                model,
+                thinkingEffort,
+                thinkingLevel,
+                colo: request.cf?.colo || null,
+                latencyMs: Date.now() - startedAt
+              })
+            );
+            ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated }));
             ctrl.close();
           }
         } catch (error) {
@@ -1030,11 +1065,15 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   let thinkingEffort = body.mode === "task" ? "low" : "minimal";
-  if (body.thinkingEffort !== undefined && body.thinkingEffort !== null && body.thinkingEffort !== "") {
-    if (typeof body.thinkingEffort !== "string" || !VALID_THINKING_EFFORTS.has(body.thinkingEffort)) {
+  const rawEffort =
+    body.thinkingEffort !== undefined && body.thinkingEffort !== null && body.thinkingEffort !== ""
+      ? body.thinkingEffort
+      : body.effort;
+  if (rawEffort !== undefined && rawEffort !== null && rawEffort !== "") {
+    if (typeof rawEffort !== "string" || !VALID_THINKING_EFFORTS.has(rawEffort)) {
       return failResponse("invalid_thinking_effort", "思考強度必須係 minimal、low、medium 或 high。", 400);
     }
-    thinkingEffort = body.thinkingEffort;
+    thinkingEffort = rawEffort;
   }
 
   const wantsStream =
@@ -1061,7 +1100,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return failResponse("service_not_configured", "AI 服務尚未設定好，請稍後再試。", 503);
   }
 
-  const deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS;
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + TOTAL_CHAT_BUDGET_MS;
   if (wantsStream) {
     return handleStreamingChat(
       request,
@@ -1078,7 +1118,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   let lastFailure = null;
   let sawRateLimit = false;
 
-  for (const model of getModelsForRequest(body.mode, thinkingEffort)) {
+  for (const { model, thinkingLevel } of getModelTargetsForRequest(thinkingEffort)) {
     const result = await requestCompleteReply(
       model,
       SYSTEM_INSTRUCTIONS[body.mode],
@@ -1087,15 +1127,29 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       fetchImpl,
       deadlineAt,
       thinkingEffort,
-      hasAttachments
+      hasAttachments,
+      thinkingLevel
     );
 
     if (result?.completeReply) {
+      console.log(
+        JSON.stringify({
+          level: "info",
+          event: "chat_upstream_succeeded",
+          stream: false,
+          model: result.model,
+          thinkingEffort,
+          thinkingLevel,
+          colo: request.cf?.colo || null,
+          latencyMs: Date.now() - startedAt
+        })
+      );
       return jsonResponse({
         ok: true,
         reply: result.completeReply,
         model: result.model,
         thinkingEffort,
+        thinkingLevel,
         ...(result.truncated ? { truncated: true } : {})
       });
     }
@@ -1242,7 +1296,7 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
   let sawRateLimit = false;
 
   for (const model of CHAT_MODELS) {
-    const config = buildGenerationConfig(model, "minimal");
+    const config = buildGenerationConfig(model, "low");
     config.temperature = 0.1;
     config.maxOutputTokens = 2048;
 
