@@ -2883,15 +2883,12 @@ function renderUpgradePage() {
 
 // === src/chat.js ===
 const MODELS = [
+  "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite"
 ];
-const CHAT_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
-  "gemini-3.6-flash"
-];
+const CHAT_MODELS = MODELS;
 const THINKING_EFFORTS = ["minimal", "low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
@@ -3084,9 +3081,9 @@ const SYSTEM_INSTRUCTIONS = {
 };
 
 function getModelsForRequest(mode, thinkingEffort) {
-  if (thinkingEffort === "minimal") return CHAT_MODELS;
-  if (thinkingEffort === "medium" || thinkingEffort === "high") return MODELS;
-  return mode === "chat" ? CHAT_MODELS : MODELS;
+  void mode;
+  void thinkingEffort;
+  return MODELS;
 }
 
 function buildGenerationConfig(model, thinkingEffort = "low") {
@@ -3094,9 +3091,12 @@ function buildGenerationConfig(model, thinkingEffort = "low") {
     temperature: 0.7,
     maxOutputTokens: MAX_OUTPUT_TOKENS
   };
+  // gemini-4-hydrogen requests always carry thinkingLevel "low";
   // gemini-3.5-flash-lite supports minimal/low/medium/high (defaults to minimal);
   // gemini-3.8-flash / 3.6-flash support low/medium/high (clamp minimal -> low to avoid 400).
-  if (model.includes("flash-lite")) {
+  if (model === "gemini-4-hydrogen") {
+    config.thinkingConfig = { thinkingLevel: "low" };
+  } else if (model.includes("flash-lite")) {
     if (thinkingEffort !== "minimal") {
       config.thinkingConfig = { thinkingLevel: thinkingEffort };
     }
