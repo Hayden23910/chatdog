@@ -301,7 +301,7 @@
       ".account-wait-line:nth-child(3){animation-delay:.36s}" +
       "@keyframes chatdog-line-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}" +
       "@media(prefers-color-scheme:light){.account-wait-card{box-shadow:0 8px 22px rgba(24,36,24,.08)}.account-wait-card[data-effort=\"low\"]{background:linear-gradient(155deg,#f8fcf0,#eef5e3);border-color:#c6dca0}.account-wait-card[data-effort=\"medium\"]{background:linear-gradient(155deg,#faf6ff,#f0ebfc);border-color:#d8c4f7}.account-wait-card[data-effort=\"high\"]{background:linear-gradient(155deg,#fff8f3,#fdf0f5);border-color:#f6c5a3;box-shadow:0 10px 26px rgba(194,65,12,.09)}.account-wait-rail{background:rgba(0,0,0,.04)}.account-wait-bars i{background:#4d7c0f}.account-wait-bars i:nth-child(2){background:#65a30d}.account-wait-bars i:nth-child(3){background:#15803d}.account-wait-bars i:nth-child(4){background:#4d7c0f}.account-wait-orbit::before{border-color:rgba(124,58,237,.16);border-top-color:#7c3aed;border-right-color:#2563eb}.account-wait-orbit i{background:linear-gradient(135deg,#7c3aed,#2563eb)}.account-wait-ultra::before{border-top-color:#ea580c;border-right-color:#e11d48}.account-wait-ultra::after{border-bottom-color:#9333ea;border-left-color:#d97706}.account-wait-card[data-effort=\"low\"] .account-wait-badge{background:#e7f3cf;color:#365314;border-color:#bfd692}.account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:#ede4ff;color:#5b21b6;border-color:#d4bdfb}.account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,#ffedd5,#f3e8ff);color:#9a3412;border-color:#fdba74}.account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#3f6212 0%,#1a2e05 50%,#3f6212 100%)}.account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#5b21b6 0%,#1e3a8a 50%,#5b21b6 100%)}.account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#9a3412 0%,#6b21a8 50%,#9a3412 100%)}.account-wait-timer{color:#5b675b}.account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(77,124,15,.1) 0%,rgba(77,124,15,.26) 50%,rgba(77,124,15,.1) 100%)}.account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(124,58,237,.1) 0%,rgba(124,58,237,.25) 50%,rgba(37,99,235,.14) 75%,rgba(124,58,237,.1) 100%)}.account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(234,88,12,.11) 0%,rgba(225,29,72,.22) 48%,rgba(147,51,234,.22) 72%,rgba(234,88,12,.11) 100%)}}" +
-      "@media(prefers-reduced-motion:reduce){#account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}.account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line,.scifi-nebula,.scifi-orbital,.scifi-holo-grid,.scifi-scan-beam,.scifi-task-aurora,.scifi-transition-sweep{animation:none!important}.scifi-layer{transition:none!important}.account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}.account-stream-cursor{opacity:.6}}" +
+      "@media(prefers-reduced-motion:reduce){#account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}.account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line,.scifi-nebula,.scifi-orbital,.scifi-holo-grid,.scifi-scan-beam,.scifi-task-aurora,.scifi-transition-sweep,.scifi-mode-hud,.scifi-hud-bracket,.scifi-hud-bar i,.account-effort-trigger.is-lock-sheen::after,.account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread,.account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread,.account-main.is-entering-chat .account-composer-shell{animation:none!important}.scifi-mode-hud{display:none!important}.scifi-layer{transition:none!important}.account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}.account-stream-cursor{opacity:.6}}" +
       ".account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d1738 0%,#060a18 44%,#02040a 100%)!important;transition:background .7s ease}" +
       ".account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#06303c 0%,#04141e 44%,#02070b 100%)!important}" +
       ".account-main>:not(.account-scifi-bg){z-index:2}" +
@@ -353,10 +353,49 @@
       ".account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}" +
       ".account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}" +
       ".account-workspace[data-mode=\"task\"] .account-home-avatar{box-shadow:0 0 0 1px rgba(52,211,153,.42),0 0 34px rgba(16,185,129,.28)}" +
-      ".account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(16,185,129,.12);border:1px solid rgba(52,211,153,.28);color:#d1fae5;box-shadow:0 0 16px rgba(16,185,129,.1)}" +
+      ".account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{position:relative;overflow:hidden;cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(16,185,129,.12);border:1px solid rgba(52,211,153,.28);color:#d1fae5;box-shadow:0 0 16px rgba(16,185,129,.1)}" +
+      ".account-effort-trigger.is-lock-sheen{animation:chatdog-lock-pulse .85s cubic-bezier(.16,1,.3,1)}" +
+      ".account-effort-trigger.is-lock-sheen::after{content:\"\";position:absolute;inset:0;background:linear-gradient(110deg,transparent 20%,rgba(167,243,208,.55) 48%,rgba(217,241,108,.45) 54%,transparent 80%);transform:translateX(-120%);animation:chatdog-lock-sheen .72s cubic-bezier(.22,1,.36,1) .14s forwards}" +
+      "@keyframes chatdog-lock-pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.7),0 0 28px rgba(34,211,238,.55)}45%{box-shadow:0 0 0 7px rgba(52,211,153,0),0 0 22px rgba(16,185,129,.35)}100%{box-shadow:0 0 16px rgba(16,185,129,.1)}}" +
+      "@keyframes chatdog-lock-sheen{0%{transform:translateX(-120%)}100%{transform:translateX(140%)}}" +
+      ".scifi-mode-hud{position:absolute;top:64px;left:50%;z-index:6;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:12px;pointer-events:none;opacity:0;visibility:hidden;backdrop-filter:blur(16px) saturate(145%);-webkit-backdrop-filter:blur(16px) saturate(145%);max-width:calc(100% - 32px)}" +
+      ".scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(4,24,30,.86),rgba(6,38,34,.82));border:1px solid rgba(52,211,153,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(16,185,129,.26),inset 0 1px 0 rgba(167,243,208,.35)}" +
+      ".scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(12,16,38,.86),rgba(24,14,44,.82));border:1px solid rgba(129,140,248,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(99,102,241,.26),inset 0 1px 0 rgba(199,210,254,.35)}" +
+      ".scifi-mode-hud.is-playing{visibility:visible;animation:chatdog-aaa-hud 1.12s cubic-bezier(.16,1,.3,1) forwards}" +
+      "@keyframes chatdog-aaa-hud{0%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.92);clip-path:inset(0 38% 0 38%)}16%{opacity:1;transform:translateX(-50%) translateY(0) scale(1);clip-path:inset(0 0 0 0)}74%{opacity:1;transform:translateX(-50%) translateY(0) scale(1);clip-path:inset(0 0 0 0)}100%{opacity:0;transform:translateX(-50%) translateY(-6px) scale(1.03);clip-path:inset(0 18% 0 18%)}}" +
+      ".scifi-hud-bracket{width:8px;height:30px;flex:none;border-style:solid;border-width:0;opacity:.92}" +
+      ".scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#34d399;filter:drop-shadow(0 0 6px rgba(52,211,153,.7))}" +
+      ".scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#818cf8;filter:drop-shadow(0 0 6px rgba(129,140,248,.7))}" +
+      ".scifi-hud-bracket--l{border-top-width:2px;border-left-width:2px;border-bottom-width:2px;border-radius:3px 0 0 3px}" +
+      ".scifi-hud-bracket--r{border-top-width:2px;border-right-width:2px;border-bottom-width:2px;border-radius:0 3px 3px 0}" +
+      ".scifi-mode-hud.is-playing .scifi-hud-bracket--l{animation:chatdog-bracket-l .52s cubic-bezier(.16,1,.3,1) forwards}" +
+      ".scifi-mode-hud.is-playing .scifi-hud-bracket--r{animation:chatdog-bracket-r .52s cubic-bezier(.16,1,.3,1) forwards}" +
+      "@keyframes chatdog-bracket-l{0%{transform:translateX(-22px);opacity:0}100%{transform:translateX(0);opacity:1}}" +
+      "@keyframes chatdog-bracket-r{0%{transform:translateX(22px);opacity:0}100%{transform:translateX(0);opacity:1}}" +
+      ".scifi-hud-core{display:grid;gap:3px;text-align:center;min-width:0}" +
+      ".scifi-hud-kicker{font:700 9.5px/1.1 var(--mono);letter-spacing:.22em;text-transform:uppercase;opacity:.85;white-space:nowrap}" +
+      ".scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#6ee7b7}" +
+      ".scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#a5b4fc}" +
+      ".scifi-hud-title{font:700 12.5px/1.25 var(--sans);letter-spacing:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      ".scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#ecfdf5;text-shadow:0 0 14px rgba(52,211,153,.55)}" +
+      ".scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#eef2ff;text-shadow:0 0 14px rgba(129,140,248,.55)}" +
+      ".scifi-mode-hud.is-playing .scifi-hud-title{animation:chatdog-hud-track .56s cubic-bezier(.16,1,.3,1) forwards}" +
+      "@keyframes chatdog-hud-track{0%{letter-spacing:.34em;opacity:.3}100%{letter-spacing:.12em;opacity:1}}" +
+      ".scifi-hud-bar{height:2px;margin-top:2px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}" +
+      ".scifi-hud-bar i{display:block;height:100%;width:100%;transform-origin:left center;transform:scaleX(0)}" +
+      ".scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bar i{background:linear-gradient(90deg,#06b6d4,#34d399,#d9f16c)}" +
+      ".scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bar i{background:linear-gradient(90deg,#6366f1,#38bdf8,#c084fc)}" +
+      ".scifi-mode-hud.is-playing .scifi-hud-bar i{animation:chatdog-hud-charge .66s cubic-bezier(.22,1,.36,1) .06s forwards}" +
+      "@keyframes chatdog-hud-charge{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}" +
+      ".account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread{animation:chatdog-stage-in-task .54s cubic-bezier(.16,1,.3,1)}" +
+      ".account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread{animation:chatdog-stage-in-chat .5s cubic-bezier(.16,1,.3,1)}" +
+      ".account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-composer-shell{animation:chatdog-composer-snap .48s cubic-bezier(.16,1,.3,1)}" +
+      "@keyframes chatdog-stage-in-task{0%{opacity:.22;transform:scale(.955) translateY(8px);filter:brightness(1.25)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}" +
+      "@keyframes chatdog-stage-in-chat{0%{opacity:.28;transform:scale(1.03) translateY(-6px);filter:brightness(1.18)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}" +
+      "@keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}" +
       ".account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}" +
       ".account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}" +
-      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(248,250,253,.52) 0%,rgba(248,250,253,.14) 64%,transparent 100%)}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}}";
+      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(248,250,253,.52) 0%,rgba(248,250,253,.14) 64%,transparent 100%)}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}.scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}.scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}.scifi-hud-bar{background:rgba(0,0,0,.08)}}";
     document.head.append(style);
   }
 
@@ -884,6 +923,10 @@
       effortHighSub: "DOG Ultra · 深度推理",
       effortHighTip: "DOG Ultra — 深度思考（適合複雜推理與規劃）",
       effortTaskLocked: "任務模式固定使用最強模型 DOG Ultra · 深度",
+      hudTaskKicker: "SYS.LINK // 02 · DOG ULTRA",
+      hudTaskTitle: "戰術任務矩陣 · 已鎖定 DOG ULTRA",
+      hudChatKicker: "SYS.LINK // 01 · NEURAL COSMOS",
+      hudChatTitle: "星際神經對話 · 自由切換模型",
       attachAria: "附加圖片或檔案",
       attachmentsAria: "已附加圖片與檔案",
       addPhoto: "上傳相片",
@@ -1075,6 +1118,10 @@
       effortHighSub: "DOG Ultra · 深度推理",
       effortHighTip: "DOG Ultra — 深度思考（适合复杂推理与规划）",
       effortTaskLocked: "任务模式固定使用最强模型 DOG Ultra · 深度",
+      hudTaskKicker: "SYS.LINK // 02 · DOG ULTRA",
+      hudTaskTitle: "战术任务矩阵 · 已锁定 DOG ULTRA",
+      hudChatKicker: "SYS.LINK // 01 · NEURAL COSMOS",
+      hudChatTitle: "星际神经对话 · 自由切换模型",
       attachAria: "附加图片或文件",
       attachmentsAria: "已附加图片与文件",
       addPhoto: "上传图片",
@@ -1266,6 +1313,10 @@
       effortHighSub: "DOG Ultra · Deep reasoning",
       effortHighTip: "DOG Ultra — Deepest thinking for complex reasoning",
       effortTaskLocked: "Task mode is locked to DOG Ultra · Deep",
+      hudTaskKicker: "SYS.LINK // 02 · DOG ULTRA",
+      hudTaskTitle: "TACTICAL TASK MATRIX · DOG ULTRA LOCKED",
+      hudChatKicker: "SYS.LINK // 01 · NEURAL COSMOS",
+      hudChatTitle: "NEURAL COSMOS · ALL MODELS UNLOCKED",
       attachAria: "Attach photos or files",
       attachmentsAria: "Attached photos and files",
       addPhoto: "Upload photo",
@@ -1457,6 +1508,10 @@
       effortHighSub: "DOG Ultra · 深い推論",
       effortHighTip: "DOG Ultra — 複雑な課題向けの深い思考",
       effortTaskLocked: "タスクモードは最強モデル DOG Ultra · 高度 に固定されています",
+      hudTaskKicker: "SYS.LINK // 02 · DOG ULTRA",
+      hudTaskTitle: "戦術タスク起動 · DOG ULTRA 固定",
+      hudChatKicker: "SYS.LINK // 01 · NEURAL COSMOS",
+      hudChatTitle: "星間ニューラル会話 · 全モデル選択可",
       attachAria: "写真またはファイルを添付",
       attachmentsAria: "添付された写真とファイル",
       addPhoto: "写真をアップロード",
@@ -4861,6 +4916,33 @@
 
     const canvas = q("#account-scifi-canvas", bgRoot);
     const sweepEl = q("#account-scifi-sweep", bgRoot);
+    let hudEl = q("#account-scifi-hud", mainEl);
+    if (!hudEl) {
+      hudEl = document.createElement("div");
+      hudEl.className = "scifi-mode-hud";
+      hudEl.id = "account-scifi-hud";
+      hudEl.setAttribute("aria-hidden", "true");
+      const bl = document.createElement("span");
+      bl.className = "scifi-hud-bracket scifi-hud-bracket--l";
+      const br = document.createElement("span");
+      br.className = "scifi-hud-bracket scifi-hud-bracket--r";
+      const core = document.createElement("div");
+      core.className = "scifi-hud-core";
+      const kicker = document.createElement("div");
+      kicker.className = "scifi-hud-kicker";
+      kicker.id = "account-scifi-hud-kicker";
+      const title = document.createElement("div");
+      title.className = "scifi-hud-title";
+      title.id = "account-scifi-hud-title";
+      const bar = document.createElement("div");
+      bar.className = "scifi-hud-bar";
+      bar.append(document.createElement("i"));
+      core.append(kicker, title, bar);
+      hudEl.append(bl, core, br);
+      bgRoot.after(hudEl);
+    }
+    const hudKickerEl = q("#account-scifi-hud-kicker", hudEl);
+    const hudTitleEl = q("#account-scifi-hud-title", hudEl);
     const ctx = canvas?.getContext?.("2d", { alpha: true });
     if (!canvas || !ctx) return { sync() {} };
 
@@ -4882,6 +4964,17 @@
     let pointerActive = false;
     let cursorScreenX = 0;
     let cursorScreenY = 0;
+    let hudClearTimer = null;
+
+    // AAA Cinematic Mode-Transition VFX state
+    const transitionFx = {
+      active: false,
+      dir: "task", // "task" | "chat"
+      t: 0,
+      duration: 1.08,
+      rays: [],
+      embers: []
+    };
 
     // Deterministic-seed pseudo-random for rich, balanced composition
     let seed = 20261207;
@@ -5383,6 +5476,337 @@
       ctx.restore();
     }
 
+    function drawHexCell(cx, cy, r) {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i * Math.PI) / 3 + Math.PI / 6;
+        const hx = cx + Math.cos(a) * r;
+        const hy = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(hx, hy);
+        else ctx.lineTo(hx, hy);
+      }
+      ctx.closePath();
+    }
+
+    function drawTransitionFx(isLight, dt) {
+      if (!transitionFx.active) return;
+      if (dt > 0) transitionFx.t += dt;
+      const p = transitionFx.t / transitionFx.duration;
+      if (p >= 1) {
+        transitionFx.active = false;
+        return;
+      }
+
+      const isToTask = transitionFx.dir === "task";
+      const cx = width * 0.5;
+      const cy = height * 0.46;
+      const maxR = Math.hypot(width, height) * 0.64;
+      const easeOut3 = v => 1 - Math.pow(1 - Math.max(0, Math.min(1, v)), 3);
+      const easeOut4 = v => 1 - Math.pow(1 - Math.max(0, Math.min(1, v)), 4);
+
+      ctx.save();
+      if (!isLight) ctx.globalCompositeOperation = "lighter";
+
+      if (isToTask) {
+        // 1. Twin Vertical Laser Split-Scan + Materializing Hexagonal Honeycomb Forcefield
+        if (p < 0.78) {
+          const scanP = easeOut3(p / 0.72);
+          const fade = Math.sin(Math.min(1, p / 0.78) * Math.PI);
+          const yUp = cy - scanP * (cy + 90);
+          const yDown = cy + scanP * (height - cy + 90);
+          const bandH = Math.max(70, height * 0.14);
+
+          // Illuminating hex lattice along the twin scan wavefronts
+          const hexR = Math.max(24, Math.min(38, width * 0.032));
+          const stepX = hexR * Math.sqrt(3);
+          const stepY = hexR * 1.5;
+          ctx.lineWidth = 1.05;
+          for (let row = -1; row * stepY <= height + hexR; row += 1) {
+            const hy = row * stepY;
+            const dUp = Math.abs(hy - yUp);
+            const dDown = Math.abs(hy - yDown);
+            const dist = Math.min(dUp, dDown);
+            if (dist > bandH) continue;
+            const rowStrength = (1 - dist / bandH) * fade;
+            const offsetX = row % 2 === 0 ? 0 : stepX * 0.5;
+            for (let col = -1; col * stepX <= width + hexR; col += 1) {
+              const hx = col * stepX + offsetX;
+              const edgeBoost = 0.45 + 0.55 * Math.min(1, Math.abs(hx - cx) / (width * 0.48));
+              const cellAlpha = rowStrength * edgeBoost * (isLight ? 0.24 : 0.42);
+              if (cellAlpha <= 0.02) continue;
+              ctx.strokeStyle = isLight ? `rgba(13,148,136,${cellAlpha})` : `rgba(34,211,238,${cellAlpha})`;
+              drawHexCell(hx, hy, hexR - 1.5);
+              ctx.stroke();
+              if (cellAlpha > 0.22 && ((row * 7 + col * 13) & 3) === 0) {
+                ctx.fillStyle = isLight ? `rgba(13,148,136,${cellAlpha * 0.24})` : `rgba(52,211,153,${cellAlpha * 0.22})`;
+                ctx.fill();
+              }
+            }
+          }
+
+          // Twin razor-sharp laser curtains (upper & lower)
+          for (const [beamY, dirSign] of [
+            [yUp, 1],
+            [yDown, -1]
+          ]) {
+            if (beamY < -100 || beamY > height + 100) continue;
+            const grad = ctx.createLinearGradient(0, beamY, 0, beamY + dirSign * 64);
+            grad.addColorStop(0, isLight ? `rgba(13,148,136,${0.62 * fade})` : `rgba(167,243,208,${0.92 * fade})`);
+            grad.addColorStop(0.16, isLight ? `rgba(8,145,178,${0.28 * fade})` : `rgba(34,211,238,${0.42 * fade})`);
+            grad.addColorStop(1, "rgba(16,185,129,0)");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, dirSign > 0 ? beamY : beamY - 64, width, 64);
+
+            ctx.strokeStyle = isLight ? `rgba(13,148,136,${0.8 * fade})` : `rgba(236,253,245,${0.96 * fade})`;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, beamY);
+            ctx.lineTo(width, beamY);
+            ctx.stroke();
+          }
+        }
+
+        // 2. Double Chromatic Quantum Shockwave Rings
+        if (p < 0.7) {
+          const sp1 = easeOut4(p / 0.62);
+          const a1 = (1 - sp1) * (isLight ? 0.55 : 0.85);
+          if (a1 > 0.01) {
+            const r1 = 18 + sp1 * maxR * 1.12;
+            ctx.strokeStyle = isLight ? `rgba(8,145,178,${a1})` : `rgba(34,211,238,${a1})`;
+            ctx.lineWidth = 1 + (1 - sp1) * 4.2;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          if (p > 0.04) {
+            const sp2 = easeOut4((p - 0.04) / 0.64);
+            const a2 = (1 - sp2) * (isLight ? 0.45 : 0.72);
+            if (a2 > 0.01) {
+              const r2 = 10 + sp2 * maxR * 0.96;
+              ctx.strokeStyle = isLight ? `rgba(13,148,136,${a2})` : `rgba(52,211,153,${a2})`;
+              ctx.lineWidth = 0.8 + (1 - sp2) * 3.0;
+              ctx.beginPath();
+              ctx.arc(cx, cy, r2, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+          // Core ignition bloom
+          if (p < 0.34) {
+            const flare = Math.sin((p / 0.34) * Math.PI);
+            const bloomR = Math.min(width, height) * (0.28 + easeOut3(p / 0.34) * 0.35);
+            const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
+            bg.addColorStop(0, isLight ? `rgba(13,148,136,${0.26 * flare})` : `rgba(217,241,108,${0.42 * flare})`);
+            bg.addColorStop(0.38, isLight ? `rgba(8,145,178,${0.14 * flare})` : `rgba(34,211,238,${0.26 * flare})`);
+            bg.addColorStop(1, "rgba(16,185,129,0)");
+            ctx.fillStyle = bg;
+            ctx.beginPath();
+            ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // 3. 64 Radial Hyperspace Warp-Speed Light Streaks
+        if (p < 0.62) {
+          const wp = p / 0.62;
+          const wFade = Math.sin(wp * Math.PI);
+          for (let i = 0; i < transitionFx.rays.length; i += 1) {
+            const ray = transitionFx.rays[i];
+            const prog = easeOut3(Math.min(1, wp * ray.speed));
+            const rHead = 28 + prog * maxR * ray.reach;
+            const rTail = Math.max(12, rHead - ray.len * (1 - prog * 0.45));
+            const x0 = cx + Math.cos(ray.ang) * rTail;
+            const y0 = cy + Math.sin(ray.ang) * rTail;
+            const x1 = cx + Math.cos(ray.ang) * rHead;
+            const y1 = cy + Math.sin(ray.ang) * rHead;
+            const rg = ctx.createLinearGradient(x0, y0, x1, y1);
+            rg.addColorStop(0, "rgba(16,185,129,0)");
+            rg.addColorStop(
+              0.65,
+              ray.accent
+                ? isLight
+                  ? `rgba(101,163,13,${0.42 * wFade})`
+                  : `rgba(217,241,108,${0.62 * wFade})`
+                : isLight
+                  ? `rgba(8,145,178,${0.44 * wFade})`
+                  : `rgba(34,211,238,${0.68 * wFade})`
+            );
+            rg.addColorStop(1, isLight ? `rgba(13,148,136,${0.68 * wFade})` : `rgba(236,253,245,${0.95 * wFade})`);
+            ctx.strokeStyle = rg;
+            ctx.lineWidth = ray.width;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+          }
+        }
+
+        // 4. Dual Counter-Rotating Hexagonal Tactical Aperture Iris (Snaps & Locks!)
+        if (p < 0.9) {
+          const ap = p / 0.9;
+          const coreR = Math.min(width, height) * 0.33;
+          let scale = 1;
+          let alpha = 0;
+          if (ap < 0.34) {
+            const k = easeOut4(ap / 0.34);
+            scale = 1.68 - k * 0.72; // Snaps sharply from 1.68 -> 0.96
+            alpha = k;
+          } else if (ap < 0.62) {
+            scale = 0.96 + ((ap - 0.34) / 0.28) * 0.05; // Brief tactical lock hold
+            alpha = 1;
+          } else {
+            const k = (ap - 0.62) / 0.38;
+            scale = 1.01 + k * 0.22; // Expands smoothly into HUD
+            alpha = 1 - k;
+          }
+          const lockFlare = ap > 0.28 && ap < 0.48 ? Math.sin(((ap - 0.28) / 0.2) * Math.PI) : 0;
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(scale, scale);
+
+          // Outer 6 segmented bevelled shutter arcs
+          ctx.save();
+          ctx.rotate(-ap * 1.45);
+          ctx.lineWidth = 2.6 + lockFlare * 2.2;
+          for (let b = 0; b < 6; b += 1) {
+            const a0 = (b * Math.PI) / 3 + 0.09;
+            const a1 = a0 + Math.PI / 3 - 0.18;
+            ctx.strokeStyle =
+              lockFlare > 0.25
+                ? isLight
+                  ? `rgba(13,148,136,${alpha * 0.8})`
+                  : `rgba(217,241,108,${alpha * 0.92})`
+                : isLight
+                  ? `rgba(8,145,178,${alpha * 0.56})`
+                  : `rgba(34,211,238,${alpha * 0.78})`;
+            ctx.beginPath();
+            ctx.arc(0, 0, coreR * 0.88, a0, a1);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // Inner counter-rotating sharp hexagon + 6 lock-on ticks
+          ctx.save();
+          ctx.rotate(ap * 1.9);
+          ctx.strokeStyle = isLight ? `rgba(13,148,136,${alpha * 0.62})` : `rgba(52,211,153,${alpha * 0.85})`;
+          ctx.lineWidth = 1.7 + lockFlare * 1.4;
+          drawHexCell(0, 0, coreR * 0.62);
+          ctx.stroke();
+          for (let v = 0; v < 6; v += 1) {
+            const ang = (v * Math.PI) / 3 + Math.PI / 6;
+            const rIn = coreR * 0.64;
+            const rOut = coreR * (0.74 + lockFlare * 0.14);
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+            ctx.lineTo(Math.cos(ang) * rOut, Math.sin(ang) * rOut);
+            ctx.stroke();
+          }
+          ctx.restore();
+          ctx.restore();
+        }
+      } else {
+        // REVERSE TRANSITION (Task -> Chat: "Neural Cosmos Re-Entry")
+        if (p < 0.72) {
+          const sp = easeOut4(p / 0.72);
+          const a = (1 - sp) * (isLight ? 0.52 : 0.82);
+          const r1 = 16 + sp * maxR * 1.05;
+          ctx.strokeStyle = isLight ? `rgba(79,70,229,${a})` : `rgba(129,140,248,${a})`;
+          ctx.lineWidth = 1 + (1 - sp) * 3.8;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (p > 0.05) {
+            const sp2 = easeOut4((p - 0.05) / 0.67);
+            const a2 = (1 - sp2) * (isLight ? 0.42 : 0.68);
+            ctx.strokeStyle = isLight ? `rgba(147,51,234,${a2})` : `rgba(192,132,252,${a2})`;
+            ctx.lineWidth = 0.8 + (1 - sp2) * 2.6;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 10 + sp2 * maxR * 0.88, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          if (p < 0.36) {
+            const flare = Math.sin((p / 0.36) * Math.PI);
+            const bloomR = Math.min(width, height) * (0.28 + easeOut3(p / 0.36) * 0.32);
+            const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
+            bg.addColorStop(0, isLight ? `rgba(99,102,241,${0.24 * flare})` : `rgba(192,132,252,${0.4 * flare})`);
+            bg.addColorStop(0.45, isLight ? `rgba(14,165,233,${0.14 * flare})` : `rgba(56,189,248,${0.24 * flare})`);
+            bg.addColorStop(1, "rgba(79,70,229,0)");
+            ctx.fillStyle = bg;
+            ctx.beginPath();
+            ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        // Starlight warp burst
+        if (p < 0.64) {
+          const wp = p / 0.64;
+          const wFade = Math.sin(wp * Math.PI);
+          for (let i = 0; i < transitionFx.rays.length; i += 1) {
+            const ray = transitionFx.rays[i];
+            const prog = easeOut3(Math.min(1, wp * ray.speed));
+            const rHead = 24 + prog * maxR * ray.reach;
+            const rTail = Math.max(10, rHead - ray.len * (1 - prog * 0.4));
+            const x0 = cx + Math.cos(ray.ang) * rTail;
+            const y0 = cy + Math.sin(ray.ang) * rTail;
+            const x1 = cx + Math.cos(ray.ang) * rHead;
+            const y1 = cy + Math.sin(ray.ang) * rHead;
+            const rg = ctx.createLinearGradient(x0, y0, x1, y1);
+            rg.addColorStop(0, "rgba(99,102,241,0)");
+            rg.addColorStop(0.65, ray.accent ? `rgba(192,132,252,${0.62 * wFade})` : `rgba(96,165,250,${0.62 * wFade})`);
+            rg.addColorStop(1, isLight ? `rgba(79,70,229,${0.65 * wFade})` : `rgba(238,242,255,${0.92 * wFade})`);
+            ctx.strokeStyle = rg;
+            ctx.lineWidth = ray.width;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 5. Kinetic Energy Ember Sparks (both directions, mode-colored!)
+      const drag = dt > 0 ? Math.exp(-2.8 * dt) : 1;
+      for (let i = 0; i < transitionFx.embers.length; i += 1) {
+        const em = transitionFx.embers[i];
+        if (dt > 0) {
+          em.x += em.vx * dt;
+          em.y += em.vy * dt;
+          em.vx *= drag;
+          em.vy *= drag;
+        }
+        const ea = Math.max(0, (1 - p) * (0.55 + 0.45 * Math.sin(elapsed * 14 + em.phase)));
+        if (ea <= 0.02) continue;
+        if (isToTask) {
+          ctx.fillStyle = em.accent
+            ? isLight
+              ? `rgba(101,163,13,${ea * 0.85})`
+              : `rgba(217,241,108,${ea})`
+            : isLight
+              ? `rgba(13,148,136,${ea * 0.8})`
+              : `rgba(103,232,249,${ea})`;
+        } else {
+          ctx.fillStyle = em.accent
+            ? isLight
+              ? `rgba(124,58,237,${ea * 0.85})`
+              : `rgba(216,180,254,${ea})`
+            : isLight
+              ? `rgba(2,132,199,${ea * 0.8})`
+              : `rgba(186,230,253,${ea})`;
+        }
+        const sz = em.size * (0.45 + 0.55 * (1 - p));
+        ctx.save();
+        ctx.translate(em.x, em.y);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
     function drawFrame(dt) {
       if (!width || !height) resize();
       if (!width || !height) return;
@@ -5405,6 +5829,7 @@
       const isLight = lightMq.matches;
       drawChatCosmos(1 - modeMix, isLight, dt);
       drawTaskCommand(modeMix, isLight, dt);
+      drawTransitionFx(isLight, dt);
     }
 
     function loop(ts) {
@@ -5422,13 +5847,89 @@
         rafId = 0;
       }
       lastTs = 0;
+      transitionFx.active = false;
+      if (hudClearTimer) {
+        clearTimeout(hudClearTimer);
+        hudClearTimer = null;
+      }
+      hudEl?.classList.remove("is-playing");
+      mainEl.classList.remove("is-entering-task", "is-entering-chat");
+      effortTrigger?.classList.remove("is-lock-sheen");
     }
 
-    function triggerSweep() {
-      if (!sweepEl || reduceMq.matches) return;
-      sweepEl.classList.remove("is-sweeping");
-      void sweepEl.offsetWidth;
-      sweepEl.classList.add("is-sweeping");
+    function triggerModeTransition(nextDir) {
+      if (reduceMq.matches) return;
+      const isToTask = nextDir === "task";
+      if (!width || !height) resize();
+      const cx = (width || 800) * 0.5;
+      const cy = (height || 640) * 0.46;
+
+      // 1. Seed AAA Canvas hyperspace burst, iris, hex-wave & embers
+      const rayCount = isToTask ? 64 : 52;
+      transitionFx.active = true;
+      transitionFx.dir = nextDir;
+      transitionFx.t = 0;
+      transitionFx.duration = isToTask ? 1.08 : 0.94;
+      transitionFx.rays = Array.from({ length: rayCount }, (_, i) => ({
+        ang: (i / rayCount) * Math.PI * 2 + (rand() - 0.5) * 0.07,
+        speed: 0.92 + rand() * 0.65,
+        reach: 0.72 + rand() * 0.48,
+        len: 44 + rand() * 96,
+        width: 0.9 + rand() * 1.65,
+        accent: rand() > 0.72
+      }));
+      transitionFx.embers = Array.from({ length: isToTask ? 42 : 34 }, () => {
+        const ang = rand() * Math.PI * 2;
+        const spd = 180 + rand() * 520;
+        return {
+          x: cx + Math.cos(ang) * (16 + rand() * 40),
+          y: cy + Math.sin(ang) * (16 + rand() * 40),
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          size: 1.5 + rand() * 2.5,
+          phase: rand() * Math.PI * 2,
+          accent: rand() > 0.68
+        };
+      });
+
+      // 2. Diagonal chromatic veil sweep
+      if (sweepEl) {
+        sweepEl.classList.remove("is-sweeping");
+        void sweepEl.offsetWidth;
+        sweepEl.classList.add("is-sweeping");
+      }
+
+      // 3. AAA Tactical HUD Banner + Stage Materialization + DOG Ultra Lock-On Sheen
+      if (hudClearTimer) {
+        clearTimeout(hudClearTimer);
+        hudClearTimer = null;
+      }
+      if (hudEl) {
+        hudEl.dataset.dir = nextDir;
+        if (hudKickerEl) hudKickerEl.textContent = isToTask ? t("hudTaskKicker") : t("hudChatKicker");
+        if (hudTitleEl) hudTitleEl.textContent = isToTask ? t("hudTaskTitle") : t("hudChatTitle");
+        hudEl.classList.remove("is-playing");
+        void hudEl.offsetWidth;
+        hudEl.classList.add("is-playing");
+      }
+      mainEl.classList.remove("is-entering-task", "is-entering-chat");
+      void mainEl.offsetWidth;
+      mainEl.classList.add(isToTask ? "is-entering-task" : "is-entering-chat");
+
+      if (effortTrigger) {
+        effortTrigger.classList.remove("is-lock-sheen");
+        if (isToTask) {
+          void effortTrigger.offsetWidth;
+          effortTrigger.classList.add("is-lock-sheen");
+        }
+      }
+
+      hudClearTimer = setTimeout(() => {
+        hudClearTimer = null;
+        hudEl?.classList.remove("is-playing");
+        mainEl.classList.remove("is-entering-task", "is-entering-chat");
+        effortTrigger?.classList.remove("is-lock-sheen");
+      }, 1220);
     }
 
     function sync({ sweep = false } = {}) {
@@ -5437,7 +5938,7 @@
         return;
       }
       resize();
-      if (sweep) triggerSweep();
+      if (sweep) triggerModeTransition(chatMode);
       if (reduceMq.matches) {
         stop();
         drawFrame(0);

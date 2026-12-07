@@ -2801,8 +2801,12 @@ test("Task mode is strictly locked to DOG Ultra (high/xhigh) on both backend and
   // Frontend display-only lock styles & helpers exist in both index.html and app.js
   assert.ok(PUBLIC_INDEX_HTML.includes(".account-effort-trigger.is-locked"));
   assert.ok(PUBLIC_INDEX_HTML.includes('.account-workspace[data-mode="task"] #account-effort-bar'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-hud"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes("chatdog-aaa-hud"));
   assert.ok(PUBLIC_APP_JS.includes("function getEffectiveEffort("));
   assert.ok(PUBLIC_APP_JS.includes("effortTaskLocked"));
+  assert.ok(PUBLIC_APP_JS.includes("drawTransitionFx"));
+  assert.ok(PUBLIC_APP_JS.includes("triggerModeTransition"));
 });
 
 
