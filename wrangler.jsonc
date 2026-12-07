@@ -5,7 +5,7 @@
   "compatibility_date": "2026-12-05",
   "compatibility_flags": ["nodejs_compat"],
   "placement": {
-    "region": "gcp:asia-southeast1"
+    "region": "gcp:us-west1"
   },
   "observability": {
     "enabled": true,

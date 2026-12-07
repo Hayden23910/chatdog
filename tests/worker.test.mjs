@@ -2477,6 +2477,114 @@ test("Latency optimizations preserve exact models while enabling includeThoughts
   assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"high\"]"));
 });
 
+test("US West placement config & streaming resilience recover from stray egress geo-flake and multi-503 spikes", async () => {
+  const wranglerConfig = JSON.parse(fs.readFileSync(path.join(process.cwd(), "wrangler.jsonc"), "utf8"));
+  assert.equal(wranglerConfig.placement?.region, "gcp:us-west1");
+
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "ResilienceQA", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const makeSse = text => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        ctrl.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }] })}\n\n`
+          )
+        );
+        ctrl.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  };
+
+  // 1) After 503 proves region is reachable, a single stray 400 FAILED_PRECONDITION on fallback retries once and succeeds
+  let liteGeoAttempts = 0;
+  const geoFlakeRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "medium", messages: [{ role: "user", content: "測試地區誤判重連" }] }
+    }),
+    env,
+    async url => {
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      if (model === "gemini-4-hydrogen" || model === "gemini-3.8-flash") {
+        return new Response(JSON.stringify({ error: { code: 503, status: "UNAVAILABLE", message: "busy" } }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+      liteGeoAttempts += 1;
+      if (liteGeoAttempts === 1) {
+        return new Response(
+          JSON.stringify({
+            error: { code: 400, status: "FAILED_PRECONDITION", message: "User location is not supported for the API use." }
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return makeSse("重連成功！");
+    }
+  );
+  assert.equal(geoFlakeRes.status, 200);
+  const geoFlakeText = await geoFlakeRes.text();
+  assert.ok(geoFlakeText.includes("重連成功！"));
+  assert.equal(liteGeoAttempts, 2);
+
+  // 2) Genuine region block on attempt #1 still fast-fails with zero wasted retries
+  let directGeoAttempts = 0;
+  const directGeoRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "low", messages: [{ role: "user", content: "真正封鎖地區" }] }
+    }),
+    env,
+    async () => {
+      directGeoAttempts += 1;
+      return new Response(
+        JSON.stringify({
+          error: { code: 400, status: "FAILED_PRECONDITION", message: "User location is not supported for the API use." }
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  const directGeoText = await directGeoRes.text();
+  assert.ok(directGeoText.includes('"code":"region_unsupported"'));
+  assert.equal(directGeoAttempts, 1);
+
+  // 3) Final fallback survives 2 brief 503 spikes and succeeds on the 3rd attempt
+  let lite503Attempts = 0;
+  const spikeRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "high", messages: [{ role: "user", content: "測試短暫 503" }] }
+    }),
+    env,
+    async url => {
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      if (model === "gemini-4-hydrogen" || model === "gemini-3.8-flash") {
+        return new Response("busy", { status: 503 });
+      }
+      lite503Attempts += 1;
+      if (lite503Attempts <= 2) return new Response("blip", { status: 503 });
+      return makeSse("撐過 503 成功回覆！");
+    }
+  );
+  const spikeText = await spikeRes.text();
+  assert.ok(spikeText.includes("撐過 503 成功回覆！"));
+  assert.equal(lite503Attempts, 3);
+});
+
 
 
 

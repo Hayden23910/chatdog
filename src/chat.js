@@ -41,7 +41,7 @@ export const THINKING_EFFORTS = ["low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
 const RETRY_DELAYS_MS = [400];
-const STREAM_FINAL_RETRY_DELAY_MS = 150;
+const STREAM_FINAL_RETRY_DELAYS_MS = [180, 750];
 const BACKUP_DEGRADED_COOLDOWN_MS = 60000;
 const BACKUP_DEGRADED_PROBE_TIMEOUT_MS = 2500;
 const backupDegradedUntil = new Map();
@@ -483,7 +483,7 @@ async function openGeminiSseStream(
   thinkingLevel = "low",
   externalSignal = null,
   connectTimeoutOverrideMs = null,
-  { allowRetry = true, precomputedTimeout = false } = {}
+  { allowRetry = true, precomputedTimeout = false, retryOnGeoFlake = false } = {}
 ) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -497,9 +497,11 @@ async function openGeminiSseStream(
       : connectTimeoutOverrideMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
     : effortConnectMs;
 
-  const maxAttempts = allowRetry ? 2 : 1;
+  const retryDelays = allowRetry ? STREAM_FINAL_RETRY_DELAYS_MS : [];
+  let retryIndex = 0;
+  let geoFlakeRetried = false;
   let lastFailure = null;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+  while (true) {
     if (externalSignal?.aborted) {
       return { model, error: Object.assign(new Error("Client cancelled"), { name: "AbortError" }) };
     }
@@ -566,7 +568,20 @@ async function openGeminiSseStream(
         externalSignal?.removeEventListener?.("abort", onExternalAbort);
       }
       lastFailure = { ok: false, model, response, upstreamError };
-      if (![503, 504].includes(response.status) || attempt === maxAttempts - 1) {
+      const isGeoFlake =
+        retryOnGeoFlake &&
+        !geoFlakeRetried &&
+        response.status === 400 &&
+        (upstreamError?.status === "FAILED_PRECONDITION" ||
+          /location is not supported/i.test(upstreamError?.message || ""));
+      if (isGeoFlake) {
+        geoFlakeRetried = true;
+        const delayMs = Math.min(STREAM_FINAL_RETRY_DELAYS_MS[0], Math.max(0, deadlineAt - Date.now()));
+        if (delayMs <= 0) break;
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+        continue;
+      }
+      if (![503, 504].includes(response.status) || retryIndex >= retryDelays.length) {
         break;
       }
     } catch (error) {
@@ -576,12 +591,13 @@ async function openGeminiSseStream(
       }
       externalSignal?.removeEventListener?.("abort", onExternalAbort);
       lastFailure = { ok: false, model, error };
-      if (externalSignal?.aborted || error?.name === "AbortError" || attempt === maxAttempts - 1) {
+      if (externalSignal?.aborted || error?.name === "AbortError" || retryIndex >= retryDelays.length) {
         break;
       }
     }
 
-    const delayMs = Math.min(STREAM_FINAL_RETRY_DELAY_MS, Math.max(0, deadlineAt - Date.now()));
+    const delayMs = Math.min(retryDelays[retryIndex], Math.max(0, deadlineAt - Date.now()));
+    retryIndex += 1;
     if (delayMs <= 0) break;
     await new Promise(resolve => setTimeout(resolve, delayMs));
   }
@@ -798,6 +814,7 @@ async function handleStreamingChat(
 
       let lastFailure = null;
       let sawRateLimit = false;
+      let sawReachableUpstream = false;
 
       try {
         const useHealthTrack = fetchImpl === fetch;
@@ -824,7 +841,7 @@ async function handleStreamingChat(
             thinkingLevel,
             streamAbort.signal,
             targetTimeoutMs,
-            { allowRetry: isLastTarget, precomputedTimeout: true }
+            { allowRetry: isLastTarget, precomputedTimeout: true, retryOnGeoFlake: sawReachableUpstream }
           );
 
           if (cancelled) {
@@ -835,6 +852,9 @@ async function handleStreamingChat(
 
           if (!opened?.ok) {
             const upstreamStatus = opened?.response?.status;
+            if (upstreamStatus === 429 || upstreamStatus === 503 || upstreamStatus === 504) {
+              sawReachableUpstream = true;
+            }
             if (upstreamStatus === 429 || upstreamStatus === 503 || upstreamStatus === 504 || opened?.error?.name === "AbortError") {
               markBackupModelDegraded(model, isBackup, useHealthTrack);
             }
