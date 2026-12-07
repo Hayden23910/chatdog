@@ -1553,22 +1553,22 @@
       effTrigger.setAttribute("aria-expanded", "false");
       effTrigger.setAttribute("aria-controls", "account-effort-bar");
       const sparkSvg = createSvgEl("svg", {
-        class: "account-sparkle-icon", width: 17, height: 17, viewBox: "0 0 24 24", "aria-hidden": "true"
+        class: "account-sparkle-icon", width: 18, height: 18, viewBox: "0 0 24 24", "aria-hidden": "true"
       });
       const defs = createSvgEl("defs");
-      const grad = createSvgEl("linearGradient", { id: "chatdog-spark-grad", x1: "0%", y1: "0%", x2: "100%", y2: "100%" });
+      const grad = createSvgEl("linearGradient", { id: "chatdog-dog-grad", x1: "10%", y1: "0%", x2: "90%", y2: "100%" });
       grad.append(
-        createSvgEl("stop", { offset: "0%", "stop-color": "#fbbc05" }),
-        createSvgEl("stop", { offset: "35%", "stop-color": "#ea4335" }),
-        createSvgEl("stop", { offset: "68%", "stop-color": "#9b72cb" }),
-        createSvgEl("stop", { offset: "100%", "stop-color": "#4285f4" })
+        createSvgEl("stop", { offset: "0%", "stop-color": "#d9f16c" }),
+        createSvgEl("stop", { offset: "50%", "stop-color": "#2dd4bf" }),
+        createSvgEl("stop", { offset: "100%", "stop-color": "#6366f1" })
       );
       defs.append(grad);
       sparkSvg.append(
         defs,
         createSvgEl("path", {
-          fill: "url(#chatdog-spark-grad)",
-          d: "M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"
+          fill: "url(#chatdog-dog-grad)",
+          "fill-rule": "evenodd",
+          d: "M4.5 10.5L4.1 3.9Q4 2.2 5.6 2.9L9.6 6.1Q12 5.4 14.4 6.1L18.4 2.9Q20 2.2 19.9 3.9L19.5 10.5C20.9 13.3 20.6 16.9 17.8 19.3C15.9 20.9 13.8 21.6 12 21.6C10.2 21.6 8.1 20.9 6.2 19.3C3.4 16.9 3.1 13.3 4.5 10.5ZM8.6 11.2A1.35 1.35 0 1 0 8.6 13.9A1.35 1.35 0 1 0 8.6 11.2ZM15.4 11.2A1.35 1.35 0 1 0 15.4 13.9A1.35 1.35 0 1 0 15.4 11.2ZM10.2 15.7Q12 15 13.8 15.7Q14.3 16 13.9 16.6L12.55 18.1Q12 18.7 11.45 18.1L10.1 16.6Q9.7 16 10.2 15.7Z"
         })
       );
       const effText = document.createElement("span");
