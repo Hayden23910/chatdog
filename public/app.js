@@ -226,6 +226,10 @@
       ".account-delete-actions button:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}" +
       "@media(max-width:480px){.account-delete-card{padding:20px 18px;border-radius:20px}.account-delete-actions{display:grid;grid-template-columns:1fr 1fr}}" +
       "@media(prefers-color-scheme:light){#account-delete-dialog::backdrop{background:rgba(18,28,20,.42)}.account-delete-card{background:linear-gradient(165deg,#ffffff 0%,#f8faf6 100%);border-color:#ecd2d2;box-shadow:0 24px 64px rgba(24,34,24,.18);color:#202820}.account-delete-icon{background:#fef2f2;border-color:#fecaca;color:#dc2626}.account-delete-tag{color:#b91c1c}#account-delete-title{color:#1b241c}.account-delete-close{border-color:#dde3da;background:#f3f6f0;color:#5c675d}.account-delete-close:hover:not(:disabled){background:#e6ece2;color:#202820}.account-delete-preview{background:#f3f6f0;border-color:#dfe6db}.account-delete-mode-pill[data-mode=\"chat\"]{background:#e7ecfc;border-color:#c5d1f8;color:#2b449e}.account-delete-mode-pill[data-mode=\"task\"]{background:#e1f5ee;border-color:#b4e4d3;color:#156d5d}.account-delete-meta{color:#6c776d}.account-delete-preview-title{color:#1f2a20}#account-delete-desc{color:#566357}#account-delete-error{color:#b91c1c}.account-delete-cancel{border-color:#d3dcd0;background:#eef2ea;color:#263228}.account-delete-cancel:hover:not(:disabled){background:#e3e9de}}" +
+      "html.chatdog-workspace-open,html.chatdog-workspace-open body{background:#050609!important;height:100%;overflow:hidden;overscroll-behavior:none}" +
+      "html.chatdog-workspace-open[data-workspace-mode=\"task\"],html.chatdog-workspace-open[data-workspace-mode=\"task\"] body{background:#030b10!important}" +
+      "@media(prefers-color-scheme:light){html.chatdog-workspace-open,html.chatdog-workspace-open body{background:#f4f7fc!important}html.chatdog-workspace-open[data-workspace-mode=\"task\"],html.chatdog-workspace-open[data-workspace-mode=\"task\"] body{background:#f5fbf9!important}}" +
+      "html.chatdog-workspace-open .announcement,html.chatdog-workspace-open .nav-wrap,html.chatdog-workspace-open #top,html.chatdog-workspace-open .footer{display:none!important}" +
       ".account-workspace{transition:grid-template-columns .3s cubic-bezier(.22,1,.36,1)}" +
       ".account-workspace .account-sidebar{width:278px;min-width:278px;overflow-y:auto;overflow-x:hidden;visibility:visible;opacity:1;transform:translateX(0);transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}" +
       ".account-workspace.sidebar-collapsed{grid-template-columns:0px minmax(0,1fr)}" +
@@ -1722,8 +1726,9 @@
 
   // Ensure page is never stuck with premature scroll lock on initial load when signed out
   if (!initialBootUser) {
-    document.documentElement.classList.remove("chatdog-ui-open", "chatdog-boot-workspace");
-    document.body.classList.remove("chatdog-ui-open");
+    document.documentElement.classList.remove("chatdog-ui-open", "chatdog-boot-workspace", "chatdog-workspace-open");
+    document.body.classList.remove("chatdog-ui-open", "chatdog-workspace-open");
+    delete document.documentElement.dataset.workspaceMode;
   }
 
   const loginTab = q("#account-login-tab");
@@ -2594,8 +2599,16 @@
   // 7. UI Locking & Sidebar Drawer
   // =========================================================================
   function setBackgroundLock(locked) {
+    const workspaceVisible = locked && !workspace.hidden;
     document.documentElement.classList.toggle("chatdog-ui-open", locked);
     document.body.classList.toggle("chatdog-ui-open", locked);
+    document.documentElement.classList.toggle("chatdog-workspace-open", workspaceVisible);
+    document.body.classList.toggle("chatdog-workspace-open", workspaceVisible);
+    if (workspaceVisible) {
+      document.documentElement.dataset.workspaceMode = chatMode;
+    } else {
+      delete document.documentElement.dataset.workspaceMode;
+    }
     if (!locked) {
       document.documentElement.classList.remove("chatdog-boot-workspace");
     }
@@ -2887,6 +2900,9 @@
   function updateWorkspaceCopy() {
     const isTask = chatMode === "task";
     workspace.dataset.mode = chatMode;
+    if (!workspace.hidden) {
+      document.documentElement.dataset.workspaceMode = chatMode;
+    }
     workspace.lang = currentLanguage;
 
     const setText = (selector, text) => {
@@ -4085,9 +4101,9 @@
     } else if (overlay.hidden && document.activeElement instanceof HTMLElement) {
       lastFocusedBeforeOverlay = document.activeElement;
     }
-    setBackgroundLock(true);
     overlay.hidden = false;
     workspace.hidden = true;
+    setBackgroundLock(true);
     syncSciFiBackdrop();
     setAuthMode(nextMode, notice);
     setTimeout(() => usernameInput?.focus(), 30);
@@ -4831,6 +4847,9 @@
     overlay.hidden = true;
     workspace.hidden = false;
     setBackgroundLock(true);
+    try {
+      window.scrollTo(0, 0);
+    } catch {}
     resetSessionWorkspaceState();
     syncSidebar();
 

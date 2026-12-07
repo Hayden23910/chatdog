@@ -2323,6 +2323,9 @@ test("Authenticated workspace bootstrap eliminates landing-page flash on /admin 
   );
   assert.equal(qeRes.status, 201);
   assert.ok(PUBLIC_INDEX_HTML.includes("html.chatdog-boot-workspace"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("html.chatdog-workspace-open"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("html.chatdog-workspace-open #top"));
+  assert.ok(PUBLIC_APP_JS.includes("chatdog-workspace-open"));
   assert.ok(PUBLIC_APP_JS.includes("chatdog-boot-user"));
   assert.ok(PUBLIC_APP_JS.includes("initialBootUser"));
   assert.ok(PUBLIC_APP_JS.includes("pageshow"));
