@@ -11,21 +11,23 @@ import { checkRateLimit } from "./rate-limit.js";
 import { getSessionUser } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
-  // 最快檔 (low)：gemini-3.5-flash-lite (thinking low) -> 失敗 fallback 去 gemini-3.6-flash (thinking low)
+  // 最快檔 (low / DOG Lite)：gemini-3.5-flash-lite (low) -> 3.6-flash (low) -> gemini-4-hydrogen (low)
   low: [
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
-    { model: "gemini-3.6-flash", thinkingLevel: "low" }
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-3.6-flash", thinkingLevel: "low", connectTimeoutMs: 15000 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 25000 }
   ],
-  // 均衡檔 (medium)：gemini-3.8-flash (thinking medium) -> 失敗 fallback 去 gemini-3.6-flash (thinking medium)
+  // 均衡檔 (medium / DOG Pro)：先試 3.8-flash (medium, 15s 快速偵測擁塞) -> fallback gemini-4-hydrogen (medium) -> 3.5-flash-lite (medium)
   medium: [
-    { model: "gemini-3.8-flash", thinkingLevel: "medium" },
-    { model: "gemini-3.6-flash", thinkingLevel: "medium" }
+    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 15000 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 50000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 20000 }
   ],
-  // 深度思考檔 (high)：gemini-4-hydrogen (thinking xhigh) -> 失敗 fallback 去 gemini-3.8-flash (thinking high) -> gemini-3.6-flash (thinking high)
+  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh) -> fallback 3.8-flash (high) -> 3.5-flash-lite (high)
   high: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh" },
-    { model: "gemini-3.8-flash", thinkingLevel: "high" },
-    { model: "gemini-3.6-flash", thinkingLevel: "high" }
+    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 115000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 30000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 25000 }
   ]
 };
 export const MODELS = [
@@ -370,12 +372,16 @@ async function requestCompleteReply(
   deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS,
   thinkingEffort = "low",
   hasAttachments = false,
-  thinkingLevel = "low"
+  thinkingLevel = "low",
+  connectTimeoutOverrideMs = null
 ) {
   let contents = originalContents;
   let reply = "";
   let lastResult = null;
-  const { buffered: bufferedTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
+  const { buffered: effortBufferedMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
+  const bufferedTimeoutMs = connectTimeoutOverrideMs
+    ? connectTimeoutOverrideMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0) + 5000
+    : effortBufferedMs;
 
   for (let continuation = 0; continuation <= MAX_CONTINUATIONS; continuation += 1) {
     const payload = JSON.stringify({
@@ -446,14 +452,18 @@ async function openGeminiSseStream(
   thinkingEffort = "low",
   hasAttachments = false,
   thinkingLevel = "low",
-  externalSignal = null
+  externalSignal = null,
+  connectTimeoutOverrideMs = null
 ) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents,
     generationConfig: buildGenerationConfig(model, thinkingLevel)
   });
-  const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
+  const { connect: effortConnectMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
+  const firstTokenTimeoutMs = connectTimeoutOverrideMs
+    ? connectTimeoutOverrideMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
+    : effortConnectMs;
 
   let lastFailure = null;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
@@ -732,8 +742,11 @@ async function handleStreamingChat(
       let sawRateLimit = false;
 
       try {
-        for (const { model, thinkingLevel } of targetsToTry) {
+        for (const { model, thinkingLevel, connectTimeoutMs } of targetsToTry) {
           if (cancelled) return;
+          const targetTimeoutMs = connectTimeoutMs
+            ? connectTimeoutMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
+            : firstTokenTimeoutMs;
 
           const opened = await openGeminiSseStream(
             model,
@@ -745,7 +758,8 @@ async function handleStreamingChat(
             thinkingEffort,
             hasAttachments,
             thinkingLevel,
-            streamAbort.signal
+            streamAbort.signal,
+            connectTimeoutMs || null
           );
 
           if (cancelled) {
@@ -826,7 +840,7 @@ async function handleStreamingChat(
 
           activeController = opened.controller;
           detachExternal = opened.detachExternal || null;
-          const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, firstTokenTimeoutMs);
+          const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, targetTimeoutMs);
           activeIterator = iterator;
 
           let firstText = "";
@@ -1244,7 +1258,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   let lastFailure = null;
   let sawRateLimit = false;
 
-  for (const { model, thinkingLevel } of getModelTargetsForRequest(thinkingEffort)) {
+  for (const { model, thinkingLevel, connectTimeoutMs } of getModelTargetsForRequest(thinkingEffort)) {
     const result = await requestCompleteReply(
       model,
       SYSTEM_INSTRUCTIONS[body.mode],
@@ -1254,7 +1268,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       deadlineAt,
       thinkingEffort,
       hasAttachments,
-      thinkingLevel
+      thinkingLevel,
+      connectTimeoutMs || null
     );
 
     if (result?.completeReply) {

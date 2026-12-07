@@ -1772,7 +1772,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(hydrogenDirectJson.model, "gemini-4-hydrogen");
   assert.equal(hydrogenDirectJson.thinkingLevel, "xhigh");
 
-  // 5c) medium (DOG Pro) fails over from gemini-3.8-flash -> gemini-3.6-flash on AbortError/429 inside SSE with keepalive comment
+  // 5c) medium (DOG Pro) fails over from gemini-3.8-flash -> gemini-4-hydrogen (medium) -> gemini-3.5-flash-lite (medium) on AbortError/429 inside SSE with keepalive comment
   const mediumFallbackCalls = [];
   const mediumFallbackRes = await handleFetch(
     makeReq("/api/chat", {
@@ -1787,7 +1787,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
         throw Object.assign(new Error("aborted"), { name: "AbortError" });
       }
       return makeSseResponse([
-        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "pro-fallback-36" }] } }] }
+        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "pro-fallback-hydrogen" }] } }] }
       ]);
     }
   );
@@ -1796,9 +1796,9 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.ok(rawMediumSse.includes(": connected"));
   assert.equal(mediumFallbackCalls.length, 2);
   assert.ok(mediumFallbackCalls[0].url.includes("/models/gemini-3.8-flash:"));
-  assert.ok(mediumFallbackCalls[1].url.includes("/models/gemini-3.6-flash:"));
+  assert.ok(mediumFallbackCalls[1].url.includes("/models/gemini-4-hydrogen:"));
   assert.equal(mediumFallbackCalls[1].config.thinkingConfig?.thinkingLevel, "medium");
-  assert.ok(rawMediumSse.includes('"model":"gemini-3.6-flash"'));
+  assert.ok(rawMediumSse.includes('"model":"gemini-4-hydrogen"'));
 
   // 5d) high (DOG Ultra) emits SSE error event cleanly if all 3 fallback tiers abort
   const allAbortModels = [];
@@ -1816,7 +1816,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   );
   assert.equal(allAbortRes.status, 200);
   const allAbortEvents = await parseSseEvents(allAbortRes);
-  assert.deepEqual(allAbortModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]);
+  assert.deepEqual(allAbortModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
   assert.equal(allAbortEvents.find(e => e.type === "error")?.code, "upstream_timeout");
 
   // 6) Frontend assets include exactly 3 effort levels (low/medium/high) & persistence hook
