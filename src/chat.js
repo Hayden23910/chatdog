@@ -11,23 +11,20 @@ import { checkRateLimit } from "./rate-limit.js";
 import { getSessionUser } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
-  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low) -> fallback 3.8-flash (low) -> 3.5-flash-lite (low)
+  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low) -> fallback 3.8-flash (low)
   low: [
     { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 45000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 15000 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 }
+    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 30000 }
   ],
-  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium) -> fallback 3.8-flash (medium) -> 3.5-flash-lite (medium)
+  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium) -> fallback 3.8-flash (medium)
   medium: [
     { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 75000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 15000 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 20000 }
+    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 35000 }
   ],
-  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh) -> fallback 3.8-flash (high) -> 3.5-flash-lite (high)
+  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh) -> fallback 3.8-flash (high)
   high: [
     { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 115000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 30000 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 25000 }
+    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 45000 }
   ]
 };
 export const MODELS = [
@@ -36,7 +33,7 @@ export const MODELS = [
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite"
 ];
-export const CHAT_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
+export const CHAT_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash"];
 export const THINKING_EFFORTS = ["low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
