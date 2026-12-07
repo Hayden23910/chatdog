@@ -11,22 +11,22 @@ import { checkRateLimit } from "./rate-limit.js";
 import { getSessionUser } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
-  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low, 16s 快速切換) -> 3.8-flash (low) -> 3.5-flash-lite (low 兜底)
+  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low, 12s 快速切換) -> 3.8-flash (low, 6s) -> 3.5-flash-lite (low 兜底)
   low: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 16000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 6000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 }
   ],
-  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium, 30s 快速切換) -> 3.8-flash (medium) -> 3.5-flash-lite (medium 兜底)
+  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium, 24s 快速切換) -> 3.8-flash (medium, 8s) -> 3.5-flash-lite (medium 兜底)
   medium: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 30000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 15000 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 24000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 8000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 20000 }
   ],
-  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 90s) -> 3.8-flash (high) -> 3.5-flash-lite (high 兜底)
+  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 85s) -> 3.8-flash (high, 12s) -> 3.5-flash-lite (high 兜底)
   high: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 90000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 20000 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 85000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 12000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 25000 }
   ]
 };
@@ -41,15 +41,19 @@ export const THINKING_EFFORTS = ["low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
 const RETRY_DELAYS_MS = [400];
+const STREAM_FINAL_RETRY_DELAY_MS = 150;
+const BACKUP_DEGRADED_COOLDOWN_MS = 60000;
+const BACKUP_DEGRADED_PROBE_TIMEOUT_MS = 2500;
+const backupDegradedUntil = new Map();
 const UPSTREAM_TIMEOUT_MS = 12000;
-const STREAM_FIRST_TOKEN_TIMEOUT_MS = 15000;
+const STREAM_FIRST_TOKEN_TIMEOUT_MS = 12000;
 const STREAM_CHUNK_TIMEOUT_MS = 20000;
 const STREAM_KEEPALIVE_MS = 8000;
 const TOTAL_CHAT_BUDGET_MS = 180000;
 const EFFORT_TIMEOUTS_MS = {
-  low: { connect: 16000, buffered: 22000, budget: 60000 },
-  medium: { connect: 30000, buffered: 38000, budget: 95000 },
-  high: { connect: 90000, buffered: 98000, budget: 180000 }
+  low: { connect: 12000, buffered: 20000, budget: 60000 },
+  medium: { connect: 24000, buffered: 34000, budget: 95000 },
+  high: { connect: 85000, buffered: 95000, budget: 180000 }
 };
 export const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024;
 export const MAX_TRANSCRIBE_BODY_BYTES = 6 * 1024 * 1024;
@@ -244,9 +248,29 @@ function buildGenerationConfig(model, thinkingLevel = "low") {
     maxOutputTokens: MAX_OUTPUT_TOKENS
   };
   if (thinkingLevel) {
-    config.thinkingConfig = { thinkingLevel };
+    config.thinkingConfig = { thinkingLevel, includeThoughts: false };
   }
   return config;
+}
+
+function getEffectiveBackupTimeoutMs(model, baseTimeoutMs, isBackup, useHealthTrack) {
+  if (!isBackup || !useHealthTrack) return baseTimeoutMs;
+  const degradedUntil = backupDegradedUntil.get(model) || 0;
+  if (degradedUntil > Date.now()) {
+    return Math.min(baseTimeoutMs, BACKUP_DEGRADED_PROBE_TIMEOUT_MS);
+  }
+  if (degradedUntil) backupDegradedUntil.delete(model);
+  return baseTimeoutMs;
+}
+
+function markBackupModelDegraded(model, isBackup, useHealthTrack) {
+  if (!isBackup || !useHealthTrack) return;
+  backupDegradedUntil.set(model, Date.now() + BACKUP_DEGRADED_COOLDOWN_MS);
+}
+
+function clearBackupModelDegraded(model, isBackup, useHealthTrack) {
+  if (!isBackup || !useHealthTrack) return;
+  backupDegradedUntil.delete(model);
 }
 
 function getEffortTimeouts(thinkingEffort, hasAttachments = false) {
@@ -458,7 +482,8 @@ async function openGeminiSseStream(
   hasAttachments = false,
   thinkingLevel = "low",
   externalSignal = null,
-  connectTimeoutOverrideMs = null
+  connectTimeoutOverrideMs = null,
+  { allowRetry = true, precomputedTimeout = false } = {}
 ) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -467,11 +492,14 @@ async function openGeminiSseStream(
   });
   const { connect: effortConnectMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
   const firstTokenTimeoutMs = connectTimeoutOverrideMs
-    ? connectTimeoutOverrideMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
+    ? precomputedTimeout
+      ? connectTimeoutOverrideMs
+      : connectTimeoutOverrideMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
     : effortConnectMs;
 
+  const maxAttempts = allowRetry ? 2 : 1;
   let lastFailure = null;
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     if (externalSignal?.aborted) {
       return { model, error: Object.assign(new Error("Client cancelled"), { name: "AbortError" }) };
     }
@@ -538,7 +566,7 @@ async function openGeminiSseStream(
         externalSignal?.removeEventListener?.("abort", onExternalAbort);
       }
       lastFailure = { ok: false, model, response, upstreamError };
-      if (![503, 504].includes(response.status) || attempt === RETRY_DELAYS_MS.length) {
+      if (![503, 504].includes(response.status) || attempt === maxAttempts - 1) {
         break;
       }
     } catch (error) {
@@ -548,12 +576,12 @@ async function openGeminiSseStream(
       }
       externalSignal?.removeEventListener?.("abort", onExternalAbort);
       lastFailure = { ok: false, model, error };
-      if (externalSignal?.aborted || error?.name === "AbortError" || attempt === RETRY_DELAYS_MS.length) {
+      if (externalSignal?.aborted || error?.name === "AbortError" || attempt === maxAttempts - 1) {
         break;
       }
     }
 
-    const delayMs = Math.min(RETRY_DELAYS_MS[attempt], Math.max(0, deadlineAt - Date.now()));
+    const delayMs = Math.min(STREAM_FINAL_RETRY_DELAY_MS, Math.max(0, deadlineAt - Date.now()));
     if (delayMs <= 0) break;
     await new Promise(resolve => setTimeout(resolve, delayMs));
   }
@@ -772,11 +800,16 @@ async function handleStreamingChat(
       let sawRateLimit = false;
 
       try {
-        for (const { model, thinkingLevel, connectTimeoutMs } of targetsToTry) {
+        const useHealthTrack = fetchImpl === fetch;
+        for (let targetIdx = 0; targetIdx < targetsToTry.length; targetIdx += 1) {
+          const { model, thinkingLevel, connectTimeoutMs } = targetsToTry[targetIdx];
+          const isBackup = targetIdx > 0;
+          const isLastTarget = targetIdx === targetsToTry.length - 1;
           if (cancelled) return;
-          const targetTimeoutMs = connectTimeoutMs
+          const baseTimeoutMs = connectTimeoutMs
             ? connectTimeoutMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
             : firstTokenTimeoutMs;
+          const targetTimeoutMs = getEffectiveBackupTimeoutMs(model, baseTimeoutMs, isBackup, useHealthTrack);
           const attemptStartedAt = Date.now();
 
           const opened = await openGeminiSseStream(
@@ -790,7 +823,8 @@ async function handleStreamingChat(
             hasAttachments,
             thinkingLevel,
             streamAbort.signal,
-            connectTimeoutMs || null
+            targetTimeoutMs,
+            { allowRetry: isLastTarget, precomputedTimeout: true }
           );
 
           if (cancelled) {
@@ -801,6 +835,9 @@ async function handleStreamingChat(
 
           if (!opened?.ok) {
             const upstreamStatus = opened?.response?.status;
+            if (upstreamStatus === 429 || upstreamStatus === 503 || upstreamStatus === 504 || opened?.error?.name === "AbortError") {
+              markBackupModelDegraded(model, isBackup, useHealthTrack);
+            }
             console.error(
               JSON.stringify({
                 level: "error",
@@ -942,6 +979,14 @@ async function handleStreamingChat(
             activeController = null;
             activeIterator = null;
             const inlineStatus = firstUpstreamError ? Number(firstUpstreamError.code) || 502 : opened.response.status;
+            if (
+              inlineStatus === 429 ||
+              inlineStatus === 503 ||
+              inlineStatus === 504 ||
+              firstStreamError?.name === "AbortError"
+            ) {
+              markBackupModelDegraded(model, isBackup, useHealthTrack);
+            }
             const normalizedUpstreamErr = firstUpstreamError
               ? {
                   status: typeof firstUpstreamError.status === "string" ? firstUpstreamError.status : null,
@@ -984,6 +1029,7 @@ async function handleStreamingChat(
           }
 
           // First visible token arrived — stream live deltas and handle MAX_TOKENS continuations
+          clearBackupModelDegraded(model, isBackup, useHealthTrack);
           stopKeepalive();
           let fullReply = firstText;
           let lastTurnText = firstText;
@@ -1193,9 +1239,15 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   let sessionUser = null;
+  let prefetchedBodyPromise = null;
+  const declaredLen = Number(request.headers.get("Content-Length") || 0);
+  const canPrefetchSmallBody = declaredLen > 0 && declaredLen <= 64 * 1024;
   if (env?.ALLOW_UNAUTHENTICATED_CHAT !== "true") {
     if (!env?.DB) {
       return failResponse("storage_unavailable", "Cloudflare 帳戶資料庫尚未連接。", 503);
+    }
+    if (canPrefetchSmallBody) {
+      prefetchedBodyPromise = readJsonBody(request, 64 * 1024).catch(error => ({ __parseError: error }));
     }
     sessionUser = await getSessionUser(request, env);
     if (!sessionUser) {
@@ -1216,7 +1268,13 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
 
   let body;
   try {
-    body = await readJsonBody(request, MAX_CHAT_BODY_BYTES);
+    if (prefetchedBodyPromise) {
+      const prefetched = await prefetchedBodyPromise;
+      if (prefetched && prefetched.__parseError) throw prefetched.__parseError;
+      body = prefetched;
+    } else {
+      body = await readJsonBody(request, MAX_CHAT_BODY_BYTES);
+    }
   } catch (error) {
     if (error instanceof AppError) {
       return failResponse(error.code, error.message, error.status);

@@ -1924,6 +1924,8 @@
   let pendingTurn = null; // { prompt, attachments?, failed, errorText }
   const failedTurns = new Map(); // key -> { prompt, attachments?, failed: true, errorText }
   const deletingIds = new Set();
+  const deletedConvIds = new Set();
+  const saveQueueByConvId = new Map();
   let activeSend = null; // { controller, saving, mode, convId, isNew, prompt, attachments, streamText, userStopped }
   let isSending = false;
   let forceShowAdminField = false;
@@ -3028,12 +3030,12 @@
     try {
       const img = await loadImageFromBlob(file);
       const maxDim = Math.max(img.naturalWidth || 0, img.naturalHeight || 0);
-      if (file.size <= 350 * 1024 && maxDim <= 1600 && safeMime !== "image/heic" && safeMime !== "image/heif") {
+      if (file.size <= 250 * 1024 && maxDim <= 1280 && safeMime !== "image/heic" && safeMime !== "image/heif") {
         const rawDataUrl = await readBlobAsDataUrl(file);
         base64Data = extractBase64FromDataUrl(rawDataUrl);
         finalMime = safeMime;
       } else {
-        const compressedUrl = renderCanvasDataUrl(img, 1600, 0.84);
+        const compressedUrl = renderCanvasDataUrl(img, 1280, 0.8);
         if (compressedUrl) {
           base64Data = extractBase64FromDataUrl(compressedUrl);
           finalMime = "image/jpeg";
@@ -4281,8 +4283,11 @@
     deleteError.textContent = "";
     setDeleteDialogBusy(true);
     deletingIds.add(idStr);
+    deletedConvIds.add(idStr);
     renderHistoryList();
     try {
+      const pendingSave = saveQueueByConvId.get(idStr);
+      if (pendingSave) await pendingSave.catch(() => {});
       await apiRequest("/api/conversations/" + encodeURIComponent(idStr), { method: "DELETE" });
       failedTurns.delete(getPendingKey("chat", idStr, false));
       failedTurns.delete(getPendingKey("task", idStr, false));
@@ -4477,6 +4482,8 @@
     clearAllFailedTurns();
     cachedConversations = [];
     deletingIds.clear();
+    deletedConvIds.clear();
+    saveQueueByConvId.clear();
     updateSendButtonState();
   }
 
@@ -4521,7 +4528,7 @@
   // =========================================================================
   // 12. Chat Request Packing & Sending
   // =========================================================================
-  function buildChatPayloadMessages(promptText, mode, baseMessages = null, latestAttachments = []) {
+  function buildChatPayloadMessages(promptText, mode, baseMessages = null, latestAttachments = [], effort = "low") {
     const latestTurn = { role: "user", content: promptText };
     if (Array.isArray(latestAttachments) && latestAttachments.length > 0) {
       latestTurn.attachments = toApiAttachmentPayload(latestAttachments);
@@ -4529,10 +4536,15 @@
     const packed = [latestTurn];
     const encoder = new TextEncoder();
     const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();
+    const maxContextMessages = effort === "high" ? MAX_CONTEXT_MESSAGES : effort === "medium" ? 16 : 12;
+    const maxPayloadBytes = effort === "high" ? 48 * 1024 : effort === "medium" ? 36 * 1024 : 28 * 1024;
+    const OLD_ASSISTANT_TRIM_CHARS = 2000;
+    let pairsAdded = 0;
 
-    // Walk backward in complete valid user+assistant pairs so history ALWAYS starts on a "user" turn
+    // Walk backward in complete valid user+assistant pairs so history ALWAYS starts on a "user" turn.
+    // Keep the most recent 2 turns verbatim and compact older verbose replies to speed up model prefill.
     for (let i = history.length - 1; i >= 1; i -= 1) {
-      if (packed.length + 2 > MAX_CONTEXT_MESSAGES) break;
+      if (packed.length + 2 > maxContextMessages) break;
       const assistantMsg = history[i];
       const userMsg = history[i - 1];
       if (assistantMsg?.role === "assistant" && userMsg?.role === "user") {
@@ -4540,9 +4552,12 @@
         if (!userText && Array.isArray(userMsg.attachments) && userMsg.attachments.length > 0) {
           userText = userMsg.attachments.map(a => `[${a?.name || "attachment"}]`).join(" ");
         }
-        const assistantText = typeof assistantMsg.content === "string" ? assistantMsg.content.trim() : "";
+        let assistantText = typeof assistantMsg.content === "string" ? assistantMsg.content.trim() : "";
         if (!userText || !assistantText || [...userText].length > MAX_USER_CHARS || [...assistantText].length > 32000) {
           break;
+        }
+        if (pairsAdded >= 2 && assistantText.length > OLD_ASSISTANT_TRIM_CHARS) {
+          assistantText = `${[...assistantText].slice(0, OLD_ASSISTANT_TRIM_CHARS).join("")}…`;
         }
         const candidateTextOnly = [
           { role: "user", content: userText },
@@ -4550,8 +4565,9 @@
           ...packed.map((m, idx) => (idx === packed.length - 1 ? { role: m.role, content: m.content } : m))
         ];
         const size = encoder.encode(JSON.stringify({ mode, messages: candidateTextOnly })).byteLength;
-        if (size > MAX_CHAT_PAYLOAD_BYTES) break;
+        if (size > maxPayloadBytes) break;
         packed.unshift({ role: "user", content: userText }, { role: "assistant", content: assistantText });
+        pairsAdded += 1;
         i -= 1;
       }
     }
@@ -4718,16 +4734,24 @@
     activeSend = sendJob;
     const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
     let streamRenderRaf = 0;
+    let streamRenderTimer = 0;
+    let lastStreamPaintAt = 0;
 
     const cancelPendingStreamRender = () => {
       if (streamRenderRaf) {
         cancelAnimationFrame(streamRenderRaf);
         streamRenderRaf = 0;
       }
+      if (streamRenderTimer) {
+        clearTimeout(streamRenderTimer);
+        streamRenderTimer = 0;
+      }
     };
 
     const flushStreamingBubble = () => {
       streamRenderRaf = 0;
+      streamRenderTimer = 0;
+      lastStreamPaintAt = performance.now();
       if (activeSend !== sendJob || !currentUser || !isViewingActiveSend() || !threadSection) return;
       const bubble = q('[data-streaming-bubble="true"]', threadSection);
       const nearBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight < 120;
@@ -4747,14 +4771,36 @@
       }
     };
 
-    const persistTurn = async (replyText, { stopped = false, streamedVisibly = false } = {}) => {
+    const scheduleStreamPaint = isFirstDelta => {
+      if (isFirstDelta) {
+        cancelPendingStreamRender();
+        flushStreamingBubble();
+        return;
+      }
+      if (streamRenderRaf || streamRenderTimer) return;
+      const minIntervalMs = sendJob.streamText.length > 800 ? 32 : 0;
+      const elapsed = performance.now() - lastStreamPaintAt;
+      if (minIntervalMs > 0 && elapsed < minIntervalMs) {
+        streamRenderTimer = setTimeout(() => {
+          streamRenderTimer = 0;
+          if (!streamRenderRaf) {
+            streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
+          }
+        }, minIntervalMs - elapsed);
+      } else {
+        streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
+      }
+    };
+
+    const persistTurn = (replyText, { stopped = false, streamedVisibly = false } = {}) => {
+      const cleanReply = replyText.trim();
       const now = Date.now();
       const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];
       const userEntry = { role: "user", content: text, at: now };
       if (storedAttachments.length > 0) userEntry.attachments = storedAttachments;
       const updatedMessages = existingMessages.concat([
         userEntry,
-        { role: "assistant", content: replyText.trim(), at: Date.now() }
+        { role: "assistant", content: cleanReply, at: Date.now() }
       ]);
 
       const defaultTitle =
@@ -4776,7 +4822,6 @@
 
       const wasViewing = isViewingActiveSend();
       sendJob.saving = true;
-      updateSendButtonState();
 
       if (requestMode === chatMode) {
         cachedConversations = [
@@ -4791,36 +4836,58 @@
           messages: savedConversation.messages.slice()
         };
         pendingTurn = null;
-        renderThread({ animate: !streamedVisibly });
+        const streamBubble = streamedVisibly && threadSection ? q('[data-streaming-bubble="true"]', threadSection) : null;
+        if (streamBubble) {
+          const nearBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight < 120;
+          const avatar = q(".account-assistant-avatar", streamBubble);
+          const finalNode = renderMarkdownReply(cleanReply);
+          if (avatar) streamBubble.replaceChildren(avatar, finalNode);
+          else streamBubble.replaceChildren(finalNode);
+          delete streamBubble.dataset.streamingBubble;
+          if (nearBottom) threadSection.scrollTop = threadSection.scrollHeight;
+        } else {
+          renderThread({ animate: !streamedVisibly });
+        }
       }
       if (requestMode === chatMode) {
         renderHistoryList();
       }
+      if (chatStatus) chatStatus.textContent = stopped ? t("stoppedStatus") : t("idleStatus");
 
-      const saveCtrl = new AbortController();
-      const saveTimer = setTimeout(() => saveCtrl.abort(), 15000);
-      try {
-        await apiRequest("/api/conversations", {
-          method: "POST",
-          body: JSON.stringify(savedConversation),
-          signal: saveCtrl.signal
+      // Optimistic non-blocking background save serialized per conversation ID so composer unlocks in 0ms
+      const convKey = String(savedConversation.id);
+      const saveUser = currentUser;
+      const bodyStr = JSON.stringify(savedConversation);
+      const useKeepalive = bodyStr.length <= 60 * 1024;
+      const prevSave = saveQueueByConvId.get(convKey) || Promise.resolve();
+      const nextSave = prevSave
+        .catch(() => {})
+        .then(async () => {
+          if (!currentUser || currentUser !== saveUser || deletedConvIds.has(convKey)) return;
+          const saveCtrl = new AbortController();
+          const saveTimer = setTimeout(() => saveCtrl.abort(), 15000);
+          try {
+            await apiRequest("/api/conversations", {
+              method: "POST",
+              body: bodyStr,
+              signal: saveCtrl.signal,
+              ...(useKeepalive ? { keepalive: true } : {})
+            });
+          } catch (saveErr) {
+            if (currentUser === saveUser && !deletedConvIds.has(convKey) && chatStatus && !isSending) {
+              chatStatus.textContent = t("errSaveWarning");
+            }
+            void saveErr;
+          } finally {
+            clearTimeout(saveTimer);
+          }
+        })
+        .finally(() => {
+          if (saveQueueByConvId.get(convKey) === nextSave) {
+            saveQueueByConvId.delete(convKey);
+          }
         });
-        if (activeSend !== sendJob || !currentUser) return;
-        if (requestMode === chatMode) {
-          cachedConversations = [
-            savedConversation,
-            ...cachedConversations.filter(c => String(c.id) !== String(savedConversation.id))
-          ];
-          renderHistoryList();
-        }
-        if (chatStatus) chatStatus.textContent = stopped ? t("stoppedStatus") : t("idleStatus");
-      } catch (saveErr) {
-        if (!currentUser) return;
-        if (chatStatus) chatStatus.textContent = t("errSaveWarning");
-        void saveErr;
-      } finally {
-        clearTimeout(saveTimer);
-      }
+      saveQueueByConvId.set(convKey, nextSave);
     };
 
     if (!isRetry) {
@@ -4845,16 +4912,18 @@
         text,
         requestMode,
         baseConversation?.messages || [],
-        turnAttachments
+        turnAttachments,
+        thinkingEffort
       );
       const answer = await sendChatStream(
         { mode: requestMode, thinkingEffort, messages: payloadMessages },
         controller.signal,
         partialText => {
           if (activeSend !== sendJob || !currentUser) return;
+          const isFirstDelta = !sendJob.streamText;
           sendJob.streamText = partialText;
-          if (!streamRenderRaf && isViewingActiveSend()) {
-            streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
+          if (isViewingActiveSend()) {
+            scheduleStreamPaint(isFirstDelta);
           }
         }
       );
@@ -4866,7 +4935,7 @@
         throw new Error(t("errGeneric"));
       }
 
-      await persistTurn(answer.reply, {
+      persistTurn(answer.reply, {
         stopped: false,
         streamedVisibly: Boolean(sendJob.streamText)
       });
@@ -4878,7 +4947,7 @@
       if (sendJob.userStopped) {
         const partial = String(sendJob.streamText || "").trim();
         if (partial) {
-          await persistTurn(partial, { stopped: true, streamedVisibly: true });
+          persistTurn(partial, { stopped: true, streamedVisibly: true });
         } else {
           if (!modeDrafts[requestMode] && text) modeDrafts[requestMode] = text;
           if (!modeAttachments[requestMode]?.length && turnAttachments.length) {

@@ -2399,6 +2399,77 @@ test("Full 4-language parity across UI_COPY, LANDING_TRANSLATIONS, login modal, 
   }
 });
 
+test("Latency optimizations preserve exact models while enabling includeThoughts:false, zero-wait SSE 503 failover & optimistic save", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "SpeedTester", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const makeSse = text => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        ctrl.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }] })}\n\n`
+          )
+        );
+        ctrl.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  };
+
+  // 1) SSE primary 503 fails over immediately (single call to hydrogen -> 0ms wasted retry) to 3.8-flash -> 3.5-flash-lite (final fallback retries once)
+  const calls = [];
+  let liteCalls = 0;
+  const t0 = Date.now();
+  const sseRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "medium", messages: [{ role: "user", content: "快啲答我" }] }
+    }),
+    env,
+    async (url, init) => {
+      const parsed = JSON.parse(init.body);
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      calls.push({ model, tc: parsed.generationConfig?.thinkingConfig });
+      if (model === "gemini-4-hydrogen") return new Response("busy", { status: 503 });
+      if (model === "gemini-3.8-flash") return new Response("busy", { status: 503 });
+      if (model === "gemini-3.5-flash-lite") {
+        liteCalls += 1;
+        if (liteCalls === 1) return new Response("blip", { status: 503 });
+        return makeSse("極速回覆！");
+      }
+      return new Response("unexpected", { status: 500 });
+    }
+  );
+  assert.equal(sseRes.status, 200);
+  const rawSse = await sseRes.text();
+  const elapsedMs = Date.now() - t0;
+  assert.ok(rawSse.includes("極速回覆！"));
+  assert.deepEqual(
+    calls.map(c => c.model),
+    ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
+  );
+  // Every model keeps exact thinkingLevel (medium) + explicit includeThoughts: false
+  for (const c of calls) {
+    assert.equal(c.tc?.thinkingLevel, "medium");
+    assert.equal(c.tc?.includeThoughts, false);
+  }
+  assert.ok(elapsedMs < 1000, `Expected fast SSE failover without 400ms primary retries, took ${elapsedMs}ms`);
+
+  // 2) Frontend latency optimization markers
+  assert.ok(PUBLIC_APP_JS.includes("saveQueueByConvId"));
+  assert.ok(PUBLIC_APP_JS.includes("scheduleStreamPaint"));
+  assert.ok(PUBLIC_APP_JS.includes("OLD_ASSISTANT_TRIM_CHARS"));
+  assert.ok(PUBLIC_APP_JS.includes("keepalive: true"));
+});
+
 
 
 
