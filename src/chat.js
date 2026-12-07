@@ -1476,7 +1476,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return failResponse("invalid_turn", "最後一則訊息必須係用戶問題。", 400);
   }
 
-  let thinkingEffort = body.mode === "task" ? "medium" : "low";
+  let thinkingEffort = body.mode === "task" ? "high" : "low";
   const rawEffort =
     body.thinkingEffort !== undefined && body.thinkingEffort !== null && body.thinkingEffort !== ""
       ? body.thinkingEffort
@@ -1490,6 +1490,10 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       return failResponse("invalid_thinking_effort", "思考強度必須係 low、medium 或 high。", 400);
     }
     thinkingEffort = normalizedEffort;
+  }
+  // Task mode is strictly locked to the strongest model tier (DOG Ultra / high)
+  if (body.mode === "task") {
+    thinkingEffort = "high";
   }
 
   const wantsStream =

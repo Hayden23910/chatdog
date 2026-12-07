@@ -353,7 +353,10 @@
       ".account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}" +
       ".account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}" +
       ".account-workspace[data-mode=\"task\"] .account-home-avatar{box-shadow:0 0 0 1px rgba(52,211,153,.42),0 0 34px rgba(16,185,129,.28)}" +
-      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(248,250,253,.52) 0%,rgba(248,250,253,.14) 64%,transparent 100%)}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}}";
+      ".account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(16,185,129,.12);border:1px solid rgba(52,211,153,.28);color:#d1fae5;box-shadow:0 0 16px rgba(16,185,129,.1)}" +
+      ".account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}" +
+      ".account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}" +
+      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(248,250,253,.52) 0%,rgba(248,250,253,.14) 64%,transparent 100%)}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}}";
     document.head.append(style);
   }
 
@@ -880,6 +883,7 @@
       effortHigh: "深度",
       effortHighSub: "DOG Ultra · 深度推理",
       effortHighTip: "DOG Ultra — 深度思考（適合複雜推理與規劃）",
+      effortTaskLocked: "任務模式固定使用最強模型 DOG Ultra · 深度",
       attachAria: "附加圖片或檔案",
       attachmentsAria: "已附加圖片與檔案",
       addPhoto: "上傳相片",
@@ -1070,6 +1074,7 @@
       effortHigh: "深度",
       effortHighSub: "DOG Ultra · 深度推理",
       effortHighTip: "DOG Ultra — 深度思考（适合复杂推理与规划）",
+      effortTaskLocked: "任务模式固定使用最强模型 DOG Ultra · 深度",
       attachAria: "附加图片或文件",
       attachmentsAria: "已附加图片与文件",
       addPhoto: "上传图片",
@@ -1260,6 +1265,7 @@
       effortHigh: "Deep",
       effortHighSub: "DOG Ultra · Deep reasoning",
       effortHighTip: "DOG Ultra — Deepest thinking for complex reasoning",
+      effortTaskLocked: "Task mode is locked to DOG Ultra · Deep",
       attachAria: "Attach photos or files",
       attachmentsAria: "Attached photos and files",
       addPhoto: "Upload photo",
@@ -1450,6 +1456,7 @@
       effortHigh: "深い",
       effortHighSub: "DOG Ultra · 深い推論",
       effortHighTip: "DOG Ultra — 複雑な課題向けの深い思考",
+      effortTaskLocked: "タスクモードは最強モデル DOG Ultra · 高度 に固定されています",
       attachAria: "写真またはファイルを添付",
       attachmentsAria: "添付された写真とファイル",
       addPhoto: "写真をアップロード",
@@ -2973,12 +2980,30 @@
       medium: { model: t("effortMediumModel"), label: t("effortMedium"), sub: t("effortMediumSub"), tip: t("effortMediumTip") },
       high: { model: t("effortHighModel"), label: t("effortHigh"), sub: t("effortHighSub"), tip: t("effortHighTip") }
     };
-    const activeEffortCopy = effortCopyMap[thinkingEffort] || effortCopyMap.low;
+    const isTaskLocked = chatMode === "task";
+    const effectiveEffort = getEffectiveEffort(chatMode);
+    const activeEffortCopy = effortCopyMap[effectiveEffort] || effortCopyMap.low;
     if (effortTriggerText) {
       effortTriggerText.textContent = `${activeEffortCopy.model} · ${activeEffortCopy.label}`;
     }
     if (effortTrigger) {
-      effortTrigger.title = activeEffortCopy.tip;
+      effortTrigger.classList.toggle("is-locked", isTaskLocked);
+      if (isTaskLocked) {
+        effortTrigger.disabled = true;
+        effortTrigger.tabIndex = -1;
+        effortTrigger.removeAttribute("aria-haspopup");
+        effortTrigger.removeAttribute("aria-expanded");
+        effortTrigger.setAttribute("aria-label", t("effortTaskLocked"));
+        effortTrigger.title = t("effortTaskLocked");
+        if (effortBar) effortBar.hidden = true;
+      } else {
+        effortTrigger.disabled = isSending;
+        effortTrigger.tabIndex = 0;
+        effortTrigger.setAttribute("aria-haspopup", "menu");
+        effortTrigger.setAttribute("aria-expanded", String(Boolean(effortBar && !effortBar.hidden)));
+        effortTrigger.setAttribute("aria-label", t("effortAria"));
+        effortTrigger.title = activeEffortCopy.tip;
+      }
     }
     effortButtons.forEach(btn => {
       const level = btn.dataset.effort;
@@ -2990,7 +3015,7 @@
       else btn.textContent = copy.label;
       if (subEl) subEl.textContent = copy.sub;
       btn.title = copy.tip;
-      const active = level === thinkingEffort;
+      const active = level === effectiveEffort;
       btn.setAttribute("aria-checked", String(active));
       btn.tabIndex = active ? 0 : -1;
     });
@@ -2999,8 +3024,12 @@
     renderPendingAttachments();
   }
 
+  function getEffectiveEffort(mode = chatMode) {
+    return mode === "task" ? "high" : thinkingEffort;
+  }
+
   function setThinkingEffort(nextEffort, { focusButton = false, closeMenu = false } = {}) {
-    if (!EFFORT_LEVELS.includes(nextEffort) || isSending) return;
+    if (chatMode === "task" || !EFFORT_LEVELS.includes(nextEffort) || isSending) return;
     thinkingEffort = nextEffort;
     try {
       localStorage.setItem(EFFORT_STORAGE_KEY, thinkingEffort);
@@ -3056,7 +3085,7 @@
   }
 
   function toggleEffortMenu() {
-    if (!effortBar || isSending) return;
+    if (chatMode === "task" || !effortBar || isSending) return;
     const willOpen = effortBar.hidden;
     closeComposerPopovers();
     if (willOpen) {
@@ -4113,7 +4142,7 @@
     if (sending) closeComposerPopovers();
     if (promptInput) promptInput.disabled = sending;
     if (attachBtn) attachBtn.disabled = sending;
-    if (effortTrigger) effortTrigger.disabled = sending;
+    if (effortTrigger) effortTrigger.disabled = sending || chatMode === "task";
     effortButtons.forEach(btn => {
       btn.disabled = sending;
     });
@@ -5647,6 +5676,7 @@
 
     const storedAttachments = toStoredAttachmentMeta(turnAttachments);
     const requestMode = chatMode;
+    const requestEffort = getEffectiveEffort(requestMode);
     const isNewConv = !activeConversation;
     const baseConversation = activeConversation
       ? {
@@ -5664,7 +5694,7 @@
       saving: false,
       userStopped: false,
       mode: requestMode,
-      effort: thinkingEffort,
+      effort: requestEffort,
       startedAt: Date.now(),
       convId: targetConvId,
       isNew: isNewConv,
@@ -5861,10 +5891,10 @@
         requestMode,
         baseConversation?.messages || [],
         turnAttachments,
-        thinkingEffort
+        requestEffort
       );
       const answer = await sendChatStream(
-        { mode: requestMode, thinkingEffort, messages: payloadMessages },
+        { mode: requestMode, thinkingEffort: requestEffort, messages: payloadMessages },
         controller.signal,
         partialText => {
           if (activeSend !== sendJob || !currentUser) return;

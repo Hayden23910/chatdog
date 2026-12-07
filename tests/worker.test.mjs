@@ -2750,6 +2750,61 @@ test("DOG Ultra hardening: 32k output budget, Phase-2 503/emptyReply rescue (hyd
   ]);
 });
 
+test("Task mode is strictly locked to DOG Ultra (high/xhigh) on both backend and display-only frontend", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "TaskLockQA", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  // Even if a client sends thinkingEffort: "low" or "medium" or omits it in task mode, backend forces high -> xhigh (32768 tokens)
+  for (const requestedEffort of ["low", "medium", undefined]) {
+    let seenUrl = "";
+    let seenBody = null;
+    const body = { mode: "task", messages: [{ role: "user", content: "鎖定最強模型任務測試" }] };
+    if (requestedEffort !== undefined) body.thinkingEffort = requestedEffort;
+    const res = await handleFetch(
+      makeReq("/api/chat", { method: "POST", cookie, body }),
+      env,
+      async (url, init) => {
+        seenUrl = url;
+        seenBody = JSON.parse(init.body);
+        return new Response(
+          JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "任務已用 DOG Ultra 拆解完成" }] } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.thinkingEffort, "high");
+    assert.equal(json.thinkingLevel, "xhigh");
+    assert.ok(seenUrl.includes("/models/gemini-4-hydrogen:generateContent"));
+    assert.equal(seenBody.generationConfig?.thinkingConfig?.thinkingLevel, "xhigh");
+    assert.equal(seenBody.generationConfig?.maxOutputTokens, 32768);
+  }
+
+  // Invalid thinkingEffort values are still rejected with 400
+  const invalidRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "task", thinkingEffort: "invalid_tier", messages: [{ role: "user", content: "bad" }] }
+    }),
+    env
+  );
+  assert.equal(invalidRes.status, 400);
+  assert.equal((await invalidRes.json()).error.code, "invalid_thinking_effort");
+
+  // Frontend display-only lock styles & helpers exist in both index.html and app.js
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-effort-trigger.is-locked"));
+  assert.ok(PUBLIC_INDEX_HTML.includes('.account-workspace[data-mode="task"] #account-effort-bar'));
+  assert.ok(PUBLIC_APP_JS.includes("function getEffectiveEffort("));
+  assert.ok(PUBLIC_APP_JS.includes("effortTaskLocked"));
+});
+
 
 
 

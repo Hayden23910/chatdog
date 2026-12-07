@@ -686,6 +686,9 @@
   .account-workspace[data-mode="task"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}
   .account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}
   .account-workspace[data-mode="task"] .account-home-avatar{box-shadow:0 0 0 1px rgba(52,211,153,.42),0 0 34px rgba(16,185,129,.28)}
+  .account-effort-trigger.is-locked,.account-workspace[data-mode="task"] .account-effort-trigger{cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(16,185,129,.12);border:1px solid rgba(52,211,153,.28);color:#d1fae5;box-shadow:0 0 16px rgba(16,185,129,.1)}
+  .account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode="task"] .account-effort-trigger .account-chevron-icon{display:none}
+  .account-workspace[data-mode="task"] #account-effort-bar{display:none!important}
   @media(prefers-color-scheme:light){
     .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}
     .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}
@@ -710,6 +713,7 @@
     .account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}
     .account-workspace[data-mode="task"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}
     .account-home-mode,.account-workspace[data-mode="task"] .account-home-mode{text-shadow:none}
+    .account-effort-trigger.is-locked,.account-workspace[data-mode="task"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}
   }
 </style>
 </head>
@@ -791,6 +795,6 @@
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.0.12" defer></script>
+  <script src="/app.js?v=2.0.13" defer></script>
 </body>
 </html>
