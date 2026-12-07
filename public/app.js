@@ -5,7 +5,7 @@
   const LANGUAGE_STORAGE_KEY = "chatdog-intro-language";
   const EFFORT_STORAGE_KEY = "chatdog-thinking-effort";
   const EFFORT_LEVELS = ["low", "medium", "high"];
-  const CHAT_TIMEOUT_MS = 90000;
+  const CHAT_TIMEOUT_MS = 190000;
   const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;
   const MAX_CONTEXT_MESSAGES = 20;
   const MAX_USER_CHARS = 800;

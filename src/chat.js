@@ -16,12 +16,16 @@ export const EFFORT_MODEL_CHAINS = {
     { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
     { model: "gemini-3.6-flash", thinkingLevel: "low" }
   ],
-  // 均衡檔 (medium)：gemini-3.8-flash (thinking medium)
-  medium: [{ model: "gemini-3.8-flash", thinkingLevel: "medium" }],
-  // 深度思考檔 (high)：gemini-4-hydrogen (thinking xhigh) -> 失敗 fallback 去 gemini-3.8-flash (thinking high)
+  // 均衡檔 (medium)：gemini-3.8-flash (thinking medium) -> 失敗 fallback 去 gemini-3.6-flash (thinking medium)
+  medium: [
+    { model: "gemini-3.8-flash", thinkingLevel: "medium" },
+    { model: "gemini-3.6-flash", thinkingLevel: "medium" }
+  ],
+  // 深度思考檔 (high)：gemini-4-hydrogen (thinking xhigh) -> 失敗 fallback 去 gemini-3.8-flash (thinking high) -> gemini-3.6-flash (thinking high)
   high: [
     { model: "gemini-4-hydrogen", thinkingLevel: "xhigh" },
-    { model: "gemini-3.8-flash", thinkingLevel: "high" }
+    { model: "gemini-3.8-flash", thinkingLevel: "high" },
+    { model: "gemini-3.6-flash", thinkingLevel: "high" }
   ]
 };
 export const MODELS = [
@@ -36,13 +40,14 @@ const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
 const RETRY_DELAYS_MS = [400];
 const UPSTREAM_TIMEOUT_MS = 12000;
-const STREAM_FIRST_TOKEN_TIMEOUT_MS = 8500;
-const STREAM_CHUNK_TIMEOUT_MS = 12000;
-const TOTAL_CHAT_BUDGET_MS = 90000;
+const STREAM_FIRST_TOKEN_TIMEOUT_MS = 15000;
+const STREAM_CHUNK_TIMEOUT_MS = 20000;
+const STREAM_KEEPALIVE_MS = 8000;
+const TOTAL_CHAT_BUDGET_MS = 180000;
 const EFFORT_TIMEOUTS_MS = {
-  low: { connect: 8500, buffered: 12000 },
-  medium: { connect: 16000, buffered: 22000 },
-  high: { connect: 65000, buffered: 75000 }
+  low: { connect: 15000, buffered: 20000, budget: 45000 },
+  medium: { connect: 50000, buffered: 60000, budget: 110000 },
+  high: { connect: 115000, buffered: 120000, budget: 180000 }
 };
 export const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024;
 export const MAX_TRANSCRIBE_BODY_BYTES = 6 * 1024 * 1024;
@@ -242,7 +247,8 @@ function getEffortTimeouts(thinkingEffort, hasAttachments = false) {
   if (!hasAttachments) return base;
   return {
     connect: base.connect + MULTIMODAL_TIMEOUT_BONUS_MS,
-    buffered: base.buffered + MULTIMODAL_TIMEOUT_BONUS_MS
+    buffered: base.buffered + MULTIMODAL_TIMEOUT_BONUS_MS,
+    budget: base.budget + MULTIMODAL_TIMEOUT_BONUS_MS
   };
 }
 
@@ -439,7 +445,8 @@ async function openGeminiSseStream(
   deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS,
   thinkingEffort = "low",
   hasAttachments = false,
-  thinkingLevel = "low"
+  thinkingLevel = "low",
+  externalSignal = null
 ) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -450,6 +457,9 @@ async function openGeminiSseStream(
 
   let lastFailure = null;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    if (externalSignal?.aborted) {
+      return { model, error: Object.assign(new Error("Client cancelled"), { name: "AbortError" }) };
+    }
     const remainingMs = deadlineAt - Date.now();
     if (remainingMs <= 150) {
       return (
@@ -461,6 +471,8 @@ async function openGeminiSseStream(
     }
 
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener?.("abort", onExternalAbort, { once: true });
     const connectTimeoutMs = Math.min(firstTokenTimeoutMs, remainingMs);
     let timeout = setTimeout(() => controller.abort(), connectTimeoutMs);
 
@@ -484,12 +496,14 @@ async function openGeminiSseStream(
       if (response.ok) {
         const contentType = (response.headers.get("content-type") || "").toLowerCase();
         if (contentType.includes("text/event-stream") && response.body) {
-          return { ok: true, model, response, isSse: true, controller };
+          return { ok: true, model, response, isSse: true, controller, detachExternal: () => externalSignal?.removeEventListener?.("abort", onExternalAbort) };
         }
+        externalSignal?.removeEventListener?.("abort", onExternalAbort);
         const data = await response.json().catch(() => null);
         return { ok: true, model, response, data, isSse: false, controller };
       }
 
+      externalSignal?.removeEventListener?.("abort", onExternalAbort);
       const upstreamError = await readUpstreamError(response);
       lastFailure = { ok: false, model, response, upstreamError };
       if (![503, 504].includes(response.status) || attempt === RETRY_DELAYS_MS.length) {
@@ -500,8 +514,9 @@ async function openGeminiSseStream(
         clearTimeout(timeout);
         timeout = null;
       }
+      externalSignal?.removeEventListener?.("abort", onExternalAbort);
       lastFailure = { ok: false, model, error };
-      if (error?.name === "AbortError" || attempt === RETRY_DELAYS_MS.length) {
+      if (externalSignal?.aborted || error?.name === "AbortError" || attempt === RETRY_DELAYS_MS.length) {
         break;
       }
     }
@@ -592,43 +607,68 @@ async function* iterateGeminiSseEvents(body, controller, deadlineAt, firstChunkT
   }
 }
 
-function classifyUpstreamFailure(result) {
+function classifyUpstreamFailureInfo(result) {
   const upstreamStatus = result?.response?.status;
   const upstreamErrorStatus = result?.upstreamError?.status || null;
   const upstreamErrorMessage = result?.upstreamError?.message || null;
 
   if (upstreamStatus === 401 || upstreamStatus === 403) {
-    return failResponse(
-      "api_key_rejected",
-      "Gemini API key 無效或未有權限，請檢查 Cloudflare Secret 設定。",
-      502
-    );
+    return {
+      code: "api_key_rejected",
+      message: "Gemini API key 無效或未有權限，請檢查 Cloudflare Secret 設定。",
+      status: 502
+    };
   }
   if (upstreamStatus === 400) {
     if (upstreamErrorStatus === "API_KEY_INVALID" || /api key/i.test(upstreamErrorMessage || "")) {
-      return failResponse(
-        "api_key_rejected",
-        "Gemini API key 無效或未有權限，請檢查 Cloudflare Secret 設定。",
-        502
-      );
+      return {
+        code: "api_key_rejected",
+        message: "Gemini API key 無效或未有權限，請檢查 Cloudflare Secret 設定。",
+        status: 502
+      };
     }
     if (
       upstreamErrorStatus === "FAILED_PRECONDITION" ||
       /location is not supported/i.test(upstreamErrorMessage || "")
     ) {
-      return failResponse(
-        "region_unsupported",
-        "目前伺服器節點地區暫不支援 Gemini API，請稍後再試或檢查 Cloudflare Placement 設定。",
-        503
-      );
+      return {
+        code: "region_unsupported",
+        message: "目前伺服器節點地區暫不支援 Gemini API，請稍後再試或檢查 Cloudflare Placement 設定。",
+        status: 503
+      };
     }
-    return failResponse(
-      "gemini_bad_request",
-      "Gemini 暫時無法處理呢個請求，請換個方式再試。",
-      400
-    );
+    return {
+      code: "gemini_bad_request",
+      message: "Gemini 暫時無法處理呢個請求，請換個方式再試。",
+      status: 400
+    };
   }
   return null;
+}
+
+function classifyUpstreamFailure(result) {
+  const info = classifyUpstreamFailureInfo(result);
+  return info ? failResponse(info.code, info.message, info.status) : null;
+}
+
+function buildTerminalFailureInfo(lastFailure, sawRateLimit) {
+  const status = lastFailure?.response?.status;
+  if (status === 429) {
+    return { code: "rate_limited", message: "Gemini 免費額度暫時用完，請稍後再試。", status: 429 };
+  }
+  if (status === 503) {
+    return { code: "upstream_unavailable", message: "Gemini 服務暫時繁忙，請稍後再試。", status: 503 };
+  }
+  if (status === 504 || lastFailure?.error?.name === "AbortError") {
+    return { code: "upstream_timeout", message: "AI 回覆等候太耐，請陣間再試吓。", status: 504 };
+  }
+  if (sawRateLimit) {
+    return { code: "rate_limited", message: "Gemini 免費額度暫時用完，請稍後再試。", status: 429 };
+  }
+  if (lastFailure?.emptyReply) {
+    return { code: "empty_reply", message: "Gemini 暫時未有回覆，請稍後再試。", status: 502 };
+  }
+  return { code: "upstream_error", message: "Gemini 服務暫時出錯，請稍後再試。", status: 502 };
 }
 
 async function handleStreamingChat(
@@ -646,236 +686,126 @@ async function handleStreamingChat(
   const targetsToTry = getModelTargetsForRequest(thinkingEffort);
   const systemInstruction = SYSTEM_INSTRUCTIONS[mode];
   const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
-  let lastFailure = null;
-  let sawRateLimit = false;
 
-  for (const { model, thinkingLevel } of targetsToTry) {
-    const opened = await openGeminiSseStream(
-      model,
-      systemInstruction,
-      geminiMessages,
-      env.GEMINI_API_KEY,
-      fetchImpl,
-      deadlineAt,
-      thinkingEffort,
-      hasAttachments,
-      thinkingLevel
-    );
+  const streamAbort = new AbortController();
+  let activeController = null;
+  let activeIterator = null;
+  let detachExternal = null;
+  let keepaliveTimer = null;
+  let cancelled = false;
 
-    if (!opened?.ok) {
-      const upstreamStatus = opened?.response?.status;
-      console.error(
-        JSON.stringify({
-          level: "error",
-          event: "chat_upstream_attempt_failed",
-          stream: true,
-          model,
-          thinkingEffort,
-          thinkingLevel,
-          colo: request.cf?.colo || null,
-          status: upstreamStatus || null,
-          upstreamErrorStatus: opened?.upstreamError?.status || null,
-          upstreamErrorMessage: opened?.upstreamError?.message || null,
-          errorName: opened?.error?.name || null
-        })
-      );
-      const immediate = classifyUpstreamFailure(opened);
-      if (immediate) return immediate;
-      if (upstreamStatus === 429) sawRateLimit = true;
-      lastFailure = opened || { model };
-      continue;
+  const stopKeepalive = () => {
+    if (keepaliveTimer) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = null;
     }
+  };
 
-    // Fallback if a mock/upstream returned buffered JSON instead of SSE stream
-    if (!opened.isSse && opened.data) {
-      const blockReason = opened.data?.promptFeedback?.blockReason;
-      const candidate = opened.data?.candidates?.[0];
-      if (blockReason || BLOCKED_REASONS.has(candidate?.finishReason)) {
-        return failResponse("content_filtered", "內容可能觸及安全限制，請換個表達方式再試。", 400);
-      }
-      const text = getVisibleCandidateParts(candidate)
-        .map(part => part.text)
-        .join("")
-        .trim();
-      if (!text) {
-        lastFailure = { model, emptyReply: true };
-        continue;
-      }
-      console.log(
-        JSON.stringify({
-          level: "info",
-          event: "chat_upstream_succeeded",
-          stream: true,
-          model,
-          thinkingEffort,
-          thinkingLevel,
-          colo: request.cf?.colo || null,
-          latencyMs: Date.now() - startedAt
-        })
-      );
-      const stream = new ReadableStream({
-        start(ctrl) {
-          ctrl.enqueue(encodeSseEvent(encoder, { type: "delta", text }));
-          ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: false }));
-          ctrl.close();
-        }
-      });
-      return new Response(stream, { status: 200, headers: createSseHeaders() });
-    }
-
-    // Wait for first visible chunk BEFORE committing HTTP 200 SSE headers,
-    // so slow/empty/blocked models still transparently fail over.
-    const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, firstTokenTimeoutMs);
-    let firstText = "";
-    let firstFinishReason = null;
-    let firstFiltered = false;
-    let firstStreamError = null;
-    let streamFinishedEarly = false;
-
-    try {
-      while (true) {
-        const next = await iterator.next();
-        if (next.done) {
-          streamFinishedEarly = true;
-          break;
-        }
-        const ev = next.value;
-        if (ev.contentFiltered) {
-          firstFiltered = true;
-          break;
-        }
-        if (ev.finishReason) firstFinishReason = ev.finishReason;
-        if (ev.text) {
-          firstText = ev.text;
-          break;
-        }
-      }
-    } catch (error) {
-      firstStreamError = error;
-    }
-
-    if (firstFiltered) {
-      opened.controller.abort();
-      await iterator.return?.().catch(() => {});
-      return failResponse("content_filtered", "內容可能觸及安全限制，請換個表達方式再試。", 400);
-    }
-
-    if (firstStreamError || !firstText) {
-      opened.controller.abort();
-      await iterator.return?.().catch(() => {});
-      console.error(
-        JSON.stringify({
-          level: "error",
-          event: "chat_upstream_attempt_failed",
-          stream: true,
-          model,
-          colo: request.cf?.colo || null,
-          status: opened.response.status,
-          errorName: firstStreamError?.name || null,
-          emptyReply: !firstStreamError && !firstText
-        })
-      );
-      lastFailure = firstStreamError ? { model, error: firstStreamError } : { model, emptyReply: true };
-      continue;
-    }
-
-    // Commit live SSE response immediately upon first visible token!
-    let activeController = opened.controller;
-    let activeIterator = iterator;
-    let cancelled = false;
-
-    const sseStream = new ReadableStream({
-      async start(ctrl) {
-        let fullReply = firstText;
-        let finishReason = firstFinishReason;
-        let truncated = false;
-
+  // Commit HTTP 200 SSE immediately with lightweight keep-alive comments while models think,
+  // preventing Cloudflare's 100s TTFB 524 timeout and browser idle disconnects during deep reasoning.
+  const sseStream = new ReadableStream({
+    async start(ctrl) {
+      const safeEnqueue = bytes => {
+        if (cancelled) return;
         try {
-          ctrl.enqueue(encodeSseEvent(encoder, { type: "delta", text: firstText }));
+          ctrl.enqueue(bytes);
+        } catch {
+          cancelled = true;
+        }
+      };
+      const safeClose = () => {
+        stopKeepalive();
+        detachExternal?.();
+        detachExternal = null;
+        if (cancelled) return;
+        try {
+          ctrl.close();
+        } catch {}
+      };
 
-          if (!streamFinishedEarly) {
-            while (!cancelled) {
-              const next = await activeIterator.next();
-              if (next.done) break;
-              const ev = next.value;
-              if (ev.contentFiltered) {
-                truncated = true;
-                break;
-              }
-              if (ev.finishReason) finishReason = ev.finishReason;
-              if (ev.text) {
-                fullReply += ev.text;
-                ctrl.enqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
-              }
-            }
+      safeEnqueue(encoder.encode(": connected\n\n"));
+      keepaliveTimer = setInterval(() => {
+        if (!cancelled) safeEnqueue(encoder.encode(": keepalive\n\n"));
+      }, STREAM_KEEPALIVE_MS);
+
+      let lastFailure = null;
+      let sawRateLimit = false;
+
+      try {
+        for (const { model, thinkingLevel } of targetsToTry) {
+          if (cancelled) return;
+
+          const opened = await openGeminiSseStream(
+            model,
+            systemInstruction,
+            geminiMessages,
+            env.GEMINI_API_KEY,
+            fetchImpl,
+            deadlineAt,
+            thinkingEffort,
+            hasAttachments,
+            thinkingLevel,
+            streamAbort.signal
+          );
+
+          if (cancelled) {
+            opened?.controller?.abort();
+            opened?.detachExternal?.();
+            return;
           }
 
-          // Seamlessly continue inside the same SSE stream if MAX_TOKENS hit
-          let contents = geminiMessages;
-          for (let cont = 0; cont < MAX_CONTINUATIONS && !cancelled && finishReason === "MAX_TOKENS"; cont += 1) {
-            if (deadlineAt - Date.now() <= 2000) {
-              truncated = true;
-              break;
-            }
-            contents = [
-              ...contents,
-              { role: "model", parts: [{ text: fullReply }] },
-              {
-                role: "user",
-                parts: [
-                  {
-                    text: "請由上一段最後一個字之後繼續，唔好重複或總結前文，直接接續原文並完成答案。"
-                  }
-                ]
-              }
-            ];
-            const contOpened = await openGeminiSseStream(
-              model,
-              systemInstruction,
-              contents,
-              env.GEMINI_API_KEY,
-              fetchImpl,
-              deadlineAt,
-              thinkingEffort,
-              hasAttachments,
-              thinkingLevel
+          if (!opened?.ok) {
+            const upstreamStatus = opened?.response?.status;
+            console.error(
+              JSON.stringify({
+                level: "error",
+                event: "chat_upstream_attempt_failed",
+                stream: true,
+                model,
+                thinkingEffort,
+                thinkingLevel,
+                colo: request.cf?.colo || null,
+                status: upstreamStatus || null,
+                upstreamErrorStatus: opened?.upstreamError?.status || null,
+                upstreamErrorMessage: opened?.upstreamError?.message || null,
+                errorName: opened?.error?.name || null
+              })
             );
-            if (!contOpened?.ok || !contOpened.response?.body) {
-              truncated = true;
-              break;
+            const immediate = classifyUpstreamFailureInfo(opened);
+            if (immediate) {
+              safeEnqueue(encodeSseEvent(encoder, { type: "error", code: immediate.code, message: immediate.message }));
+              safeClose();
+              return;
             }
-            activeController = contOpened.controller;
-            activeIterator = iterateGeminiSseEvents(
-              contOpened.response.body,
-              contOpened.controller,
-              deadlineAt,
-              firstTokenTimeoutMs
-            );
-            finishReason = null;
-            let contAdded = "";
-            while (!cancelled) {
-              const next = await activeIterator.next();
-              if (next.done) break;
-              const ev = next.value;
-              if (ev.contentFiltered) {
-                truncated = true;
-                break;
-              }
-              if (ev.finishReason) finishReason = ev.finishReason;
-              if (ev.text) {
-                contAdded += ev.text;
-                fullReply += ev.text;
-                ctrl.enqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
-              }
-            }
-            if (!contAdded.trim()) {
-              truncated = true;
-              break;
-            }
+            if (upstreamStatus === 429) sawRateLimit = true;
+            lastFailure = opened || { model };
+            continue;
           }
 
-          if (finishReason === "MAX_TOKENS") truncated = true;
-          if (!cancelled) {
+          // Fallback if a mock/upstream returned buffered JSON instead of SSE stream
+          if (!opened.isSse && opened.data) {
+            const blockReason = opened.data?.promptFeedback?.blockReason;
+            const candidate = opened.data?.candidates?.[0];
+            if (blockReason || BLOCKED_REASONS.has(candidate?.finishReason)) {
+              safeEnqueue(
+                encodeSseEvent(encoder, {
+                  type: "error",
+                  code: "content_filtered",
+                  message: "內容可能觸及安全限制，請換個表達方式再試。"
+                })
+              );
+              safeClose();
+              return;
+            }
+            const text = getVisibleCandidateParts(candidate)
+              .map(part => part.text)
+              .join("")
+              .trim();
+            if (!text) {
+              lastFailure = { model, emptyReply: true };
+              continue;
+            }
+            stopKeepalive();
             console.log(
               JSON.stringify({
                 level: "info",
@@ -888,62 +818,255 @@ async function handleStreamingChat(
                 latencyMs: Date.now() - startedAt
               })
             );
-            ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated }));
-            ctrl.close();
+            safeEnqueue(encodeSseEvent(encoder, { type: "delta", text }));
+            safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: false }));
+            safeClose();
+            return;
           }
-        } catch (error) {
-          console.error(
-            JSON.stringify({
-              level: "error",
-              event: "chat_stream_interrupted",
-              model,
-              colo: request.cf?.colo || null,
-              errorName: error?.name || null
-            })
-          );
-          if (!cancelled) {
-            if (fullReply.trim()) {
-              ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model, truncated: true }));
-            } else {
-              ctrl.enqueue(
-                encodeSseEvent(encoder, {
-                  type: "error",
-                  code: "upstream_error",
-                  message: "Gemini 服務暫時中斷，請稍後再試。"
+
+          activeController = opened.controller;
+          detachExternal = opened.detachExternal || null;
+          const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, firstTokenTimeoutMs);
+          activeIterator = iterator;
+
+          let firstText = "";
+          let firstFinishReason = null;
+          let firstFiltered = false;
+          let firstStreamError = null;
+          let streamFinishedEarly = false;
+
+          try {
+            while (!cancelled) {
+              const next = await iterator.next();
+              if (next.done) {
+                streamFinishedEarly = true;
+                break;
+              }
+              const ev = next.value;
+              if (ev.contentFiltered) {
+                firstFiltered = true;
+                break;
+              }
+              if (ev.finishReason) firstFinishReason = ev.finishReason;
+              if (ev.text) {
+                firstText = ev.text;
+                break;
+              }
+            }
+          } catch (error) {
+            firstStreamError = error;
+          }
+
+          if (cancelled) {
+            opened.controller.abort();
+            await iterator.return?.().catch(() => {});
+            detachExternal?.();
+            detachExternal = null;
+            return;
+          }
+
+          if (firstFiltered) {
+            opened.controller.abort();
+            await iterator.return?.().catch(() => {});
+            safeEnqueue(
+              encodeSseEvent(encoder, {
+                type: "error",
+                code: "content_filtered",
+                message: "內容可能觸及安全限制，請換個表達方式再試。"
+              })
+            );
+            safeClose();
+            return;
+          }
+
+          if (firstStreamError || !firstText) {
+            opened.controller.abort();
+            await iterator.return?.().catch(() => {});
+            detachExternal?.();
+            detachExternal = null;
+            activeController = null;
+            activeIterator = null;
+            console.error(
+              JSON.stringify({
+                level: "error",
+                event: "chat_upstream_attempt_failed",
+                stream: true,
+                model,
+                thinkingEffort,
+                thinkingLevel,
+                colo: request.cf?.colo || null,
+                status: opened.response.status,
+                errorName: firstStreamError?.name || null,
+                emptyReply: !firstStreamError && !firstText
+              })
+            );
+            lastFailure = firstStreamError ? { model, error: firstStreamError } : { model, emptyReply: true };
+            continue;
+          }
+
+          // First visible token arrived — stream live deltas and handle MAX_TOKENS continuations
+          stopKeepalive();
+          let fullReply = firstText;
+          let finishReason = firstFinishReason;
+          let truncated = false;
+
+          try {
+            safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: firstText }));
+
+            if (!streamFinishedEarly) {
+              while (!cancelled) {
+                const next = await activeIterator.next();
+                if (next.done) break;
+                const ev = next.value;
+                if (ev.contentFiltered) {
+                  truncated = true;
+                  break;
+                }
+                if (ev.finishReason) finishReason = ev.finishReason;
+                if (ev.text) {
+                  fullReply += ev.text;
+                  safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
+                }
+              }
+            }
+
+            // Seamlessly continue inside the same SSE stream if MAX_TOKENS hit
+            let contents = geminiMessages;
+            for (let cont = 0; cont < MAX_CONTINUATIONS && !cancelled && finishReason === "MAX_TOKENS"; cont += 1) {
+              if (deadlineAt - Date.now() <= 2000) {
+                truncated = true;
+                break;
+              }
+              contents = [
+                ...contents,
+                { role: "model", parts: [{ text: fullReply }] },
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: "請由上一段最後一個字之後繼續，唔好重複或總結前文，直接接續原文並完成答案。"
+                    }
+                  ]
+                }
+              ];
+              detachExternal?.();
+              detachExternal = null;
+              const contOpened = await openGeminiSseStream(
+                model,
+                systemInstruction,
+                contents,
+                env.GEMINI_API_KEY,
+                fetchImpl,
+                deadlineAt,
+                thinkingEffort,
+                hasAttachments,
+                thinkingLevel,
+                streamAbort.signal
+              );
+              if (!contOpened?.ok || !contOpened.response?.body) {
+                truncated = true;
+                break;
+              }
+              activeController = contOpened.controller;
+              detachExternal = contOpened.detachExternal || null;
+              activeIterator = iterateGeminiSseEvents(
+                contOpened.response.body,
+                contOpened.controller,
+                deadlineAt,
+                firstTokenTimeoutMs
+              );
+              finishReason = null;
+              let contAdded = "";
+              while (!cancelled) {
+                const next = await activeIterator.next();
+                if (next.done) break;
+                const ev = next.value;
+                if (ev.contentFiltered) {
+                  truncated = true;
+                  break;
+                }
+                if (ev.finishReason) finishReason = ev.finishReason;
+                if (ev.text) {
+                  contAdded += ev.text;
+                  fullReply += ev.text;
+                  safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
+                }
+              }
+              if (!contAdded.trim()) {
+                truncated = true;
+                break;
+              }
+            }
+
+            if (finishReason === "MAX_TOKENS") truncated = true;
+            if (!cancelled) {
+              console.log(
+                JSON.stringify({
+                  level: "info",
+                  event: "chat_upstream_succeeded",
+                  stream: true,
+                  model,
+                  thinkingEffort,
+                  thinkingLevel,
+                  colo: request.cf?.colo || null,
+                  latencyMs: Date.now() - startedAt
                 })
               );
+              safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated }));
+              safeClose();
             }
-            ctrl.close();
+          } catch (error) {
+            console.error(
+              JSON.stringify({
+                level: "error",
+                event: "chat_stream_interrupted",
+                model,
+                thinkingEffort,
+                thinkingLevel,
+                colo: request.cf?.colo || null,
+                errorName: error?.name || null
+              })
+            );
+            if (!cancelled) {
+              if (fullReply.trim()) {
+                safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: true }));
+              } else {
+                safeEnqueue(
+                  encodeSseEvent(encoder, {
+                    type: "error",
+                    code: "upstream_error",
+                    message: "Gemini 服務暫時中斷，請稍後再試。"
+                  })
+                );
+              }
+              safeClose();
+            }
           }
+          return;
         }
-      },
-      cancel() {
-        cancelled = true;
-        activeController?.abort();
-        activeIterator?.return?.().catch(() => {});
+
+        // All fallback models failed before producing visible tokens
+        const terminal = buildTerminalFailureInfo(lastFailure, sawRateLimit);
+        safeEnqueue(encodeSseEvent(encoder, { type: "error", code: terminal.code, message: terminal.message }));
+        safeClose();
+      } finally {
+        stopKeepalive();
+        detachExternal?.();
+        detachExternal = null;
       }
-    });
+    },
+    cancel() {
+      cancelled = true;
+      stopKeepalive();
+      streamAbort.abort();
+      activeController?.abort();
+      activeIterator?.return?.().catch(() => {});
+      detachExternal?.();
+      detachExternal = null;
+    }
+  });
 
-    return new Response(sseStream, { status: 200, headers: createSseHeaders() });
-  }
-
-  const status = lastFailure?.response?.status;
-  if (status === 429) {
-    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
-  }
-  if (status === 503) {
-    return failResponse("upstream_unavailable", "Gemini 服務暫時繁忙，請稍後再試。", 503);
-  }
-  if (status === 504 || lastFailure?.error?.name === "AbortError") {
-    return failResponse("upstream_timeout", "AI 回覆等候太耐，請陣間再試吓。", 504);
-  }
-  if (sawRateLimit) {
-    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
-  }
-  if (lastFailure?.emptyReply) {
-    return failResponse("empty_reply", "Gemini 暫時未有回覆，請稍後再試。", 502);
-  }
-  return failResponse("upstream_error", "Gemini 服務暫時出錯，請稍後再試。", 502);
+  return new Response(sseStream, { status: 200, headers: createSseHeaders() });
 }
 
 export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = null) {
@@ -1103,7 +1226,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   const startedAt = Date.now();
-  const deadlineAt = startedAt + TOTAL_CHAT_BUDGET_MS;
+  const { budget: effortBudgetMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
+  const deadlineAt = startedAt + Math.min(TOTAL_CHAT_BUDGET_MS, effortBudgetMs);
   if (wantsStream) {
     return handleStreamingChat(
       request,
