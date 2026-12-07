@@ -1,5 +1,5 @@
 import { PAGE_CSP, SECURITY_HEADERS, failResponse, htmlResponse } from "./http.js";
-import { getSessionUser } from "./db.js";
+import { getSessionUser, toPublicUser } from "./db.js";
 import { handleChatRequest, handleTranscribeRequest } from "./chat.js";
 import { handleApiRequest } from "./api.js";
 import { renderAdminPage } from "./pages.js";
@@ -37,7 +37,59 @@ function redirectWithSecurityHeaders(targetUrl, status) {
   });
 }
 
-function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
+function escapeHtmlText(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function serializeBootJson(value) {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/'/g, "\\u0027")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function hydrateWorkspaceBootHtml(html, initialUser) {
+  if (!initialUser || typeof initialUser.username !== "string" || !initialUser.id) {
+    return html;
+  }
+  const safeName = escapeHtmlText(initialUser.username);
+  const safeInitial = escapeHtmlText(initialUser.username.slice(0, 1).toUpperCase());
+  const bootClasses = "chatdog-ui-open chatdog-boot-workspace";
+
+  let out = html.replace(/<html\b([^>]*)>/i, (_match, attrs) => {
+    if (/\bclass=(["'])(.*?)\1/i.test(attrs)) {
+      const updatedAttrs = attrs.replace(
+        /\bclass=(["'])(.*?)\1/i,
+        (_m, q, existing) => `class=${q}${existing ? `${existing} ` : ""}${bootClasses}${q}`
+      );
+      return `<html${updatedAttrs}>`;
+    }
+    return `<html class="${bootClasses}"${attrs}>`;
+  });
+
+  out = out
+    .replace(/(<section\b[^>]*\bid=["']account-workspace["'][^>]*?)\s+hidden(?=[\s>])/i, "$1")
+    .replace(/(<span\b[^>]*\bid=["']account-avatar["'][^>]*>)[^<]*(<\/span>)/i, (_m, open, close) => `${open}${safeInitial}${close}`)
+    .replace(/(<b\b[^>]*\bid=["']account-user-label["'][^>]*>)[^<]*(<\/b>)/i, (_m, open, close) => `${open}${safeName}${close}`)
+    .replace(/(<span\b[^>]*\bid=["']account-avatar-top["'][^>]*>)[^<]*(<\/span>)/i, (_m, open, close) => `${open}${safeInitial}${close}`)
+    .replace(/(<span\b[^>]*\bid=["']account-greeting["'][^>]*>)[^<]*(<\/span>)/i, (_m, open, close) => `${open}${safeName}${close}`);
+
+  const bootScript = `<script id="chatdog-boot-user" type="application/json">${serializeBootJson(initialUser)}</script>`;
+  if (/<\/body>/i.test(out)) {
+    out = out.replace(/<\/body>/i, () => `${bootScript}</body>`);
+  }
+  return out;
+}
+
+function upgradeHtmlDocument(rawHtml, { baseHref = null, initialUser = null } = {}) {
   let html = rawHtml;
   const isV2 = html.includes('data-chatdog-version="2"');
 
@@ -56,6 +108,8 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null } = {}) {
     if (!html.includes("/api/chatdog-cloud.js") && !/src=["']\/app\.js(?:\?|["'])/.test(html)) {
       html = html.replace(/<\/body>/i, '<script src="/api/chatdog-cloud.js" defer></script></body>');
     }
+  } else if (initialUser) {
+    html = hydrateWorkspaceBootHtml(html, initialUser);
   }
 
   if (baseHref && !/<base\b/i.test(html)) {
@@ -111,10 +165,14 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
   // so always fetch "/" to avoid redirect loops.
   assetUrl.pathname = assetPath === "/index.html" ? "/" : assetPath;
   // Fetch asset cleanly without forwarding conditional/Range headers that would cause 304/206 and bypass CSP/upgrade
-  const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET" }));
+  const [asset, sessionUser] = await Promise.all([
+    env.ASSETS.fetch(new Request(assetUrl, { method: "GET" })),
+    request.method === "GET" ? getSessionUser(request, env).catch(() => null) : Promise.resolve(null)
+  ]);
   const contentType = asset.headers.get("content-type") || "";
   if (asset.ok && contentType.includes("text/html")) {
-    const upgraded = upgradeHtmlDocument(await asset.text(), { baseHref });
+    const initialUser = sessionUser ? toPublicUser(sessionUser) : null;
+    const upgraded = upgradeHtmlDocument(await asset.text(), { baseHref, initialUser });
     const resp = htmlResponse(upgraded, asset.status);
     return request.method === "HEAD" ? new Response(null, { status: resp.status, headers: resp.headers }) : resp;
   }

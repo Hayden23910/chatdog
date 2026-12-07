@@ -2247,6 +2247,87 @@ test("Audit hardening: HTML conditional headers, /admin HEAD/405, inline SSE err
   assert.ok(PUBLIC_APP_JS.includes("hiddenByNewChat"));
 });
 
+test("Authenticated workspace bootstrap eliminates landing-page flash on /admin return while preserving signed-out landing", async () => {
+  const env = makeEnv();
+
+  // 1) Signed-out GET / keeps landing page visible and workspace hidden
+  const signedOutRes = await handleFetch(makeReq("/"), env);
+  assert.equal(signedOutRes.status, 200);
+  const signedOutHtml = await signedOutRes.text();
+  assert.doesNotMatch(signedOutHtml, /<html\b[^>]*chatdog-boot-workspace/);
+  assert.doesNotMatch(signedOutHtml, /id="chatdog-boot-user"/);
+  assert.ok(signedOutHtml.includes('id="account-workspace" lang="zh-Hant" hidden'));
+
+  // 2) Register admin and visit /admin -> check back-link href
+  const regAdmin = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword123!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(regAdmin.status, 201);
+  const adminCookie = extractCookie(regAdmin);
+
+  const adminRes = await handleFetch(makeReq("/admin", { cookie: adminCookie }), env);
+  assert.equal(adminRes.status, 200);
+  const adminHtml = await adminRes.text();
+  assert.ok(adminHtml.includes('<a class="btn-link" href="/">← 返回 ChatDOG</a>'));
+
+  // 3) Returning to / (and /api/app/) with valid session pre-hydrates workspace directly & hides landing page pre-paint
+  for (const pathName of ["/", "/api/app/"]) {
+    const returnRes = await handleFetch(makeReq(pathName, { cookie: adminCookie }), env);
+    assert.equal(returnRes.status, 200);
+    assert.equal(returnRes.headers.get("Cache-Control"), "no-store");
+    const html = await returnRes.text();
+    assert.match(html, /<html\b[^>]*class="chatdog-ui-open chatdog-boot-workspace"/);
+    assert.ok(html.includes('id="account-workspace" lang="zh-Hant" aria-label='));
+    assert.equal(html.includes('id="account-workspace" lang="zh-Hant" hidden'), false);
+    assert.ok(html.includes('<b id="account-user-label">Hayden</b>'));
+    assert.ok(html.includes('<span id="account-greeting">Hayden</span>'));
+    assert.ok(html.includes('<span class="account-avatar" id="account-avatar">H</span>'));
+    assert.ok(html.includes('<span class="account-avatar-top" aria-hidden="true" id="account-avatar-top">H</span>'));
+
+    const bootMatch = html.match(/<script id="chatdog-boot-user" type="application\/json">([\s\S]*?)<\/script>/);
+    assert.ok(bootMatch);
+    const bootUser = JSON.parse(bootMatch[1]);
+    assert.equal(bootUser.username, "Hayden");
+    assert.equal(bootUser.role, "admin");
+    assert.equal(bootUser.password_hash, undefined);
+    assert.equal(bootUser.password_salt, undefined);
+  }
+
+  // 4) HEAD / with session cookie returns 200 empty body cleanly
+  const headRes = await handleFetch(makeReq("/", { method: "HEAD", cookie: adminCookie }), env);
+  assert.equal(headRes.status, 200);
+  assert.equal((await headRes.text()).length, 0);
+
+  // 5) Logout clears session -> GET / reverts to normal landing page (workspace hidden)
+  const logoutRes = await handleFetch(makeReq("/api/auth/logout", { method: "POST", cookie: adminCookie }), env);
+  assert.equal(logoutRes.status, 200);
+
+  const afterLogoutRes = await handleFetch(makeReq("/", { cookie: adminCookie }), env);
+  assert.equal(afterLogoutRes.status, 200);
+  const afterLogoutHtml = await afterLogoutRes.text();
+  assert.doesNotMatch(afterLogoutHtml, /<html\b[^>]*chatdog-boot-workspace/);
+  assert.doesNotMatch(afterLogoutHtml, /id="chatdog-boot-user"/);
+  assert.ok(afterLogoutHtml.includes('id="account-workspace" lang="zh-Hant" hidden'));
+
+  // 6) Verify Quick Edit worker & client boot parity
+  const qeRes = await quickEditWorker.fetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Alice_qe", password: "MemberPassword123!" }
+    }),
+    makeEnv()
+  );
+  assert.equal(qeRes.status, 201);
+  assert.ok(PUBLIC_INDEX_HTML.includes("html.chatdog-boot-workspace"));
+  assert.ok(PUBLIC_APP_JS.includes("chatdog-boot-user"));
+  assert.ok(PUBLIC_APP_JS.includes("initialBootUser"));
+  assert.ok(PUBLIC_APP_JS.includes("pageshow"));
+});
+
 
 
 

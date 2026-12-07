@@ -1323,9 +1323,25 @@
   qa("button", overlay).forEach(btn => {
     if ((btn.textContent || "").includes("Reset local accounts")) btn.remove();
   });
-  // Ensure page is never stuck with premature scroll lock on initial load
-  document.documentElement.classList.remove("chatdog-ui-open");
-  document.body.classList.remove("chatdog-ui-open");
+  // Read server-verified boot user if present so exiting /admin or reloading signed-in skips landing page completely
+  function readBootUser() {
+    const el = document.getElementById("chatdog-boot-user");
+    if (!el) return null;
+    try {
+      const parsed = JSON.parse(el.textContent || "null");
+      if (parsed && typeof parsed === "object" && typeof parsed.username === "string" && parsed.id) {
+        return parsed;
+      }
+    } catch {}
+    return null;
+  }
+  const initialBootUser = readBootUser();
+
+  // Ensure page is never stuck with premature scroll lock on initial load when signed out
+  if (!initialBootUser) {
+    document.documentElement.classList.remove("chatdog-ui-open", "chatdog-boot-workspace");
+    document.body.classList.remove("chatdog-ui-open");
+  }
 
   const loginTab = q("#account-login-tab");
   const createTab = q("#account-create-tab");
@@ -2139,6 +2155,9 @@
   function setBackgroundLock(locked) {
     document.documentElement.classList.toggle("chatdog-ui-open", locked);
     document.body.classList.toggle("chatdog-ui-open", locked);
+    if (!locked) {
+      document.documentElement.classList.remove("chatdog-boot-workspace");
+    }
     for (const el of qa(".announcement,.nav-wrap,#top,.footer")) {
       el.inert = locked;
     }
@@ -3580,6 +3599,7 @@
   }
 
   function openAuthOverlay(nextMode = "login", notice = "", { restoreFocus = true } = {}) {
+    document.documentElement.classList.remove("chatdog-boot-workspace");
     if (!restoreFocus) {
       lastFocusedBeforeOverlay = null;
     } else if (overlay.hidden && document.activeElement instanceof HTMLElement) {
@@ -3655,7 +3675,7 @@
 
   async function migrateLegacyHistoryIfAny(user) {
     const legacyData = collectLegacyLocalHistory(user.username);
-    if (!legacyData.length) return;
+    if (!legacyData.length) return false;
     try {
       const res = await apiRequest("/api/auth/import-history", {
         method: "POST",
@@ -3666,10 +3686,12 @@
           user.username,
           legacyData.map(item => item.key)
         );
+        return true;
       }
     } catch {
       // Non-fatal
     }
+    return false;
   }
 
   // =========================================================================
@@ -5229,6 +5251,16 @@
   applyAllTranslations();
 
   async function boot() {
+    if (initialBootUser && !currentUser && overlay.hidden) {
+      activateWorkspace(initialBootUser);
+      document.documentElement.classList.remove("chatdog-boot-workspace");
+      const migrated = await migrateLegacyHistoryIfAny(initialBootUser);
+      if (migrated && currentUser && currentUser.id === initialBootUser.id) {
+        refreshHistory();
+      }
+      return;
+    }
+    document.documentElement.classList.remove("chatdog-boot-workspace");
     try {
       const data = await apiRequest("/api/auth/me", { suppressSessionRedirect: true });
       if (data?.user && !currentUser && overlay.hidden) {
@@ -5245,6 +5277,26 @@
       openAuthOverlay("login");
     }
   }
+
+  window.addEventListener("pageshow", async event => {
+    if (!event.persisted) return;
+    try {
+      const data = await apiRequest("/api/auth/me", { suppressSessionRedirect: true });
+      if (data?.user) {
+        if (!currentUser && overlay.hidden) {
+          activateWorkspace(data.user);
+        } else if (currentUser && currentUser.id === data.user.id) {
+          refreshHistory();
+        }
+      } else if (currentUser) {
+        currentUser = null;
+        stopAllVoice({ cancel: true });
+        resetSessionWorkspaceState();
+        workspace.hidden = true;
+        setBackgroundLock(false);
+      }
+    } catch {}
+  });
 
   boot();
 })();
