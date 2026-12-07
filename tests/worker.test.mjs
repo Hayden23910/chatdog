@@ -1932,7 +1932,7 @@ test("Multimodal chat attachments, /api/transcribe voice transcription, and D1 a
   assert.equal(savedConv.messages[0].attachments[0].preview, `data:image/png;base64,${tinyPngB64}`);
   assert.equal(savedConv.messages[0].attachments[1].preview, undefined);
 
-  // 5) Frontend assets contain redesigned composer controls & /api/transcribe hook
+  // 5) Frontend assets contain redesigned composer controls, DOG-branded model labels (no Flash labels) & /api/transcribe hook
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-composer-shell"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-attach-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-add-photo"'));
@@ -1940,6 +1940,14 @@ test("Multimodal chat attachments, /api/transcribe voice transcription, and D1 a
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-effort-trigger"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-voice-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-ai-voice-btn"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes("DOG Lite"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("DOG Swift"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("DOG Pro"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("DOG Ultra"));
+  assert.equal(/flash/i.test(PUBLIC_INDEX_HTML), false);
+  assert.ok(PUBLIC_APP_JS.includes("DOG Lite"));
+  assert.ok(PUBLIC_APP_JS.includes("DOG Ultra"));
+  assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
   assert.ok(PUBLIC_APP_JS.includes("/api/transcribe"));
 });
 

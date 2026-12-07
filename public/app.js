@@ -624,21 +624,24 @@
       deleteConfirmBtn: "永久刪除",
       deletingBtn: "刪除中…",
       deleteMsgCount: "{n} 則訊息",
-      effortAria: "AI 思考強度",
-      effortLabel: "AI 思考強度",
-      effortTriggerPrefix: "ChatDOG ",
+      effortAria: "DOG 模型與思考強度",
+      effortLabel: "DOG 模型與思考強度",
+      effortMinimalModel: "DOG Lite",
       effortMinimal: "極速",
-      effortMinimalSub: "Flash Lite · 最快回覆",
-      effortMinimalTip: "極速回覆（最少思考時間）",
+      effortMinimalSub: "DOG Lite · 最快回覆",
+      effortMinimalTip: "DOG Lite — 極速回覆（最少思考時間）",
+      effortLowModel: "DOG Swift",
       effortLow: "輕量",
-      effortLowSub: "Flash Lite · 輕度思考",
-      effortLowTip: "輕量思考（兼顧速度與準確度）",
+      effortLowSub: "DOG Swift · 輕度思考",
+      effortLowTip: "DOG Swift — 輕量思考（兼顧速度與準確度）",
+      effortMediumModel: "DOG Pro",
       effortMedium: "均衡",
-      effortMediumSub: "3.8 Flash · 均衡推理",
-      effortMediumTip: "中等思考（較深入分析問題）",
+      effortMediumSub: "DOG Pro · 均衡推理",
+      effortMediumTip: "DOG Pro — 中等思考（較深入分析問題）",
+      effortHighModel: "DOG Ultra",
       effortHigh: "深度",
-      effortHighSub: "3.8 Flash · 深度推理",
-      effortHighTip: "深度思考（適合複雜推理與規劃）",
+      effortHighSub: "DOG Ultra · 深度推理",
+      effortHighTip: "DOG Ultra — 深度思考（適合複雜推理與規劃）",
       attachAria: "附加圖片或檔案",
       attachmentsAria: "已附加圖片與檔案",
       addPhoto: "上傳相片",
@@ -792,21 +795,24 @@
       deleteConfirmBtn: "永久删除",
       deletingBtn: "删除中…",
       deleteMsgCount: "{n} 条消息",
-      effortAria: "AI 思考强度",
-      effortLabel: "AI 思考强度",
-      effortTriggerPrefix: "ChatDOG ",
+      effortAria: "DOG 模型与思考强度",
+      effortLabel: "DOG 模型与思考强度",
+      effortMinimalModel: "DOG Lite",
       effortMinimal: "极速",
-      effortMinimalSub: "Flash Lite · 最快回复",
-      effortMinimalTip: "极速回复（最少思考时间）",
+      effortMinimalSub: "DOG Lite · 最快回复",
+      effortMinimalTip: "DOG Lite — 极速回复（最少思考时间）",
+      effortLowModel: "DOG Swift",
       effortLow: "轻量",
-      effortLowSub: "Flash Lite · 轻度思考",
-      effortLowTip: "轻量思考（兼顾速度与准确度）",
+      effortLowSub: "DOG Swift · 轻度思考",
+      effortLowTip: "DOG Swift — 轻量思考（兼顾速度与准确度）",
+      effortMediumModel: "DOG Pro",
       effortMedium: "均衡",
-      effortMediumSub: "3.8 Flash · 均衡推理",
-      effortMediumTip: "中等思考（较深入分析问题）",
+      effortMediumSub: "DOG Pro · 均衡推理",
+      effortMediumTip: "DOG Pro — 中等思考（较深入分析问题）",
+      effortHighModel: "DOG Ultra",
       effortHigh: "深度",
-      effortHighSub: "3.8 Flash · 深度推理",
-      effortHighTip: "深度思考（适合复杂推理与规划）",
+      effortHighSub: "DOG Ultra · 深度推理",
+      effortHighTip: "DOG Ultra — 深度思考（适合复杂推理与规划）",
       attachAria: "附加图片或文件",
       attachmentsAria: "已附加图片与文件",
       addPhoto: "上传图片",
@@ -961,21 +967,24 @@
       deletingBtn: "Deleting…",
       deleteMsgCount: "{n} messages",
       deleteMsgOne: "1 message",
-      effortAria: "AI thinking effort",
-      effortLabel: "Thinking effort",
-      effortTriggerPrefix: "ChatDOG ",
+      effortAria: "DOG model & thinking effort",
+      effortLabel: "DOG Models",
+      effortMinimalModel: "DOG Lite",
       effortMinimal: "Minimal",
-      effortMinimalSub: "Flash Lite · Fastest replies",
-      effortMinimalTip: "Fastest replies with minimal thinking",
+      effortMinimalSub: "DOG Lite · Fastest replies",
+      effortMinimalTip: "DOG Lite — Fastest replies with minimal thinking",
+      effortLowModel: "DOG Swift",
       effortLow: "Low",
-      effortLowSub: "Flash Lite · Light thinking",
-      effortLowTip: "Light thinking for quick, clear answers",
+      effortLowSub: "DOG Swift · Light thinking",
+      effortLowTip: "DOG Swift — Light thinking for quick, clear answers",
+      effortMediumModel: "DOG Pro",
       effortMedium: "Medium",
-      effortMediumSub: "3.8 Flash · Balanced reasoning",
-      effortMediumTip: "Balanced reasoning for harder prompts",
+      effortMediumSub: "DOG Pro · Balanced reasoning",
+      effortMediumTip: "DOG Pro — Balanced reasoning for harder prompts",
+      effortHighModel: "DOG Ultra",
       effortHigh: "High",
-      effortHighSub: "3.8 Flash · Deep reasoning",
-      effortHighTip: "Deepest thinking for complex reasoning",
+      effortHighSub: "DOG Ultra · Deep reasoning",
+      effortHighTip: "DOG Ultra — Deepest thinking for complex reasoning",
       attachAria: "Attach photos or files",
       attachmentsAria: "Attached photos and files",
       addPhoto: "Upload photo",
@@ -1129,21 +1138,24 @@
       deleteConfirmBtn: "完全に削除",
       deletingBtn: "削除中…",
       deleteMsgCount: "{n} 件のメッセージ",
-      effortAria: "AI 思考レベル",
-      effortLabel: "AI 思考レベル",
-      effortTriggerPrefix: "ChatDOG ",
+      effortAria: "DOG モデルと思考レベル",
+      effortLabel: "DOG モデル",
+      effortMinimalModel: "DOG Lite",
       effortMinimal: "最速",
-      effortMinimalSub: "Flash Lite · 最速応答",
-      effortMinimalTip: "最小限の思考で最速応答",
+      effortMinimalSub: "DOG Lite · 最速応答",
+      effortMinimalTip: "DOG Lite — 最小限の思考で最速応答",
+      effortLowModel: "DOG Swift",
       effortLow: "低",
-      effortLowSub: "Flash Lite · 軽い思考",
-      effortLowTip: "軽い思考で素早く回答",
+      effortLowSub: "DOG Swift · 軽い思考",
+      effortLowTip: "DOG Swift — 軽い思考で素早く回答",
+      effortMediumModel: "DOG Pro",
       effortMedium: "中",
-      effortMediumSub: "3.8 Flash · バランス推論",
-      effortMediumTip: "バランスの取れた推論",
+      effortMediumSub: "DOG Pro · バランス推論",
+      effortMediumTip: "DOG Pro — バランスの取れた推論",
+      effortHighModel: "DOG Ultra",
       effortHigh: "高",
-      effortHighSub: "3.8 Flash · 深い推論",
-      effortHighTip: "複雑な課題向けの深い思考",
+      effortHighSub: "DOG Ultra · 深い推論",
+      effortHighTip: "DOG Ultra — 複雑な課題向けの深い思考",
       attachAria: "写真またはファイルを添付",
       attachmentsAria: "添付された写真とファイル",
       addPhoto: "写真をアップロード",
@@ -2517,17 +2529,17 @@
     }
 
     const effortCopyMap = {
-      minimal: { label: t("effortMinimal"), sub: t("effortMinimalSub"), tip: t("effortMinimalTip") },
-      low: { label: t("effortLow"), sub: t("effortLowSub"), tip: t("effortLowTip") },
-      medium: { label: t("effortMedium"), sub: t("effortMediumSub"), tip: t("effortMediumTip") },
-      high: { label: t("effortHigh"), sub: t("effortHighSub"), tip: t("effortHighTip") }
+      minimal: { model: t("effortMinimalModel"), label: t("effortMinimal"), sub: t("effortMinimalSub"), tip: t("effortMinimalTip") },
+      low: { model: t("effortLowModel"), label: t("effortLow"), sub: t("effortLowSub"), tip: t("effortLowTip") },
+      medium: { model: t("effortMediumModel"), label: t("effortMedium"), sub: t("effortMediumSub"), tip: t("effortMediumTip") },
+      high: { model: t("effortHighModel"), label: t("effortHigh"), sub: t("effortHighSub"), tip: t("effortHighTip") }
     };
     const activeEffortCopy = effortCopyMap[thinkingEffort] || effortCopyMap.minimal;
     if (effortTriggerText) {
-      effortTriggerText.textContent = `${t("effortTriggerPrefix")}${activeEffortCopy.label}`;
+      effortTriggerText.textContent = `${activeEffortCopy.model} · ${activeEffortCopy.label}`;
     }
     if (effortTrigger) {
-      effortTrigger.title = `${t("effortAria")}：${activeEffortCopy.label} — ${activeEffortCopy.tip}`;
+      effortTrigger.title = activeEffortCopy.tip;
     }
     effortButtons.forEach(btn => {
       const level = btn.dataset.effort;
@@ -2555,17 +2567,17 @@
       localStorage.setItem(EFFORT_STORAGE_KEY, thinkingEffort);
     } catch {}
     const labelKeyMap = {
-      minimal: ["effortMinimal", "effortMinimalTip"],
-      low: ["effortLow", "effortLowTip"],
-      medium: ["effortMedium", "effortMediumTip"],
-      high: ["effortHigh", "effortHighTip"]
+      minimal: ["effortMinimalModel", "effortMinimal", "effortMinimalTip"],
+      low: ["effortLowModel", "effortLow", "effortLowTip"],
+      medium: ["effortMediumModel", "effortMedium", "effortMediumTip"],
+      high: ["effortHighModel", "effortHigh", "effortHighTip"]
     };
-    const [lblKey, tipKey] = labelKeyMap[thinkingEffort] || labelKeyMap.minimal;
+    const [modelKey, lblKey, tipKey] = labelKeyMap[thinkingEffort] || labelKeyMap.minimal;
     if (effortTriggerText) {
-      effortTriggerText.textContent = `${t("effortTriggerPrefix")}${t(lblKey)}`;
+      effortTriggerText.textContent = `${t(modelKey)} · ${t(lblKey)}`;
     }
     if (effortTrigger) {
-      effortTrigger.title = `${t("effortAria")}：${t(lblKey)} — ${t(tipKey)}`;
+      effortTrigger.title = t(tipKey);
     }
     effortButtons.forEach(btn => {
       const active = btn.dataset.effort === thinkingEffort;
