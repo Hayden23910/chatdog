@@ -21,13 +21,32 @@ export const EFFORT_MODEL_CHAINS = {
   medium: [
     { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 24000 },
     { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 8000 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 20000 }
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 25000 }
   ],
-  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 85s) -> 3.8-flash (high, 12s) -> 3.5-flash-lite (high 兜底)
+  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 75s) -> 3.8-flash (high, 12s) -> 3.5-flash-lite (high, 45s 兜底)
   high: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 85000 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 75000 },
     { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 12000 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 25000 }
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 45000 }
+  ]
+};
+// Phase-2 transient 503/emptyReply high-demand spike rescue chains (strictly $0 Free-Tier models).
+// Only invoked after Phase 1 exhausts with 503/504/emptyReply and ample budget remains.
+export const EFFORT_RESCUE_CHAINS = {
+  low: [
+    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-3.6-flash", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 }
+  ],
+  medium: [
+    { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 24000 },
+    { model: "gemini-3.6-flash", thinkingLevel: "medium", connectTimeoutMs: 20000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 18000 }
+  ],
+  high: [
+    { model: "gemini-4-hydrogen", thinkingLevel: "high", connectTimeoutMs: 45000 },
+    { model: "gemini-3.6-flash", thinkingLevel: "high", connectTimeoutMs: 25000 },
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 30000 }
   ]
 };
 export const MODELS = [
@@ -42,6 +61,8 @@ const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
 const RETRY_DELAYS_MS = [400];
 const STREAM_FINAL_RETRY_DELAYS_MS = [180, 750];
+const TRANSIENT_SPIKE_RESCUE_DELAY_MS = 1200;
+const MIN_RESCUE_BUDGET_MS = 12000;
 const BACKUP_DEGRADED_COOLDOWN_MS = 60000;
 const BACKUP_DEGRADED_PROBE_TIMEOUT_MS = 2500;
 const backupDegradedUntil = new Map();
@@ -53,7 +74,7 @@ const TOTAL_CHAT_BUDGET_MS = 180000;
 const EFFORT_TIMEOUTS_MS = {
   low: { connect: 12000, buffered: 20000, budget: 60000 },
   medium: { connect: 24000, buffered: 34000, budget: 95000 },
-  high: { connect: 85000, buffered: 95000, budget: 180000 }
+  high: { connect: 75000, buffered: 90000, budget: 180000 }
 };
 export const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024;
 export const MAX_TRANSCRIBE_BODY_BYTES = 6 * 1024 * 1024;
@@ -65,6 +86,12 @@ export const MAX_MESSAGES = 20;
 export const MAX_USER_MESSAGE_CHARS = 800;
 export const MAX_ASSISTANT_MESSAGE_CHARS = 32000;
 const MAX_OUTPUT_TOKENS = 8192;
+const MAX_OUTPUT_TOKENS_BY_LEVEL = {
+  low: 8192,
+  medium: 16384,
+  high: 32768,
+  xhigh: 32768
+};
 const MAX_CONTINUATIONS = 2;
 const ANNOUNCEMENT_EASTER_EGG_REPLY = "喂!我聽唔到announcement 啊!";
 const MULTIMODAL_TIMEOUT_BONUS_MS = 6000;
@@ -243,14 +270,30 @@ function getModelTargetsForRequest(thinkingEffort) {
 
 function buildGenerationConfig(model, thinkingLevel = "low") {
   void model;
+  const maxOutputTokens = MAX_OUTPUT_TOKENS_BY_LEVEL[thinkingLevel] || MAX_OUTPUT_TOKENS;
   const config = {
     temperature: 0.7,
-    maxOutputTokens: MAX_OUTPUT_TOKENS
+    maxOutputTokens
   };
   if (thinkingLevel) {
     config.thinkingConfig = { thinkingLevel, includeThoughts: false };
   }
   return config;
+}
+
+function waitAbortable(ms, signal) {
+  if (!ms || ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+  });
 }
 
 function getEffectiveBackupTimeoutMs(model, baseTimeoutMs, isBackup, useHealthTrack) {
@@ -815,84 +858,195 @@ async function handleStreamingChat(
       let lastFailure = null;
       let sawRateLimit = false;
       let sawReachableUpstream = false;
+      let sawTransientUnavailable = false;
+      let sawEmptyReply = false;
 
       try {
         const useHealthTrack = fetchImpl === fetch;
-        for (let targetIdx = 0; targetIdx < targetsToTry.length; targetIdx += 1) {
-          const { model, thinkingLevel, connectTimeoutMs } = targetsToTry[targetIdx];
-          const isBackup = targetIdx > 0;
-          const isLastTarget = targetIdx === targetsToTry.length - 1;
-          if (cancelled) return;
-          const baseTimeoutMs = connectTimeoutMs
-            ? connectTimeoutMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
-            : firstTokenTimeoutMs;
-          const targetTimeoutMs = getEffectiveBackupTimeoutMs(model, baseTimeoutMs, isBackup, useHealthTrack);
-          const attemptStartedAt = Date.now();
-
-          const opened = await openGeminiSseStream(
-            model,
-            systemInstruction,
-            geminiMessages,
-            env.GEMINI_API_KEY,
-            fetchImpl,
-            deadlineAt,
-            thinkingEffort,
-            hasAttachments,
-            thinkingLevel,
-            streamAbort.signal,
-            targetTimeoutMs,
-            { allowRetry: isLastTarget, precomputedTimeout: true, retryOnGeoFlake: sawReachableUpstream }
-          );
-
-          if (cancelled) {
-            opened?.controller?.abort();
-            opened?.detachExternal?.();
-            return;
-          }
-
-          if (!opened?.ok) {
-            const upstreamStatus = opened?.response?.status;
-            if (upstreamStatus === 429 || upstreamStatus === 503 || upstreamStatus === 504) {
-              sawReachableUpstream = true;
-            }
-            if (upstreamStatus === 429 || upstreamStatus === 503 || upstreamStatus === 504 || opened?.error?.name === "AbortError") {
-              markBackupModelDegraded(model, isBackup, useHealthTrack);
-            }
-            console.error(
-              JSON.stringify({
-                level: "error",
-                event: "chat_upstream_attempt_failed",
-                stream: true,
-                model,
-                thinkingEffort,
-                thinkingLevel,
-                colo: request.cf?.colo || null,
-                status: upstreamStatus || null,
-                upstreamErrorStatus: opened?.upstreamError?.status || null,
-                upstreamErrorMessage: opened?.upstreamError?.message || null,
-                errorName: opened?.error?.name || null
-              })
+        const runTargetPass = async (targets, { isRescuePass = false } = {}) => {
+          for (let targetIdx = 0; targetIdx < targets.length; targetIdx += 1) {
+            const { model, thinkingLevel, connectTimeoutMs } = targets[targetIdx];
+            const isLastTarget = targetIdx === targets.length - 1;
+            // Only clamp intermediate backups (e.g. chronically slow 3.8-flash), NEVER the final safety-net model
+            const isIntermediateBackup = !isRescuePass && targetIdx > 0 && !isLastTarget;
+            if (cancelled) return "handled";
+            const baseTimeoutMs = connectTimeoutMs
+              ? connectTimeoutMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
+              : firstTokenTimeoutMs;
+            const targetTimeoutMs = getEffectiveBackupTimeoutMs(
+              model,
+              baseTimeoutMs,
+              isIntermediateBackup,
+              useHealthTrack
             );
-            const immediate = classifyUpstreamFailureInfo(opened);
-            if (immediate) {
-              safeEnqueue(encodeSseEvent(encoder, { type: "error", code: immediate.code, message: immediate.message }));
-              safeClose();
-              return;
-            }
-            if (upstreamStatus === 429) sawRateLimit = true;
-            lastFailure = opened || { model };
-            continue;
-          }
+            const attemptStartedAt = Date.now();
 
-          // Fallback if a mock/upstream returned buffered JSON instead of SSE stream
-          if (!opened.isSse) {
-            if (!opened.data) {
-              lastFailure = { model };
+            const opened = await openGeminiSseStream(
+              model,
+              systemInstruction,
+              geminiMessages,
+              env.GEMINI_API_KEY,
+              fetchImpl,
+              deadlineAt,
+              thinkingEffort,
+              hasAttachments,
+              thinkingLevel,
+              streamAbort.signal,
+              targetTimeoutMs,
+              {
+                allowRetry: isLastTarget && !isRescuePass,
+                precomputedTimeout: true,
+                retryOnGeoFlake: sawReachableUpstream
+              }
+            );
+
+            if (cancelled) {
+              opened?.controller?.abort();
+              opened?.detachExternal?.();
+              return "handled";
+            }
+
+            if (!opened?.ok) {
+              const upstreamStatus = opened?.response?.status;
+              if (upstreamStatus === 429 || upstreamStatus === 503 || upstreamStatus === 504) {
+                sawReachableUpstream = true;
+              }
+              if (upstreamStatus === 503 || upstreamStatus === 504) {
+                sawTransientUnavailable = true;
+              }
+              if (
+                upstreamStatus === 429 ||
+                upstreamStatus === 503 ||
+                upstreamStatus === 504 ||
+                opened?.error?.name === "AbortError"
+              ) {
+                markBackupModelDegraded(model, isIntermediateBackup, useHealthTrack);
+              }
+              console.error(
+                JSON.stringify({
+                  level: "error",
+                  event: "chat_upstream_attempt_failed",
+                  stream: true,
+                  rescuePass: isRescuePass || undefined,
+                  model,
+                  thinkingEffort,
+                  thinkingLevel,
+                  colo: request.cf?.colo || null,
+                  status: upstreamStatus || null,
+                  upstreamErrorStatus: opened?.upstreamError?.status || null,
+                  upstreamErrorMessage: opened?.upstreamError?.message || null,
+                  errorName: opened?.error?.name || null
+                })
+              );
+              const immediate = classifyUpstreamFailureInfo(opened);
+              if (immediate) {
+                safeEnqueue(encodeSseEvent(encoder, { type: "error", code: immediate.code, message: immediate.message }));
+                safeClose();
+                return "handled";
+              }
+              if (upstreamStatus === 429) sawRateLimit = true;
+              lastFailure = opened || { model };
               continue;
             }
-            const blockReason = opened.data?.promptFeedback?.blockReason;
-            const candidate = opened.data?.candidates?.[0];
-            if (blockReason || BLOCKED_REASONS.has(candidate?.finishReason)) {
+
+            // Fallback if a mock/upstream returned buffered JSON instead of SSE stream
+            if (!opened.isSse) {
+              if (!opened.data) {
+                lastFailure = { model };
+                continue;
+              }
+              const blockReason = opened.data?.promptFeedback?.blockReason;
+              const candidate = opened.data?.candidates?.[0];
+              if (blockReason || BLOCKED_REASONS.has(candidate?.finishReason)) {
+                safeEnqueue(
+                  encodeSseEvent(encoder, {
+                    type: "error",
+                    code: "content_filtered",
+                    message: "內容可能觸及安全限制，請換個表達方式再試。"
+                  })
+                );
+                safeClose();
+                return "handled";
+              }
+              const text = getVisibleCandidateParts(candidate)
+                .map(part => part.text)
+                .join("")
+                .trim();
+              if (!text) {
+                sawEmptyReply = true;
+                lastFailure = { model, emptyReply: true };
+                continue;
+              }
+              stopKeepalive();
+              console.log(
+                JSON.stringify({
+                  level: "info",
+                  event: "chat_upstream_succeeded",
+                  stream: true,
+                  rescuePass: isRescuePass || undefined,
+                  model,
+                  thinkingEffort,
+                  thinkingLevel,
+                  colo: request.cf?.colo || null,
+                  latencyMs: Date.now() - startedAt
+                })
+              );
+              safeEnqueue(encodeSseEvent(encoder, { type: "delta", text }));
+              safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: false }));
+              safeClose();
+              return "handled";
+            }
+
+            activeController = opened.controller;
+            detachExternal = opened.detachExternal || null;
+            const remainingFirstTokenMs = Math.max(500, targetTimeoutMs - (Date.now() - attemptStartedAt));
+            const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, remainingFirstTokenMs);
+            activeIterator = iterator;
+
+            let firstText = "";
+            let firstFinishReason = null;
+            let firstFiltered = false;
+            let firstStreamError = null;
+            let firstUpstreamError = null;
+            let streamFinishedEarly = false;
+
+            try {
+              while (!cancelled) {
+                const next = await iterator.next();
+                if (next.done) {
+                  streamFinishedEarly = true;
+                  break;
+                }
+                const ev = next.value;
+                if (ev.upstreamError) {
+                  firstUpstreamError = ev.upstreamError;
+                  break;
+                }
+                if (ev.contentFiltered) {
+                  firstFiltered = true;
+                  break;
+                }
+                if (ev.finishReason) firstFinishReason = ev.finishReason;
+                if (ev.text) {
+                  firstText = ev.text;
+                  break;
+                }
+              }
+            } catch (error) {
+              firstStreamError = error;
+            }
+
+            if (cancelled) {
+              opened.controller.abort();
+              await iterator.return?.().catch(() => {});
+              detachExternal?.();
+              detachExternal = null;
+              return "handled";
+            }
+
+            if (firstFiltered) {
+              opened.controller.abort();
+              await iterator.return?.().catch(() => {});
               safeEnqueue(
                 encodeSseEvent(encoder, {
                   type: "error",
@@ -901,327 +1055,270 @@ async function handleStreamingChat(
                 })
               );
               safeClose();
-              return;
-            }
-            const text = getVisibleCandidateParts(candidate)
-              .map(part => part.text)
-              .join("")
-              .trim();
-            if (!text) {
-              lastFailure = { model, emptyReply: true };
-              continue;
-            }
-            stopKeepalive();
-            console.log(
-              JSON.stringify({
-                level: "info",
-                event: "chat_upstream_succeeded",
-                stream: true,
-                model,
-                thinkingEffort,
-                thinkingLevel,
-                colo: request.cf?.colo || null,
-                latencyMs: Date.now() - startedAt
-              })
-            );
-            safeEnqueue(encodeSseEvent(encoder, { type: "delta", text }));
-            safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: false }));
-            safeClose();
-            return;
-          }
-
-          activeController = opened.controller;
-          detachExternal = opened.detachExternal || null;
-          const remainingFirstTokenMs = Math.max(500, targetTimeoutMs - (Date.now() - attemptStartedAt));
-          const iterator = iterateGeminiSseEvents(opened.response.body, opened.controller, deadlineAt, remainingFirstTokenMs);
-          activeIterator = iterator;
-
-          let firstText = "";
-          let firstFinishReason = null;
-          let firstFiltered = false;
-          let firstStreamError = null;
-          let firstUpstreamError = null;
-          let streamFinishedEarly = false;
-
-          try {
-            while (!cancelled) {
-              const next = await iterator.next();
-              if (next.done) {
-                streamFinishedEarly = true;
-                break;
-              }
-              const ev = next.value;
-              if (ev.upstreamError) {
-                firstUpstreamError = ev.upstreamError;
-                break;
-              }
-              if (ev.contentFiltered) {
-                firstFiltered = true;
-                break;
-              }
-              if (ev.finishReason) firstFinishReason = ev.finishReason;
-              if (ev.text) {
-                firstText = ev.text;
-                break;
-              }
-            }
-          } catch (error) {
-            firstStreamError = error;
-          }
-
-          if (cancelled) {
-            opened.controller.abort();
-            await iterator.return?.().catch(() => {});
-            detachExternal?.();
-            detachExternal = null;
-            return;
-          }
-
-          if (firstFiltered) {
-            opened.controller.abort();
-            await iterator.return?.().catch(() => {});
-            safeEnqueue(
-              encodeSseEvent(encoder, {
-                type: "error",
-                code: "content_filtered",
-                message: "內容可能觸及安全限制，請換個表達方式再試。"
-              })
-            );
-            safeClose();
-            return;
-          }
-
-          if (firstUpstreamError || firstStreamError || !firstText) {
-            opened.controller.abort();
-            await iterator.return?.().catch(() => {});
-            detachExternal?.();
-            detachExternal = null;
-            activeController = null;
-            activeIterator = null;
-            const inlineStatus = firstUpstreamError ? Number(firstUpstreamError.code) || 502 : opened.response.status;
-            if (
-              inlineStatus === 429 ||
-              inlineStatus === 503 ||
-              inlineStatus === 504 ||
-              firstStreamError?.name === "AbortError"
-            ) {
-              markBackupModelDegraded(model, isBackup, useHealthTrack);
-            }
-            const normalizedUpstreamErr = firstUpstreamError
-              ? {
-                  status: typeof firstUpstreamError.status === "string" ? firstUpstreamError.status : null,
-                  message: typeof firstUpstreamError.message === "string" ? firstUpstreamError.message.slice(0, 240) : null
-                }
-              : null;
-            console.error(
-              JSON.stringify({
-                level: "error",
-                event: "chat_upstream_attempt_failed",
-                stream: true,
-                model,
-                thinkingEffort,
-                thinkingLevel,
-                colo: request.cf?.colo || null,
-                status: inlineStatus,
-                upstreamErrorStatus: normalizedUpstreamErr?.status || null,
-                upstreamErrorMessage: normalizedUpstreamErr?.message || null,
-                errorName: firstStreamError?.name || null,
-                emptyReply: !firstUpstreamError && !firstStreamError && !firstText
-              })
-            );
-            if (firstUpstreamError) {
-              const fakeFail = {
-                response: { status: inlineStatus },
-                upstreamError: normalizedUpstreamErr
-              };
-              const immediate = classifyUpstreamFailureInfo(fakeFail);
-              if (immediate) {
-                safeEnqueue(encodeSseEvent(encoder, { type: "error", code: immediate.code, message: immediate.message }));
-                safeClose();
-                return;
-              }
-              if (inlineStatus === 429) sawRateLimit = true;
-              lastFailure = fakeFail;
-            } else {
-              lastFailure = firstStreamError ? { model, error: firstStreamError } : { model, emptyReply: true };
-            }
-            continue;
-          }
-
-          // First visible token arrived — stream live deltas and handle MAX_TOKENS continuations
-          clearBackupModelDegraded(model, isBackup, useHealthTrack);
-          stopKeepalive();
-          let fullReply = firstText;
-          let lastTurnText = firstText;
-          let finishReason = firstFinishReason;
-          let truncated = false;
-
-          try {
-            safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: firstText }));
-
-            if (!streamFinishedEarly) {
-              while (!cancelled) {
-                const next = await activeIterator.next();
-                if (next.done) break;
-                const ev = next.value;
-                if (ev.upstreamError || ev.contentFiltered) {
-                  truncated = true;
-                  break;
-                }
-                if (ev.finishReason) finishReason = ev.finishReason;
-                if (ev.text) {
-                  fullReply += ev.text;
-                  lastTurnText += ev.text;
-                  safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
-                }
-              }
+              return "handled";
             }
 
-            // Seamlessly continue inside the same SSE stream if MAX_TOKENS hit
-            let contents = geminiMessages;
-            for (let cont = 0; cont < MAX_CONTINUATIONS && !cancelled && finishReason === "MAX_TOKENS"; cont += 1) {
-              if (deadlineAt - Date.now() <= 2000) {
-                truncated = true;
-                break;
-              }
-              contents = [
-                ...contents,
-                { role: "model", parts: [{ text: lastTurnText }] },
-                {
-                  role: "user",
-                  parts: [
-                    {
-                      text: "請由上一段最後一個字之後繼續，唔好重複或總結前文，直接接續原文並完成答案。"
-                    }
-                  ]
-                }
-              ];
+            if (firstUpstreamError || firstStreamError || !firstText) {
+              opened.controller.abort();
+              await iterator.return?.().catch(() => {});
               detachExternal?.();
               detachExternal = null;
-              const contOpened = await openGeminiSseStream(
-                model,
-                systemInstruction,
-                contents,
-                env.GEMINI_API_KEY,
-                fetchImpl,
-                deadlineAt,
-                thinkingEffort,
-                hasAttachments,
-                thinkingLevel,
-                streamAbort.signal
-              );
-              if (!contOpened?.ok) {
-                contOpened?.detachExternal?.();
-                truncated = true;
-                break;
+              activeController = null;
+              activeIterator = null;
+              const inlineStatus = firstUpstreamError ? Number(firstUpstreamError.code) || 502 : opened.response.status;
+              if (inlineStatus === 503 || inlineStatus === 504) {
+                sawTransientUnavailable = true;
+                sawReachableUpstream = true;
               }
-              finishReason = null;
-              let contAdded = "";
-              if (!contOpened.isSse) {
-                contOpened.detachExternal?.();
-                const contCandidate = contOpened.data?.candidates?.[0];
-                const contBlock = contOpened.data?.promptFeedback?.blockReason;
-                if (contBlock || BLOCKED_REASONS.has(contCandidate?.finishReason)) {
-                  truncated = true;
-                  break;
-                }
-                finishReason = contCandidate?.finishReason || null;
-                contAdded = getVisibleCandidateParts(contCandidate)
-                  .map(part => part.text)
-                  .join("");
-                if (contAdded) {
-                  fullReply += contAdded;
-                  lastTurnText = contAdded;
-                  safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: contAdded }));
-                } else {
-                  truncated = true;
-                  break;
-                }
-                continue;
+              if (
+                inlineStatus === 429 ||
+                inlineStatus === 503 ||
+                inlineStatus === 504 ||
+                firstStreamError?.name === "AbortError"
+              ) {
+                markBackupModelDegraded(model, isIntermediateBackup, useHealthTrack);
               }
-              if (!contOpened.response?.body) {
-                contOpened.detachExternal?.();
-                truncated = true;
-                break;
-              }
-              activeController = contOpened.controller;
-              detachExternal = contOpened.detachExternal || null;
-              activeIterator = iterateGeminiSseEvents(
-                contOpened.response.body,
-                contOpened.controller,
-                deadlineAt,
-                firstTokenTimeoutMs
-              );
-              while (!cancelled) {
-                const next = await activeIterator.next();
-                if (next.done) break;
-                const ev = next.value;
-                if (ev.upstreamError || ev.contentFiltered) {
-                  truncated = true;
-                  break;
-                }
-                if (ev.finishReason) finishReason = ev.finishReason;
-                if (ev.text) {
-                  contAdded += ev.text;
-                  fullReply += ev.text;
-                  safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
-                }
-              }
-              if (!contAdded.trim()) {
-                truncated = true;
-                break;
-              }
-              lastTurnText = contAdded;
-            }
-
-            if (finishReason === "MAX_TOKENS") truncated = true;
-            if (!cancelled) {
-              console.log(
+              const normalizedUpstreamErr = firstUpstreamError
+                ? {
+                    status: typeof firstUpstreamError.status === "string" ? firstUpstreamError.status : null,
+                    message: typeof firstUpstreamError.message === "string" ? firstUpstreamError.message.slice(0, 240) : null
+                  }
+                : null;
+              console.error(
                 JSON.stringify({
-                  level: "info",
-                  event: "chat_upstream_succeeded",
+                  level: "error",
+                  event: "chat_upstream_attempt_failed",
                   stream: true,
+                  rescuePass: isRescuePass || undefined,
                   model,
                   thinkingEffort,
                   thinkingLevel,
                   colo: request.cf?.colo || null,
-                  latencyMs: Date.now() - startedAt
+                  status: inlineStatus,
+                  upstreamErrorStatus: normalizedUpstreamErr?.status || null,
+                  upstreamErrorMessage: normalizedUpstreamErr?.message || null,
+                  errorName: firstStreamError?.name || null,
+                  emptyReply: !firstUpstreamError && !firstStreamError && !firstText
                 })
               );
-              safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated }));
-              safeClose();
-            }
-          } catch (error) {
-            console.error(
-              JSON.stringify({
-                level: "error",
-                event: "chat_stream_interrupted",
-                model,
-                thinkingEffort,
-                thinkingLevel,
-                colo: request.cf?.colo || null,
-                errorName: error?.name || null
-              })
-            );
-            if (!cancelled) {
-              if (fullReply.trim()) {
-                safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: true }));
+              if (firstUpstreamError) {
+                const fakeFail = {
+                  response: { status: inlineStatus },
+                  upstreamError: normalizedUpstreamErr
+                };
+                const immediate = classifyUpstreamFailureInfo(fakeFail);
+                if (immediate) {
+                  safeEnqueue(encodeSseEvent(encoder, { type: "error", code: immediate.code, message: immediate.message }));
+                  safeClose();
+                  return "handled";
+                }
+                if (inlineStatus === 429) sawRateLimit = true;
+                lastFailure = fakeFail;
               } else {
-                safeEnqueue(
-                  encodeSseEvent(encoder, {
-                    type: "error",
-                    code: "upstream_error",
-                    message: "Gemini 服務暫時中斷，請稍後再試。"
+                if (!firstStreamError && !firstText) sawEmptyReply = true;
+                lastFailure = firstStreamError ? { model, error: firstStreamError } : { model, emptyReply: true };
+              }
+              continue;
+            }
+
+            // First visible token arrived — stream live deltas and handle MAX_TOKENS continuations
+            clearBackupModelDegraded(model, isIntermediateBackup, useHealthTrack);
+            stopKeepalive();
+            let fullReply = firstText;
+            let lastTurnText = firstText;
+            let finishReason = firstFinishReason;
+            let truncated = false;
+
+            try {
+              safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: firstText }));
+
+              if (!streamFinishedEarly) {
+                while (!cancelled) {
+                  const next = await activeIterator.next();
+                  if (next.done) break;
+                  const ev = next.value;
+                  if (ev.upstreamError || ev.contentFiltered) {
+                    truncated = true;
+                    break;
+                  }
+                  if (ev.finishReason) finishReason = ev.finishReason;
+                  if (ev.text) {
+                    fullReply += ev.text;
+                    lastTurnText += ev.text;
+                    safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
+                  }
+                }
+              }
+
+              // Seamlessly continue inside the same SSE stream if MAX_TOKENS hit
+              let contents = geminiMessages;
+              for (let cont = 0; cont < MAX_CONTINUATIONS && !cancelled && finishReason === "MAX_TOKENS"; cont += 1) {
+                if (deadlineAt - Date.now() <= 2000) {
+                  truncated = true;
+                  break;
+                }
+                contents = [
+                  ...contents,
+                  { role: "model", parts: [{ text: lastTurnText }] },
+                  {
+                    role: "user",
+                    parts: [
+                      {
+                        text: "請由上一段最後一個字之後繼續，唔好重複或總結前文，直接接續原文並完成答案。"
+                      }
+                    ]
+                  }
+                ];
+                detachExternal?.();
+                detachExternal = null;
+                const contOpened = await openGeminiSseStream(
+                  model,
+                  systemInstruction,
+                  contents,
+                  env.GEMINI_API_KEY,
+                  fetchImpl,
+                  deadlineAt,
+                  thinkingEffort,
+                  hasAttachments,
+                  thinkingLevel,
+                  streamAbort.signal
+                );
+                if (!contOpened?.ok) {
+                  contOpened?.detachExternal?.();
+                  truncated = true;
+                  break;
+                }
+                finishReason = null;
+                let contAdded = "";
+                if (!contOpened.isSse) {
+                  contOpened.detachExternal?.();
+                  const contCandidate = contOpened.data?.candidates?.[0];
+                  const contBlock = contOpened.data?.promptFeedback?.blockReason;
+                  if (contBlock || BLOCKED_REASONS.has(contCandidate?.finishReason)) {
+                    truncated = true;
+                    break;
+                  }
+                  finishReason = contCandidate?.finishReason || null;
+                  contAdded = getVisibleCandidateParts(contCandidate)
+                    .map(part => part.text)
+                    .join("");
+                  if (contAdded) {
+                    fullReply += contAdded;
+                    lastTurnText = contAdded;
+                    safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: contAdded }));
+                  } else {
+                    truncated = true;
+                    break;
+                  }
+                  continue;
+                }
+                if (!contOpened.response?.body) {
+                  contOpened.detachExternal?.();
+                  truncated = true;
+                  break;
+                }
+                activeController = contOpened.controller;
+                detachExternal = contOpened.detachExternal || null;
+                activeIterator = iterateGeminiSseEvents(
+                  contOpened.response.body,
+                  contOpened.controller,
+                  deadlineAt,
+                  firstTokenTimeoutMs
+                );
+                while (!cancelled) {
+                  const next = await activeIterator.next();
+                  if (next.done) break;
+                  const ev = next.value;
+                  if (ev.upstreamError || ev.contentFiltered) {
+                    truncated = true;
+                    break;
+                  }
+                  if (ev.finishReason) finishReason = ev.finishReason;
+                  if (ev.text) {
+                    contAdded += ev.text;
+                    fullReply += ev.text;
+                    safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
+                  }
+                }
+                if (!contAdded.trim()) {
+                  truncated = true;
+                  break;
+                }
+                lastTurnText = contAdded;
+              }
+
+              if (finishReason === "MAX_TOKENS") truncated = true;
+              if (!cancelled) {
+                console.log(
+                  JSON.stringify({
+                    level: "info",
+                    event: "chat_upstream_succeeded",
+                    stream: true,
+                    rescuePass: isRescuePass || undefined,
+                    model,
+                    thinkingEffort,
+                    thinkingLevel,
+                    colo: request.cf?.colo || null,
+                    latencyMs: Date.now() - startedAt
                   })
                 );
+                safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated }));
+                safeClose();
               }
-              safeClose();
+            } catch (error) {
+              console.error(
+                JSON.stringify({
+                  level: "error",
+                  event: "chat_stream_interrupted",
+                  model,
+                  thinkingEffort,
+                  thinkingLevel,
+                  colo: request.cf?.colo || null,
+                  errorName: error?.name || null
+                })
+              );
+              if (!cancelled) {
+                if (fullReply.trim()) {
+                  safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: true }));
+                } else {
+                  safeEnqueue(
+                    encodeSseEvent(encoder, {
+                      type: "error",
+                      code: "upstream_error",
+                      message: "Gemini 服務暫時中斷，請稍後再試。"
+                    })
+                  );
+                }
+                safeClose();
+              }
             }
+            return "handled";
           }
-          return;
+          return "continue";
+        };
+
+        const phase1Outcome = await runTargetPass(targetsToTry, { isRescuePass: false });
+        if (phase1Outcome === "handled" || cancelled) return;
+
+        // Phase 2: When transient 503/504 high-demand spikes or thought-only empty replies hit every Phase-1 model,
+        // wait briefly to let the spike clear and try independent Free-Tier capacity pools & stepped-down thinking levels.
+        const rescueTargets = EFFORT_RESCUE_CHAINS[thinkingEffort] || EFFORT_RESCUE_CHAINS.low;
+        if (
+          !sawRateLimit &&
+          (sawTransientUnavailable || sawEmptyReply) &&
+          deadlineAt - Date.now() >= MIN_RESCUE_BUDGET_MS &&
+          rescueTargets.length > 0
+        ) {
+          const rescueDelay = Math.min(TRANSIENT_SPIKE_RESCUE_DELAY_MS, Math.max(0, deadlineAt - Date.now() - 4000));
+          if (rescueDelay > 0) {
+            await waitAbortable(rescueDelay, streamAbort.signal);
+          }
+          if (cancelled) return;
+          const phase2Outcome = await runTargetPass(rescueTargets, { isRescuePass: true });
+          if (phase2Outcome === "handled" || cancelled) return;
         }
 
-        // All fallback models failed before producing visible tokens
+        // All fallback & rescue models failed before producing visible tokens
         const terminal = buildTerminalFailureInfo(lastFailure, sawRateLimit);
         safeEnqueue(encodeSseEvent(encoder, { type: "error", code: terminal.code, message: terminal.message }));
         safeClose();

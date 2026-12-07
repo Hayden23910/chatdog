@@ -5182,7 +5182,7 @@
         navigator.onLine === false
           ? t("errOffline")
           : error?.name === "AbortError"
-            ? t("errGeneric")
+            ? t("errUpstreamTimeout")
             : error?.message || t("errGeneric");
       const failedEntry = {
         prompt: text,

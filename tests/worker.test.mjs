@@ -2585,6 +2585,122 @@ test("US West placement config & streaming resilience recover from stray egress 
   assert.equal(lite503Attempts, 3);
 });
 
+test("DOG Ultra hardening: 32k output budget, Phase-2 503/emptyReply rescue (hydrogen high -> 3.6-flash -> 3.5-lite medium) & unpoisoned final fallback", async () => {
+  const { EFFORT_MODEL_CHAINS, EFFORT_RESCUE_CHAINS } = await import("../src/chat.js");
+  assert.equal(EFFORT_MODEL_CHAINS.high[2].model, "gemini-3.5-flash-lite");
+  assert.ok(EFFORT_MODEL_CHAINS.high[2].connectTimeoutMs >= 45000);
+  assert.deepEqual(
+    EFFORT_RESCUE_CHAINS.high.map(x => `${x.model}:${x.thinkingLevel}`),
+    ["gemini-4-hydrogen:high", "gemini-3.6-flash:high", "gemini-3.5-flash-lite:medium"]
+  );
+
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "UltraHardeningQA", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const makeSse = (parts, finishReason = "STOP") => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        ctrl.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ candidates: [{ finishReason, content: { parts } }] })}\n\n`)
+        );
+        ctrl.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  };
+
+  // 1) Full Phase-1 503 spike across all 3 DOG Ultra models -> Phase-2 rescues via gemini-3.6-flash (high) & checks 32768 maxOutputTokens
+  const spikeSequence = [];
+  const ultraSpikeRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "high", messages: [{ role: "user", content: "深度分析系統架構" }] }
+    }),
+    env,
+    async (url, init) => {
+      const parsed = JSON.parse(init.body);
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      const level = parsed.generationConfig?.thinkingConfig?.thinkingLevel;
+      const maxTok = parsed.generationConfig?.maxOutputTokens;
+      spikeSequence.push(`${model}:${level}:${maxTok}`);
+      if (model === "gemini-3.6-flash" && level === "high") {
+        return makeSse([{ text: "DOG Ultra Phase-2 救援成功！" }]);
+      }
+      return new Response(
+        JSON.stringify({ error: { code: 503, status: "UNAVAILABLE", message: "high demand" } }),
+        { status: 503, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(ultraSpikeRes.status, 200);
+  const ultraSpikeText = await ultraSpikeRes.text();
+  assert.ok(ultraSpikeText.includes("DOG Ultra Phase-2 救援成功！"));
+  assert.deepEqual(spikeSequence, [
+    "gemini-4-hydrogen:xhigh:32768",
+    "gemini-3.8-flash:high:32768",
+    "gemini-3.5-flash-lite:high:32768",
+    "gemini-3.5-flash-lite:high:32768",
+    "gemini-3.5-flash-lite:high:32768",
+    "gemini-4-hydrogen:high:32768",
+    "gemini-3.6-flash:high:32768"
+  ]);
+
+  // 2) Thought-only emptyReply across Phase 1 -> Phase-2 steps down hydrogen xhigh -> high and succeeds
+  const emptySequence = [];
+  const emptyRescueRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "high", messages: [{ role: "user", content: "複雜推導題" }] }
+    }),
+    env,
+    async (url, init) => {
+      const parsed = JSON.parse(init.body);
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      const level = parsed.generationConfig?.thinkingConfig?.thinkingLevel;
+      emptySequence.push(`${model}:${level}`);
+      if (model === "gemini-4-hydrogen" && level === "high") {
+        return makeSse([{ text: "降檔深度推理成功輸出！" }]);
+      }
+      return makeSse([{ text: "hidden internal thoughts only", thought: true }], "MAX_TOKENS");
+    }
+  );
+  const emptyRescueText = await emptyRescueRes.text();
+  assert.ok(emptyRescueText.includes("降檔深度推理成功輸出！"));
+  assert.deepEqual(emptySequence, [
+    "gemini-4-hydrogen:xhigh",
+    "gemini-3.8-flash:high",
+    "gemini-3.5-flash-lite:high",
+    "gemini-4-hydrogen:high"
+  ]);
+
+  // 3) Medium tier gets 16384 maxOutputTokens and frontend maps AbortError cleanly to errUpstreamTimeout
+  let seenMediumMaxTok = null;
+  const medRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "medium", messages: [{ role: "user", content: "Pro test" }] }
+    }),
+    env,
+    async (_url, init) => {
+      seenMediumMaxTok = JSON.parse(init.body).generationConfig?.maxOutputTokens;
+      return makeSse([{ text: "Pro ok" }]);
+    }
+  );
+  assert.equal(medRes.status, 200);
+  await medRes.text();
+  assert.equal(seenMediumMaxTok, 16384);
+  assert.ok(PUBLIC_APP_JS.includes('error?.name === "AbortError"\n            ? t("errUpstreamTimeout")'));
+});
+
 
 
 
