@@ -3176,6 +3176,7 @@ const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
 const RETRY_DELAYS_MS = [400];
 const STREAM_FINAL_RETRY_DELAYS_MS = [180, 750];
+const STREAM_RESCUE_FINAL_RETRY_DELAYS_MS = [900];
 const TRANSIENT_SPIKE_RESCUE_DELAY_MS = 1200;
 const MIN_RESCUE_BUDGET_MS = 12000;
 const BACKUP_DEGRADED_COOLDOWN_MS = 60000;
@@ -3641,7 +3642,7 @@ async function openGeminiSseStream(
   thinkingLevel = "low",
   externalSignal = null,
   connectTimeoutOverrideMs = null,
-  { allowRetry = true, precomputedTimeout = false, retryOnGeoFlake = false } = {}
+  { allowRetry = true, precomputedTimeout = false, retryOnGeoFlake = false, retryDelaysOverride = null } = {}
 ) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -3655,7 +3656,11 @@ async function openGeminiSseStream(
       : connectTimeoutOverrideMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
     : effortConnectMs;
 
-  const retryDelays = allowRetry ? STREAM_FINAL_RETRY_DELAYS_MS : [];
+  const retryDelays = allowRetry
+    ? Array.isArray(retryDelaysOverride)
+      ? retryDelaysOverride
+      : STREAM_FINAL_RETRY_DELAYS_MS
+    : [];
   let retryIndex = 0;
   let geoFlakeRetried = false;
   let lastFailure = null;
@@ -3736,7 +3741,7 @@ async function openGeminiSseStream(
         geoFlakeRetried = true;
         const delayMs = Math.min(STREAM_FINAL_RETRY_DELAYS_MS[0], Math.max(0, deadlineAt - Date.now()));
         if (delayMs <= 0) break;
-        await new Promise(resolve => setTimeout(resolve, delayMs));
+        await waitAbortable(delayMs, externalSignal);
         continue;
       }
       if (![503, 504].includes(response.status) || retryIndex >= retryDelays.length) {
@@ -3757,7 +3762,7 @@ async function openGeminiSseStream(
     const delayMs = Math.min(retryDelays[retryIndex], Math.max(0, deadlineAt - Date.now()));
     retryIndex += 1;
     if (delayMs <= 0) break;
-    await new Promise(resolve => setTimeout(resolve, delayMs));
+    await waitAbortable(delayMs, externalSignal);
   }
 
   return lastFailure;
@@ -4009,7 +4014,8 @@ async function handleStreamingChat(
               streamAbort.signal,
               targetTimeoutMs,
               {
-                allowRetry: isLastTarget && !isRescuePass,
+                allowRetry: isLastTarget,
+                retryDelaysOverride: isRescuePass ? STREAM_RESCUE_FINAL_RETRY_DELAYS_MS : null,
                 precomputedTimeout: true,
                 retryOnGeoFlake: sawReachableUpstream
               }

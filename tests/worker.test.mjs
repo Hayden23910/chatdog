@@ -2699,6 +2699,48 @@ test("DOG Ultra hardening: 32k output budget, Phase-2 503/emptyReply rescue (hyd
   await medRes.text();
   assert.equal(seenMediumMaxTok, 16384);
   assert.ok(PUBLIC_APP_JS.includes('error?.name === "AbortError"\n            ? t("errUpstreamTimeout")'));
+
+  // 4) DOG Pro (medium) survives an extended 503 wave all the way through Phase-2 final rescue retry
+  const proSequence = [];
+  let proRescueLiteAttempts = 0;
+  const proWaveRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "medium", messages: [{ role: "user", content: "Pro 穩定測試" }] }
+    }),
+    env,
+    async (url, init) => {
+      const parsed = JSON.parse(init.body);
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      const level = parsed.generationConfig?.thinkingConfig?.thinkingLevel;
+      proSequence.push(`${model}:${level}`);
+      if (model === "gemini-3.5-flash-lite" && level === "low") {
+        proRescueLiteAttempts += 1;
+        if (proRescueLiteAttempts === 2) {
+          return makeSse([{ text: "DOG Pro 最終救援重試成功！" }]);
+        }
+      }
+      return new Response(
+        JSON.stringify({ error: { code: 503, status: "UNAVAILABLE", message: "high demand" } }),
+        { status: 503, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(proWaveRes.status, 200);
+  const proWaveText = await proWaveRes.text();
+  assert.ok(proWaveText.includes("DOG Pro 最終救援重試成功！"));
+  assert.deepEqual(proSequence, [
+    "gemini-4-hydrogen:medium",
+    "gemini-3.8-flash:medium",
+    "gemini-3.5-flash-lite:medium",
+    "gemini-3.5-flash-lite:medium",
+    "gemini-3.5-flash-lite:medium",
+    "gemini-4-hydrogen:medium",
+    "gemini-3.6-flash:medium",
+    "gemini-3.5-flash-lite:low",
+    "gemini-3.5-flash-lite:low"
+  ]);
 });
 
 
