@@ -135,8 +135,11 @@ export async function buildSessionInsert(request, db, userId, now = Date.now()) 
   const tokenHash = await sha256Base64(token);
   return {
     statement: db
-      .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
-      .bind(tokenHash, userId, expiresAt, now),
+      .prepare(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) " +
+          "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND status = 'active')"
+      )
+      .bind(tokenHash, userId, expiresAt, now, userId),
     session: {
       token,
       cookie: buildSessionCookieHeader(request, token, SESSION_MAX_AGE_SECONDS)
@@ -270,9 +273,6 @@ export async function authenticateUser(env, rawUsername, rawPassword, adminCode)
   }
 
   if (saltBytes.length === 16) {
-    if (row.status !== "active") {
-      throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
-    }
     throw new AppError(
       "password_upgrade_required",
       "此帳戶需先升級密碼，請開啟 /api/auth/upgrade。",
@@ -297,15 +297,33 @@ export async function authenticateUser(env, rawUsername, rawPassword, adminCode)
   return row;
 }
 
-export async function rotatePasswordAndRevokeState(request, db, userId, newPassword, now = Date.now(), ctx = null) {
+export async function rotatePasswordAndRevokeState(
+  request,
+  db,
+  userId,
+  newPassword,
+  now = Date.now(),
+  ctx = null,
+  { prevSalt = null, prevHash = null } = {}
+) {
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const hash = await hashPasswordV2(newPassword, salt);
   const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, userId, now);
 
+  const updateUserStmt =
+    prevSalt && prevHash
+      ? db
+          .prepare(
+            "UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? " +
+              "WHERE id = ? AND status = 'active' AND password_salt = ? AND password_hash = ?"
+          )
+          .bind(toBase64(salt), toBase64(hash), now, userId, prevSalt, prevHash)
+      : db
+          .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ? AND status = 'active'")
+          .bind(toBase64(salt), toBase64(hash), now, userId);
+
   const results = await db.batch([
-    db
-      .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ? AND status = 'active'")
-      .bind(toBase64(salt), toBase64(hash), now, userId),
+    updateUserStmt,
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
     db
       .prepare(
@@ -318,6 +336,12 @@ export async function rotatePasswordAndRevokeState(request, db, userId, newPassw
   ]);
 
   if (!results?.[0]?.meta?.changes) {
+    if (prevSalt && prevHash) {
+      const current = await db.prepare("SELECT status FROM users WHERE id = ? LIMIT 1").bind(userId).first();
+      if (current && current.status === "active") {
+        throw new AppError("password_conflict", "帳戶密碼已被更改，請重新整理後再試。", 409);
+      }
+    }
     throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
   }
   void ctx;
@@ -411,13 +435,18 @@ export async function importLegacyHistoryForUser(db, userId, entries) {
   for (const item of conversations) {
     const payload = JSON.stringify(item.messages);
     if (payload.length > 450000) continue;
+    const digest = (await sha256Base64(`${userId}\0${item.id}`))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+    const scopedId = `leg_${digest}`;
     statements.push(
       db
         .prepare(
           "INSERT OR IGNORE INTO conversations (id, user_id, mode, title, messages_json, created_at, updated_at) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?)"
         )
-        .bind(item.id, userId, item.mode, item.title, payload, item.createdAt, item.updatedAt)
+        .bind(scopedId, userId, item.mode, item.title, payload, item.createdAt, item.updatedAt)
     );
   }
   if (!statements.length) return 0;
@@ -526,11 +555,15 @@ export async function listPasswordResetRequests(db) {
     ...(expiredRes?.results || [])
   ].sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
 
-  const combined = [
+  const activeRows = [
     ...(pendingRes?.results || []),
-    ...(approvedRes?.results || []),
-    ...archive
-  ].slice(0, 100);
+    ...(approvedRes?.results || [])
+  ];
+  const archiveBudget = Math.max(0, 100 - activeRows.length);
+  const combined = [
+    ...activeRows,
+    ...archive.slice(0, archiveBudget)
+  ];
 
   return combined.map(mapResetRequestRow);
 }
@@ -565,9 +598,10 @@ export async function approvePasswordResetRequest(db, adminUser, requestId) {
     db
       .prepare(
         "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
-          "WHERE user_id = ? AND status = 'approved' AND id != ?"
+          "WHERE user_id = ? AND status = 'approved' AND id != ? " +
+          "AND EXISTS (SELECT 1 FROM password_reset_requests WHERE id = ? AND status IN ('pending', 'approved'))"
       )
-      .bind(now, targetUser.id, reqRow.id),
+      .bind(now, targetUser.id, reqRow.id, reqRow.id),
     db
       .prepare(
         "UPDATE password_reset_requests " +
@@ -745,7 +779,7 @@ export async function completePasswordResetWithCode(
   }
 
   // Atomically swap password, expire any other open requests, revoke old sessions, and log in
-  await db.batch([
+  const batchResults = await db.batch([
     db
       .prepare("UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ? AND status = 'active'")
       .bind(toBase64(salt), toBase64(hash), now, user.id),
@@ -759,6 +793,10 @@ export async function completePasswordResetWithCode(
     db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     insertSessionStmt
   ]);
+
+  if (!batchResults?.[0]?.meta?.changes) {
+    throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
+  }
 
   void ctx;
   return { user, session };

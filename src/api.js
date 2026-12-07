@@ -164,15 +164,23 @@ export async function handleApiRequest(request, env, ctx = null) {
       enforceRateLimit("change-pw", user.id, 10, 10 * 60 * 1000);
 
       const body = await readJsonBody(request, 64 * 1024);
+      if (typeof body.currentPassword !== "string" || !body.currentPassword || body.currentPassword.length > 1024) {
+        return failResponse("invalid_current_password", "舊密碼不正確。", 401);
+      }
+      const newPassword = validatePassword(
+        body.newPassword,
+        "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
+      );
+      if (typeof body.confirmPassword !== "string" || newPassword !== body.confirmPassword) {
+        return failResponse("password_mismatch", "新密碼與確認不一致。", 400);
+      }
+
       const stored = await db
         .prepare("SELECT password_salt, password_hash FROM users WHERE id = ? LIMIT 1")
         .bind(user.id)
         .first();
       if (!stored) return failResponse("not_signed_in", "請重新登入。", 401);
 
-      if (typeof body.currentPassword !== "string" || !body.currentPassword || body.currentPassword.length > 1024) {
-        return failResponse("invalid_current_password", "舊密碼不正確。", 401);
-      }
       let saltBytes;
       let savedHash;
       try {
@@ -186,15 +194,10 @@ export async function handleApiRequest(request, env, ctx = null) {
         return failResponse("invalid_current_password", "舊密碼不正確。", 401);
       }
 
-      const newPassword = validatePassword(
-        body.newPassword,
-        "新密碼至少需要 8 個字元，且不可超過 1024 個字元。"
-      );
-      if (typeof body.confirmPassword !== "string" || newPassword !== body.confirmPassword) {
-        return failResponse("password_mismatch", "新密碼與確認不一致。", 400);
-      }
-
-      const session = await rotatePasswordAndRevokeState(request, db, user.id, newPassword, Date.now(), ctx);
+      const session = await rotatePasswordAndRevokeState(request, db, user.id, newPassword, Date.now(), ctx, {
+        prevSalt: stored.password_salt,
+        prevHash: stored.password_hash
+      });
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -300,19 +303,13 @@ export async function handleApiRequest(request, env, ctx = null) {
       const newHash = await hashPasswordV2(newPassword, newSalt);
       const { statement: insertSessionStmt, session } = await buildSessionInsert(request, db, row.id, now);
 
-      const update = await db
-        .prepare(
-          "UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? " +
-            "WHERE id = ? AND status = 'active' AND password_salt = ? AND password_hash = ?"
-        )
-        .bind(toBase64(newSalt), toBase64(newHash), now, row.id, row.password_salt, row.password_hash)
-        .run();
-
-      if (!update?.meta || update.meta.changes !== 1) {
-        return failResponse("upgrade_conflict", "帳戶資料已更新，請重新載入後再試。", 409);
-      }
-
-      await db.batch([
+      const upgradeResults = await db.batch([
+        db
+          .prepare(
+            "UPDATE users SET password_salt = ?, password_hash = ?, updated_at = ? " +
+              "WHERE id = ? AND status = 'active' AND password_salt = ? AND password_hash = ?"
+          )
+          .bind(toBase64(newSalt), toBase64(newHash), now, row.id, row.password_salt, row.password_hash),
         db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id),
         db
           .prepare(
@@ -323,6 +320,10 @@ export async function handleApiRequest(request, env, ctx = null) {
         db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
         insertSessionStmt
       ]);
+
+      if (!upgradeResults?.[0]?.meta || upgradeResults[0].meta.changes !== 1) {
+        return failResponse("upgrade_conflict", "帳戶資料已更新，請重新載入後再試。", 409);
+      }
       return jsonResponse({ ok: true, user: toPublicUser(row) }, 200, { "Set-Cookie": session.cookie });
     }
 
@@ -361,6 +362,7 @@ export async function handleApiRequest(request, env, ctx = null) {
     if (path === "/api/conversations" && request.method === "GET") {
       const user = await getSessionUser(request, env);
       if (!user) return failResponse("not_signed_in", "請先登入。", 401);
+      enforceRateLimit("conv-list", user.id, 60, 60 * 1000);
       const mode = url.searchParams.get("mode");
       if (mode !== "chat" && mode !== "task") {
         return failResponse("invalid_mode", "模式必須係 chat 或 task。", 400);
@@ -398,6 +400,7 @@ export async function handleApiRequest(request, env, ctx = null) {
     if (path === "/api/conversations" && request.method === "POST") {
       const user = await getSessionUser(request, env);
       if (!user) return failResponse("not_signed_in", "請先登入。", 401);
+      enforceRateLimit("conv-write", user.id, 60, 60 * 1000);
 
       const body = await readJsonBody(request, 600 * 1024);
       if (
@@ -480,7 +483,7 @@ export async function handleApiRequest(request, env, ctx = null) {
         return failResponse("invalid_conversation", "對話標題格式無效。", 400);
       }
       const id = (typeof body.id === "string" && body.id.trim() ? body.id.trim() : crypto.randomUUID()).slice(0, 100);
-      if (!id) {
+      if (!id || id === "." || id === ".." || /[\\/\x00-\x1f\x7f]/.test(id)) {
         return failResponse("invalid_conversation", "對話 ID 無效。", 400);
       }
       const rawTitle = typeof body.title === "string" ? body.title.trim() : "";
@@ -508,6 +511,7 @@ export async function handleApiRequest(request, env, ctx = null) {
     if (path.startsWith("/api/conversations/") && request.method === "DELETE") {
       const user = await getSessionUser(request, env);
       if (!user) return failResponse("not_signed_in", "請先登入。", 401);
+      enforceRateLimit("conv-delete", user.id, 60, 60 * 1000);
       const id = decodePathSegment(path.slice("/api/conversations/".length));
       if (!id) return failResponse("not_found", "找不到該段對話。", 404);
 
@@ -599,13 +603,12 @@ export async function handleApiRequest(request, env, ctx = null) {
       enforceRateLimit("admin-import", ip, 5, 10 * 60 * 1000);
       const body = await readJsonBody(request, 900 * 1024);
 
-      await assertAdminCode(env, body.adminCode);
-
-      // Require active admin session unless no admin account exists yet (bootstrap case)
+      // Require active admin session BEFORE checking adminCode when any admin already exists
       const adminCountRow = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
       if (Number(adminCountRow?.n || 0) > 0) {
         await requireAdminUser(request, env);
       }
+      await assertAdminCode(env, body.adminCode);
 
       if (!Array.isArray(body.accounts) || !Array.isArray(body.histories) || !Array.isArray(body.localValues)) {
         return failResponse("invalid_import_payload", "匯入資料格式無效。", 400);
@@ -773,15 +776,18 @@ export async function handleApiRequest(request, env, ctx = null) {
       }
 
       if (archive.length) {
-        const existingArchiveRows = await db.batch(
-          archive.map(item =>
+        const archiveByKey = new Map(archive.map(a => [a.key, a]));
+        const existingArchiveRows = [];
+        for (let i = 0; i < archive.length; i += 45) {
+          const chunk = archive.slice(i, i + 45).map(item =>
             db.prepare("SELECT storage_key, sha256 FROM chatdog_local_archive WHERE storage_key = ? LIMIT 1").bind(item.key)
-          )
-        );
+          );
+          existingArchiveRows.push(...(await db.batch(chunk)));
+        }
         for (const res of existingArchiveRows) {
           const existing = res?.results?.[0];
           if (!existing) continue;
-          const item = archive.find(a => a.key === existing.storage_key);
+          const item = archiveByKey.get(existing.storage_key);
           if (item && existing.sha256 !== item.sha256) {
             return failResponse("archive_conflict", "封存紀錄與資料庫內容衝突。", 409);
           }
@@ -840,9 +846,9 @@ export async function handleApiRequest(request, env, ctx = null) {
         );
       }
 
-      let batchResults = [];
-      if (statements.length) {
-        batchResults = await db.batch(statements);
+      const batchResults = [];
+      for (let i = 0; i < statements.length; i += 45) {
+        batchResults.push(...(await db.batch(statements.slice(i, i + 45))));
       }
 
       let importedArchiveCount = 0;

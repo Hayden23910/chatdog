@@ -395,7 +395,12 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
           }
           showIssuedCode(res.username, res.resetCode, res.expiresAt, res.id || item.id);
           setStatus("已為 " + res.username + " 產生一次性重設碼。", "ok");
-          loadResetRequests().catch(handleApiError);
+          try {
+            await loadResetRequests();
+          } catch (error) {
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+          }
         });
 
         const rejectBtn = document.createElement("button");
@@ -418,7 +423,12 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
             clearIssuedCodeBox();
           }
           setStatus("已更新申請狀態。", "info");
-          loadResetRequests().catch(handleApiError);
+          try {
+            await loadResetRequests();
+          } catch (error) {
+            handleApiError(error);
+            disableRowButtons(btnGroup, false);
+          }
         });
 
         btnGroup.append(approveBtn, rejectBtn);
@@ -1445,6 +1455,9 @@ const UPGRADE_CLIENT_SCRIPT = `(() => {
     } catch {}
     return "/";
   }
+
+  const backLink = document.querySelector(".back");
+  if (backLink) backLink.href = resolveBackHref();
 
   Array.from(document.querySelectorAll("[data-toggle-pw]")).forEach((toggle) => {
     toggle.addEventListener("click", () => {

@@ -21,6 +21,15 @@
     "toml", "ini", "env", "log", "svg"
   ]);
   const ALLOWED_AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "ogg", "webm", "aac", "flac"]);
+  const ALLOWED_AUDIO_MIME_TYPES = new Set([
+    "audio/webm",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/wav",
+    "audio/ogg",
+    "audio/aac",
+    "audio/flac"
+  ]);
 
   const q = (selector, root = document) => root.querySelector(selector);
   const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -58,6 +67,7 @@
       ".account-composer:focus-within{border-color:rgba(255,255,255,.2);box-shadow:none}" +
       ".account-composer .account-composer-context{display:none}" +
       ".account-composer textarea{min-height:28px;max-height:150px;padding:2px 4px;font:400 16px/1.5 var(--sans);color:#eef0f4;background:transparent;border:0;resize:none}" +
+      ".account-composer textarea:focus-visible{outline:none;box-shadow:none}" +
       ".account-composer textarea::placeholder{color:#8f949e;opacity:1}" +
       ".account-drop-hint{position:absolute;inset:0;z-index:8;border-radius:20px;background:rgba(22,25,34,.92);border:1.5px dashed rgba(147,197,253,.75);display:grid;place-items:center;font:600 14px var(--sans);color:#dbeafe;pointer-events:none;backdrop-filter:blur(4px)}" +
       ".account-drop-hint[hidden]{display:none}" +
@@ -140,16 +150,18 @@
       ".account-msg-attachments{display:flex;flex-wrap:wrap;gap:8px}" +
       ".account-msg-photo{max-width:220px;max-height:170px;border-radius:12px;object-fit:cover;border:1px solid rgba(255,255,255,.12);display:block}" +
       ".account-msg-file-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font:500 12px/1.2 var(--sans);color:inherit;max-width:100%}" +
-      ".account-msg-file-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}" +
+      ".account-msg-file-pill span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}" +
       ".account-msg-text{white-space:pre-wrap;overflow-wrap:anywhere}" +
-      "@media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:214px;max-width:calc(100vw - 36px)}}" +
-      "@media(prefers-color-scheme:light){.account-sparkle-icon{border-color:#98b448;box-shadow:0 1px 3px rgba(0,0,0,.14)}.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#9eb56a}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#7f8b7f}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#60a5fa}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#6b766c}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#586559}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#6a766b;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#687469}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#6c776d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#6d796e}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-timer{color:#b91c1c}}" +
+      ".account-reply blockquote{margin:.4em 0 .75em;padding:4px 12px;border-left:3px solid rgba(168,180,255,.45);opacity:.92}" +
+      ".account-reply a{color:#93c5fd;text-decoration:underline}" +
+      "@media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:214px;max-width:calc(100vw - 32px)}.account-effort-menu{left:-40px}}" +
+      "@media(prefers-color-scheme:light){.account-sparkle-icon{border-color:#98b448;box-shadow:0 1px 3px rgba(0,0,0,.14)}.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#5e782c}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#626e62}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#2563eb}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#5b675b}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#4d5b4e}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#5c685d;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#5c685d}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#5c685d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#5b675b}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-banner.is-transcribing{background:#eef2ff;border-color:#c7d2fe;color:#312e81}.account-voice-timer{color:#b91c1c}.account-voice-cancel{border-color:rgba(0,0,0,.18);background:rgba(0,0,0,.04)}.account-voice-cancel:hover{background:rgba(0,0,0,.08)}.account-reply a{color:#1d4ed8}.account-reply blockquote{border-left-color:#8da284}}" +
       "@media(prefers-color-scheme:light){.account-reply pre{background:#e9eee6;color:#202820;border:1px solid #d4ddd1}.account-reply hr{border-top-color:#d4ddd1}}" +
       ".account-message{font-size:12px;line-height:1.45}" +
       "@media(prefers-color-scheme:dark){.account-message{color:#b8df9e}}" +
       ".account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}" +
-      ".account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}" +
-      "@media(pointer:coarse),(max-width:720px){.composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input{font-size:16px!important}}" +
+      ".account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#5b675b;line-height:1.5}" +
+      "@media(pointer:coarse),(max-width:720px){.composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input,#chatdog-language-control select{font-size:16px!important}}" +
       ".account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}" +
       "@media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}" +
       "#account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}" +
@@ -258,6 +270,7 @@
       let turn = 0;
       const respond = text => {
         if (!text.trim() || !output || !field) return;
+        output.dataset.chatdogDemoEdited = "1";
         output.textContent = "“" + text.trim() + "” — " + replies[turn % replies.length];
         turn += 1;
         field.value = "";
@@ -271,6 +284,7 @@
           event.preventDefault();
           demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 0));
           if (output) {
+            output.dataset.chatdogDemoEdited = "1";
             output.textContent =
               currentLanguage === "en"
                 ? "Good questions make great starting points. Tap a prompt above and let’s see where it takes us."
@@ -283,6 +297,7 @@
           event.preventDefault();
           demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 1));
           if (output) {
+            output.dataset.chatdogDemoEdited = "1";
             output.textContent =
               currentLanguage === "en"
                 ? "This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace."
@@ -308,7 +323,13 @@
       const navWrap = q(".nav-wrap");
       const setNavOpen = open => {
         menu.setAttribute("aria-expanded", String(open));
-        menu.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+        const navMenuLabels = {
+          "zh-Hant": open ? "關閉導覽選單" : "開啟導覽選單",
+          "zh-Hans": open ? "关闭导航菜单" : "打开导航菜单",
+          en: open ? "Close navigation" : "Open navigation",
+          ja: open ? "ナビゲーションを閉じる" : "ナビゲーションを開く"
+        };
+        menu.setAttribute("aria-label", (navMenuLabels[currentLanguage] || navMenuLabels["zh-Hant"]));
         navWrap?.classList.toggle("open", open);
       };
       menu.addEventListener("click", () => {
@@ -1218,6 +1239,7 @@
       let node;
       while ((node = walker.nextNode())) {
         if (node.parentElement?.closest("#chatdog-language-control")) continue;
+        if (node.parentElement?.dataset?.chatdogDemoEdited) continue;
         if (node.__origText === undefined) node.__origText = node.nodeValue;
         const orig = node.__origText;
         const trimmed = orig.trim();
@@ -1417,9 +1439,12 @@
     fileIn.type = "file";
     fileIn.id = "account-file-input";
     fileIn.accept =
-      ".pdf,.txt,.md,.csv,.json,.xml,.html,.css,.js,.mjs,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.h,.go,.rs,.rb,.php,.sh,.sql,.yaml,.yml,.log,application/pdf,text/*,audio/*";
+      ".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.cc,.h,.hpp,.go,.rs,.rb,.php,.sh,.bash,.zsh,.sql,.yaml,.yml,.toml,.ini,.env,.log,.svg,application/pdf,text/*,audio/*";
     fileIn.multiple = true;
     fileIn.hidden = true;
+    if (threadSection) {
+      threadSection.removeAttribute("aria-live");
+    }
     const dropHintEl = document.createElement("div");
     dropHintEl.className = "account-drop-hint";
     dropHintEl.id = "account-drop-hint";
@@ -1454,6 +1479,8 @@
       if (chatStatus && composerBottom.contains(chatStatus)) {
         const metaRow = document.createElement("div");
         metaRow.className = "account-composer-meta";
+        chatStatus.setAttribute("role", "status");
+        chatStatus.setAttribute("aria-live", "polite");
         metaRow.append(chatStatus);
         (chatForm.closest(".account-composer-shell") || chatForm).after(metaRow);
       }
@@ -1697,6 +1724,7 @@
   let forceShowAdminField = false;
   let historyRequestSeq = 0;
   let isAuthSubmitting = false;
+  let isSecSubmitting = false;
   let isResetSubmitting = false;
   let lastFocusedBeforeOverlay = null;
   let lastCompositionEndAt = 0;
@@ -1708,11 +1736,19 @@
   const modeDrafts = { chat: "", task: "" };
   const modeAttachments = { chat: [], task: [] };
   let pendingAttachments = []; // [{ id, kind, name, mimeType, size, data?, text?, preview? }]
+  let attachmentQueue = Promise.resolve();
+  let attachEpoch = 0;
   let dragDepth = 0;
 
   // Voice transcription state (Web Speech API live dictation + Gemini AI audio recording)
+  let voiceSessionId = 0;
+  let transcribeController = null;
+  let isRequestingMic = false;
+  let isSettlingRecorder = false;
   let speechRecognition = null;
   let speechBaseText = "";
+  let speechStopping = false;
+  let speechStopTimer = null;
   let isLiveDictating = false;
   let mediaRecorder = null;
   let mediaStream = null;
@@ -2041,7 +2077,7 @@
     currentUser = null;
     resetSessionWorkspaceState();
     closeDrawer(false);
-    openAuthOverlay("login", t("pwSignedOut"));
+    openAuthOverlay("login", t("pwSignedOut"), { restoreFocus: false });
   }
 
   async function apiRequest(path, options = {}) {
@@ -2149,7 +2185,8 @@
   // 8. Safe DOM Markdown Renderer (zero innerHTML)
   // =========================================================================
   function appendInlineMarkdown(parent, text) {
-    for (const part of String(text || "").split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g)) {
+    const tokenRe = /(\*\*(?:[^*\n]|\*(?!\*))+\*\*|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
+    for (const part of String(text || "").split(tokenRe)) {
       if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
         const strong = document.createElement("strong");
         strong.textContent = part.slice(2, -2);
@@ -2158,6 +2195,18 @@
         const code = document.createElement("code");
         code.textContent = part.slice(1, -1);
         parent.append(code);
+      } else if (part.startsWith("[")) {
+        const linkMatch = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(part);
+        if (linkMatch) {
+          const a = document.createElement("a");
+          a.href = linkMatch[2];
+          a.target = "_blank";
+          a.rel = "noopener noreferrer nofollow";
+          a.textContent = linkMatch[1];
+          parent.append(a);
+        } else {
+          parent.append(document.createTextNode(part));
+        }
       } else if (part) {
         parent.append(document.createTextNode(part));
       }
@@ -2168,34 +2217,77 @@
     const root = document.createElement("div");
     root.className = "account-reply";
     let paragraph = null;
+    let blockquote = null;
     let codeBlock = null;
+    let codeLines = [];
     const listStack = [];
+
+    const flushCodeBlock = () => {
+      if (!codeBlock) return;
+      codeBlock.textContent = codeLines.join("\n");
+      codeBlock = null;
+      codeLines = [];
+    };
 
     for (const line of String(source || "").split(/\r?\n/)) {
       const trimmed = line.trim();
+      // Handle single-line fenced inline snippet like ```hello``` without swallowing rest of reply
+      if (!codeBlock && /^```[^`]+```$/.test(trimmed)) {
+        blockquote = null;
+        listStack.length = 0;
+        if (!paragraph) {
+          paragraph = document.createElement("p");
+          root.append(paragraph);
+        } else {
+          paragraph.append(document.createTextNode("\n"));
+        }
+        const code = document.createElement("code");
+        code.textContent = trimmed.slice(3, -3).trim();
+        paragraph.append(code);
+        continue;
+      }
+
       if (/^```/.test(trimmed)) {
         if (codeBlock) {
-          codeBlock = null;
+          flushCodeBlock();
           continue;
         }
         paragraph = null;
+        blockquote = null;
         listStack.length = 0;
         const pre = document.createElement("pre");
         codeBlock = document.createElement("code");
+        codeLines = [];
         pre.append(codeBlock);
         root.append(pre);
         continue;
       }
 
       if (codeBlock) {
-        codeBlock.append(document.createTextNode(line + "\n"));
+        codeLines.push(line);
+        codeBlock.textContent = codeLines.join("\n");
         continue;
       }
 
       if (!trimmed) {
         paragraph = null;
+        blockquote = null;
         continue;
       }
+
+      if (/^>\s?/.test(trimmed)) {
+        paragraph = null;
+        listStack.length = 0;
+        if (!blockquote) {
+          blockquote = document.createElement("blockquote");
+          root.append(blockquote);
+        } else {
+          blockquote.append(document.createTextNode("\n"));
+        }
+        appendInlineMarkdown(blockquote, trimmed.replace(/^>\s?/, ""));
+        continue;
+      }
+      blockquote = null;
 
       const bullet = /^(\s*)([-*+] |\d+[.)] )(.+)$/.exec(line);
       if (bullet) {
@@ -2247,6 +2339,7 @@
       appendInlineMarkdown(paragraph, line);
     }
 
+    flushCodeBlock();
     return root;
   }
 
@@ -2385,9 +2478,6 @@
     sideToggle?.setAttribute("aria-label", t("sidebarCloseAria"));
     topToggle?.setAttribute("aria-label", t("sidebarOpenAria"));
     q('label[for="account-prompt"]', workspace)?.setAttribute("aria-label", t("promptLabelAria"));
-    if (sendBtn) {
-      sendBtn.setAttribute("aria-label", isTask ? t("taskModeName") : t("chatModeName"));
-    }
     if (securityBtn) securityBtn.textContent = t("security");
     if (signoutBtn) signoutBtn.textContent = t("signOut");
     const adminLink = q("#chatdog-admin-link");
@@ -2553,6 +2643,7 @@
     if (willOpen) {
       attachMenu.hidden = false;
       attachBtn?.setAttribute("aria-expanded", "true");
+      (addPhotoBtn || addFileBtn)?.focus({ preventScroll: true });
     }
   }
 
@@ -2642,13 +2733,17 @@
   }
 
   async function processImageAttachment(file) {
-    const origMime = String(file.type || "image/jpeg").toLowerCase();
-    const safeMime =
+    const origMime = String(file.type || "").split(";")[0].trim().toLowerCase();
+    const ext = getFileExtension(file.name);
+    const inferredMime =
       origMime === "image/jpg"
         ? "image/jpeg"
-        : ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(origMime)
-          ? origMime
-          : "image/jpeg";
+        : origMime || ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif" }[ext] || "");
+    const allowedRaster = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"];
+    if (!allowedRaster.includes(inferredMime)) {
+      throw new Error(t("errUnsupportedFile"));
+    }
+    const safeMime = inferredMime;
 
     let finalMime = safeMime;
     let base64Data = "";
@@ -2690,7 +2785,7 @@
     if (encodedBytes > MAX_ATTACHMENT_BYTES) {
       throw new Error(t("errAttachmentTooLarge"));
     }
-    if (!previewUrl) {
+    if (!previewUrl && ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(finalMime)) {
       previewUrl = `data:${finalMime};base64,${base64Data}`;
     }
 
@@ -2706,9 +2801,10 @@
   }
 
   function isTextLikeFile(file) {
-    const mime = String(file.type || "").toLowerCase();
+    const mime = String(file.type || "").split(";")[0].trim().toLowerCase();
     if (
       mime.startsWith("text/") ||
+      mime === "image/svg+xml" ||
       mime === "application/json" ||
       mime === "application/xml" ||
       mime === "application/javascript" ||
@@ -2723,10 +2819,11 @@
   function normalizeClientAudioMime(file) {
     const mime = String(file.type || "").split(";")[0].trim().toLowerCase();
     if (mime.startsWith("audio/")) {
-      if (mime === "audio/x-m4a" || mime === "audio/m4a") return "audio/mp4";
-      if (mime === "audio/mp3") return "audio/mpeg";
-      if (mime === "audio/x-wav" || mime === "audio/wave") return "audio/wav";
-      return mime;
+      let normalized = mime;
+      if (mime === "audio/x-m4a" || mime === "audio/m4a") normalized = "audio/mp4";
+      else if (mime === "audio/mp3") normalized = "audio/mpeg";
+      else if (mime === "audio/x-wav" || mime === "audio/wave") normalized = "audio/wav";
+      return ALLOWED_AUDIO_MIME_TYPES.has(normalized) ? normalized : "";
     }
     const ext = getFileExtension(file.name);
     const extMap = {
@@ -2746,12 +2843,7 @@
     const mime = String(file.type || "").split(";")[0].trim().toLowerCase();
     const ext = getFileExtension(file.name);
 
-    // 1. Photos
-    if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
-      return processImageAttachment(file);
-    }
-
-    // 2. Plain text / code / markdown / CSV / JSON files
+    // 1. Plain text / code / markdown / CSV / JSON / SVG files (check before image/* so SVG stays text!)
     if (isTextLikeFile(file)) {
       if (file.size > MAX_ATTACHMENT_BYTES) {
         throw new Error(t("errAttachmentTooLarge"));
@@ -2773,6 +2865,11 @@
         size: new TextEncoder().encode(clipped).byteLength,
         text: clipped
       };
+    }
+
+    // 2. Photos (including HEIC/HEIF)
+    if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif"].includes(ext)) {
+      return processImageAttachment(file);
     }
 
     // 3. PDF or Audio files
@@ -2808,34 +2905,55 @@
     return (list || []).reduce((sum, item) => sum + (Number(item?.size) || 0), 0);
   }
 
-  async function addAttachmentsFromFiles(fileList) {
-    if (isSending || !fileList || !fileList.length) return;
+  function addAttachmentsFromFiles(fileList) {
+    if (isSending || !fileList || !fileList.length) return Promise.resolve();
     const files = Array.from(fileList);
-    let lastError = "";
+    const targetMode = chatMode;
+    const startEpoch = attachEpoch;
+    const startUser = currentUser;
 
-    for (const file of files) {
-      if (pendingAttachments.length >= MAX_ATTACHMENTS) {
-        lastError = t("errTooManyAttachments");
-        break;
-      }
-      try {
-        const processed = await processSingleAttachment(file);
-        if (getTotalAttachmentBytes(pendingAttachments) + processed.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-          lastError = t("errTotalAttachmentsTooLarge");
-          continue;
+    attachmentQueue = attachmentQueue
+      .catch(() => {})
+      .then(async () => {
+        let lastError = "";
+        for (const file of files) {
+          if (!currentUser || currentUser !== startUser || attachEpoch !== startEpoch || isSending || chatMode !== targetMode) {
+            break;
+          }
+          const targetList = targetMode === chatMode ? pendingAttachments : modeAttachments[targetMode];
+          if (targetList.length >= MAX_ATTACHMENTS) {
+            lastError = t("errTooManyAttachments");
+            break;
+          }
+          try {
+            const processed = await processSingleAttachment(file);
+            if (!currentUser || currentUser !== startUser || attachEpoch !== startEpoch || isSending || chatMode !== targetMode) {
+              break;
+            }
+            if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+              lastError = t("errTooManyAttachments");
+              break;
+            }
+            if (getTotalAttachmentBytes(pendingAttachments) + processed.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+              lastError = t("errTotalAttachmentsTooLarge");
+              continue;
+            }
+            pendingAttachments.push(processed);
+          } catch (err) {
+            lastError = err?.message || t("errAttachmentRead");
+          }
         }
-        pendingAttachments.push(processed);
-      } catch (err) {
-        lastError = err?.message || t("errAttachmentRead");
-      }
-    }
 
-    modeAttachments[chatMode] = pendingAttachments.slice();
-    renderPendingAttachments();
-    updateSendButtonState();
-    if (chatStatus && lastError) {
-      chatStatus.textContent = lastError;
-    }
+        if (currentUser && currentUser === startUser && attachEpoch === startEpoch && chatMode === targetMode && !isSending) {
+          modeAttachments[targetMode] = pendingAttachments.slice();
+          renderPendingAttachments();
+          updateSendButtonState();
+          if (chatStatus && lastError) {
+            chatStatus.textContent = lastError;
+          }
+        }
+      });
+    return attachmentQueue;
   }
 
   function removePendingAttachment(id) {
@@ -2846,6 +2964,7 @@
   }
 
   function clearPendingAttachments() {
+    attachEpoch += 1;
     pendingAttachments = [];
     modeAttachments[chatMode] = [];
     renderPendingAttachments();
@@ -2960,12 +3079,12 @@
     }
     if (voiceBtn) {
       voiceBtn.setAttribute("aria-pressed", String(isLiveDictating));
-      voiceBtn.disabled = isSending || isAiRecording || isTranscribing;
+      voiceBtn.disabled = isSending || isAiRecording || isTranscribing || isRequestingMic || isSettlingRecorder;
     }
     if (aiVoiceBtn) {
       aiVoiceBtn.setAttribute("aria-pressed", String(isAiRecording));
       aiVoiceBtn.classList.toggle("is-transcribing", isTranscribing);
-      aiVoiceBtn.disabled = isSending || isLiveDictating || isTranscribing;
+      aiVoiceBtn.disabled = isSending || isLiveDictating || isTranscribing || isRequestingMic || isSettlingRecorder;
     }
   }
 
@@ -3000,34 +3119,84 @@
     }
   }
 
+  function clearSpeechStopTimer() {
+    if (speechStopTimer) {
+      clearTimeout(speechStopTimer);
+      speechStopTimer = null;
+    }
+  }
+
   function stopAllVoice({ cancel = false } = {}) {
-    if (cancel) voiceCanceled = true;
+    if (cancel) {
+      voiceSessionId += 1;
+      voiceCanceled = true;
+      isRequestingMic = false;
+      clearSpeechStopTimer();
+      speechStopping = false;
+      if (transcribeController) {
+        try {
+          transcribeController.abort();
+        } catch {}
+        transcribeController = null;
+      }
+      isTranscribing = false;
+    }
 
     if (speechRecognition) {
       const rec = speechRecognition;
-      speechRecognition = null;
-      isLiveDictating = false;
-      try {
-        if (cancel) rec.abort();
-        else rec.stop();
-      } catch {}
-      if (cancel && promptInput) {
-        promptInput.value = speechBaseText;
-        modeDrafts[chatMode] = speechBaseText;
-        resizePrompt();
+      if (cancel) {
+        speechRecognition = null;
+        isLiveDictating = false;
+        try {
+          rec.abort();
+        } catch {}
+        if (promptInput) {
+          promptInput.value = speechBaseText;
+          modeDrafts[chatMode] = speechBaseText;
+          resizePrompt();
+        }
+      } else {
+        speechStopping = true;
+        isLiveDictating = false;
+        try {
+          rec.stop();
+        } catch {
+          speechRecognition = null;
+          speechStopping = false;
+        }
+        if (speechRecognition === rec) {
+          clearSpeechStopTimer();
+          speechStopTimer = setTimeout(() => {
+            if (speechRecognition === rec) {
+              speechRecognition = null;
+              speechStopping = false;
+              updateVoiceUi();
+              updateSendButtonState();
+            }
+          }, 1200);
+        }
       }
     }
 
     if (mediaRecorder) {
       const mr = mediaRecorder;
       isAiRecording = false;
-      try {
-        if (mr.state !== "inactive") mr.stop();
-      } catch {
+      if (mr.state === "inactive") {
         mediaRecorder = null;
+        isSettlingRecorder = false;
         releaseMediaResources();
+      } else {
+        isSettlingRecorder = true;
+        try {
+          mr.stop();
+        } catch {
+          mediaRecorder = null;
+          isSettlingRecorder = false;
+          releaseMediaResources();
+        }
       }
     } else {
+      isSettlingRecorder = false;
       releaseMediaResources();
     }
 
@@ -3035,31 +3204,37 @@
     updateSendButtonState();
   }
 
-  async function transcribeRecordedBlob(blob, mimeType) {
+  async function transcribeRecordedBlob(blob, mimeType, sessionId = voiceSessionId) {
+    if (sessionId !== voiceSessionId || !currentUser || isSending) return;
     isTranscribing = true;
+    const ctrl = new AbortController();
+    transcribeController = ctrl;
     updateVoiceUi();
     updateSendButtonState();
     try {
       if (!blob || blob.size === 0) {
-        if (chatStatus) chatStatus.textContent = t("voiceEmpty");
+        if (sessionId === voiceSessionId && chatStatus) chatStatus.textContent = t("voiceEmpty");
         return;
       }
       if (blob.size > MAX_ATTACHMENT_BYTES) {
-        if (chatStatus) chatStatus.textContent = t("errAttachmentTooLarge");
+        if (sessionId === voiceSessionId && chatStatus) chatStatus.textContent = t("errAttachmentTooLarge");
         return;
       }
       const dataUrl = await readBlobAsDataUrl(blob);
+      if (sessionId !== voiceSessionId || !currentUser || isSending) return;
       const b64 = extractBase64FromDataUrl(dataUrl);
       if (!b64) throw new Error(t("errTranscribeFailed"));
       const normalizedMime = String(mimeType || blob.type || "audio/webm").split(";")[0].trim().toLowerCase() || "audio/webm";
       const res = await apiRequest("/api/transcribe", {
         method: "POST",
+        signal: ctrl.signal,
         body: JSON.stringify({
           mimeType: normalizedMime,
           data: b64,
           language: currentLanguage
         })
       });
+      if (sessionId !== voiceSessionId || !currentUser || isSending) return;
       const transcript = String(res?.text || "").trim();
       if (transcript) {
         appendTranscribedText(transcript);
@@ -3068,29 +3243,57 @@
         chatStatus.textContent = t("voiceEmpty");
       }
     } catch (error) {
-      if (chatStatus) chatStatus.textContent = error?.message || t("errTranscribeFailed");
+      if (error?.name === "AbortError" || sessionId !== voiceSessionId) return;
+      if (currentUser && chatStatus) chatStatus.textContent = error?.message || t("errTranscribeFailed");
     } finally {
-      isTranscribing = false;
-      updateVoiceUi();
-      updateSendButtonState();
+      if (transcribeController === ctrl) transcribeController = null;
+      if (sessionId === voiceSessionId) {
+        isTranscribing = false;
+        updateVoiceUi();
+        updateSendButtonState();
+      }
     }
   }
 
   async function startAiVoiceRecording() {
-    if (isSending || isTranscribing || isAiRecording) return;
+    if (isSending || isTranscribing || isAiRecording || isRequestingMic || isSettlingRecorder) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       if (chatStatus) chatStatus.textContent = t("errVoiceUnsupported");
       return;
     }
     stopAllVoice({ cancel: true });
+    const mySessionId = ++voiceSessionId;
     voiceCanceled = false;
+    isRequestingMic = true;
     closeComposerPopovers();
+    updateVoiceUi();
+    updateSendButtonState();
 
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      if (chatStatus) chatStatus.textContent = t("errMicDenied");
+      if (mySessionId === voiceSessionId) {
+        isRequestingMic = false;
+        updateVoiceUi();
+        updateSendButtonState();
+        if (chatStatus) chatStatus.textContent = t("errMicDenied");
+      }
+      return;
+    } finally {
+      if (mySessionId === voiceSessionId) {
+        isRequestingMic = false;
+      }
+    }
+
+    if (mySessionId !== voiceSessionId || voiceCanceled || !currentUser || isSending) {
+      stream.getTracks().forEach(tr => {
+        try {
+          tr.stop();
+        } catch {}
+      });
+      updateVoiceUi();
+      updateSendButtonState();
       return;
     }
 
@@ -3105,6 +3308,8 @@
       recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
     } catch {
       stream.getTracks().forEach(tr => tr.stop());
+      updateVoiceUi();
+      updateSendButtonState();
       if (chatStatus) chatStatus.textContent = t("errVoiceUnsupported");
       return;
     }
@@ -3114,12 +3319,13 @@
     mediaChunks = [];
     mediaMimeType = recorder.mimeType || chosenMime || "audio/webm";
     isAiRecording = true;
+    isSettlingRecorder = false;
     voiceStartedAt = Date.now();
     updateVoiceUi();
     updateSendButtonState();
 
     voiceTimerId = setInterval(() => {
-      if (!isAiRecording) return;
+      if (!isAiRecording || mediaRecorder !== recorder) return;
       if (voiceTimer) voiceTimer.textContent = formatVoiceDuration(Date.now() - voiceStartedAt);
       if (Date.now() - voiceStartedAt >= MAX_VOICE_SECONDS * 1000) {
         stopAllVoice({ cancel: false });
@@ -3127,40 +3333,59 @@
     }, 500);
 
     recorder.addEventListener("dataavailable", ev => {
-      if (ev.data && ev.data.size > 0) mediaChunks.push(ev.data);
+      if (ev.data && ev.data.size > 0 && mySessionId === voiceSessionId) mediaChunks.push(ev.data);
     });
     recorder.addEventListener("stop", () => {
-      const wasCanceled = voiceCanceled;
+      const isCurrentRecorder = mediaRecorder === recorder;
+      const wasCanceled = voiceCanceled || mySessionId !== voiceSessionId;
       const chunks = mediaChunks.slice();
       const recordedMime = mediaMimeType || "audio/webm";
-      mediaRecorder = null;
-      mediaChunks = [];
-      isAiRecording = false;
-      releaseMediaResources();
+      if (isCurrentRecorder) {
+        mediaRecorder = null;
+        mediaChunks = [];
+        isAiRecording = false;
+        isSettlingRecorder = false;
+        releaseMediaResources();
+      } else {
+        stream.getTracks().forEach(tr => {
+          try {
+            tr.stop();
+          } catch {}
+        });
+      }
       updateVoiceUi();
-      if (!wasCanceled && chunks.length > 0 && currentUser) {
+      if (!wasCanceled && chunks.length > 0 && currentUser && !isSending) {
         const blob = new Blob(chunks, { type: recordedMime });
-        transcribeRecordedBlob(blob, recordedMime);
+        transcribeRecordedBlob(blob, recordedMime, mySessionId);
       } else {
         updateSendButtonState();
       }
     });
     recorder.addEventListener("error", () => {
-      voiceCanceled = true;
-      mediaRecorder = null;
-      mediaChunks = [];
-      isAiRecording = false;
-      releaseMediaResources();
+      const isCurrentRecorder = mediaRecorder === recorder;
+      if (isCurrentRecorder) {
+        voiceCanceled = true;
+        mediaRecorder = null;
+        mediaChunks = [];
+        isAiRecording = false;
+        isSettlingRecorder = false;
+        releaseMediaResources();
+        if (chatStatus) chatStatus.textContent = t("errTranscribeFailed");
+      }
+      stream.getTracks().forEach(tr => {
+        try {
+          tr.stop();
+        } catch {}
+      });
       updateVoiceUi();
       updateSendButtonState();
-      if (chatStatus) chatStatus.textContent = t("errTranscribeFailed");
     });
 
     recorder.start(250);
   }
 
   function toggleAiVoiceRecording() {
-    if (isSending || isTranscribing) return;
+    if (isSending || isTranscribing || isRequestingMic || isSettlingRecorder) return;
     if (isAiRecording) {
       stopAllVoice({ cancel: false });
     } else {
@@ -3169,7 +3394,7 @@
   }
 
   function toggleLiveDictation() {
-    if (isSending || isTranscribing) return;
+    if (isSending || isTranscribing || isRequestingMic || isSettlingRecorder) return;
     if (isLiveDictating) {
       stopAllVoice({ cancel: false });
       return;
@@ -3188,6 +3413,8 @@
 
     closeComposerPopovers();
     voiceCanceled = false;
+    speechStopping = false;
+    clearSpeechStopTimer();
     speechBaseText = promptInput ? promptInput.value : "";
 
     let rec;
@@ -3210,12 +3437,15 @@
 
     rec.onresult = event => {
       if (speechRecognition !== rec || voiceCanceled) return;
+      let rebuiltFinal = "";
       let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const piece = event.results[i]?.[0]?.transcript || "";
-        if (event.results[i].isFinal) finalTranscript += piece;
+      for (let i = 0; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const piece = res?.[0]?.transcript || "";
+        if (res?.isFinal) rebuiltFinal += piece;
         else interim += piece;
       }
+      finalTranscript = rebuiltFinal;
       const combinedSpeech = `${finalTranscript}${interim}`.trim();
       if (promptInput) {
         const base = speechBaseText.trim();
@@ -3229,7 +3459,9 @@
     rec.onerror = event => {
       if (speechRecognition !== rec) return;
       const errCode = event?.error || "";
+      clearSpeechStopTimer();
       speechRecognition = null;
+      speechStopping = false;
       isLiveDictating = false;
       updateVoiceUi();
       updateSendButtonState();
@@ -3245,7 +3477,9 @@
 
     rec.onend = () => {
       if (speechRecognition !== rec) return;
+      clearSpeechStopTimer();
       speechRecognition = null;
+      speechStopping = false;
       isLiveDictating = false;
       updateVoiceUi();
       updateSendButtonState();
@@ -3258,6 +3492,7 @@
       rec.start();
     } catch {
       speechRecognition = null;
+      speechStopping = false;
       isLiveDictating = false;
       updateVoiceUi();
       startAiVoiceRecording();
@@ -3344,8 +3579,10 @@
     updateAuthModalCopy();
   }
 
-  function openAuthOverlay(nextMode = "login", notice = "") {
-    if (overlay.hidden && document.activeElement instanceof HTMLElement) {
+  function openAuthOverlay(nextMode = "login", notice = "", { restoreFocus = true } = {}) {
+    if (!restoreFocus) {
+      lastFocusedBeforeOverlay = null;
+    } else if (overlay.hidden && document.activeElement instanceof HTMLElement) {
       lastFocusedBeforeOverlay = document.activeElement;
     }
     setBackgroundLock(true);
@@ -3446,7 +3683,7 @@
   function isViewingActiveSend() {
     if (!activeSend || activeSend.saving || activeSend.mode !== chatMode) return false;
     if (activeConversation) return String(activeConversation.id) === String(activeSend.convId);
-    return Boolean(activeSend.isNew);
+    return Boolean(activeSend.isNew && !activeSend.hiddenByNewChat);
   }
 
   function setSendingState(sending) {
@@ -3866,13 +4103,17 @@
     try {
       const data = await apiRequest("/api/conversations?mode=" + encodeURIComponent(requestedMode));
       if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
-      cachedConversations = Array.isArray(data.conversations) ? data.conversations : [];
+      const fetched = Array.isArray(data.conversations) ? data.conversations : [];
+      const fetchedIds = new Set(fetched.map(c => String(c.id)));
+      const localNewer = cachedConversations.filter(
+        c => !fetchedIds.has(String(c.id)) && ((activeSend && String(activeSend.convId) === String(c.id)) || (activeConversation && String(activeConversation.id) === String(c.id)))
+      );
+      cachedConversations = [...localNewer, ...fetched];
       renderHistoryList();
     } catch (error) {
       if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
-      cachedConversations = [];
-      renderHistoryList();
-      if (chatStatus) chatStatus.textContent = error.message;
+      if (!cachedConversations.length) renderHistoryList();
+      if (chatStatus && !isSending) chatStatus.textContent = error.message;
     }
   }
 
@@ -3880,23 +4121,29 @@
     stopAllVoice({ cancel: true });
     closeComposerPopovers();
     activeConversation = null;
-    pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;
-    const viewingSend = isViewingActiveSend();
+    if (activeSend && activeSend.isNew) {
+      activeSend.hiddenByNewChat = true;
+    }
+    failedTurns.delete(getPendingKey(chatMode, null, true));
+    pendingTurn = null;
     if (chatStatus) {
       if (isSending && activeSend && !activeSend.saving) {
         chatStatus.textContent = activeSend.mode === "task" ? t("waitingTask") : t("waitingChat");
       } else {
-        chatStatus.textContent = pendingTurn?.failed ? t("retryStatus") : t("idleStatus");
+        chatStatus.textContent = t("idleStatus");
       }
     }
-    renderThread({ loading: viewingSend });
+    renderThread({ loading: false });
     syncActiveHistorySelection();
     if (promptInput) {
       promptInput.value = "";
+      modeDrafts[chatMode] = "";
       promptInput.style.height = "auto";
       if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) promptInput.focus();
     }
     clearPendingAttachments();
+    renderPendingAttachments();
+    updateSendButtonState();
     closeDrawer(false);
   }
 
@@ -3924,11 +4171,13 @@
   function resetSessionWorkspaceState() {
     stopAllVoice({ cancel: true });
     closeComposerPopovers();
+    setSendingState(false);
     chatMode = "chat";
     modeDrafts.chat = "";
     modeDrafts.task = "";
     modeAttachments.chat = [];
     modeAttachments.task = [];
+    attachEpoch += 1;
     pendingAttachments = [];
     renderPendingAttachments();
     if (promptInput) {
@@ -4033,8 +4282,10 @@
     cursor.className = "account-stream-cursor";
     cursor.setAttribute("aria-hidden", "true");
     const lastEl = body.lastElementChild;
-    if (lastEl && ["P", "H3"].includes(lastEl.tagName)) {
+    if (lastEl && ["P", "H3", "BLOCKQUOTE"].includes(lastEl.tagName)) {
       lastEl.append(cursor);
+    } else if (lastEl && lastEl.tagName === "PRE" && lastEl.firstElementChild) {
+      lastEl.firstElementChild.append(cursor);
     } else if (lastEl && ["UL", "OL"].includes(lastEl.tagName) && lastEl.lastElementChild) {
       lastEl.lastElementChild.append(cursor);
     } else {
@@ -4132,10 +4383,11 @@
   }
 
   async function sendChatMessage(rawText, isRetry = false, retryAttachments = null) {
-    if (isSending || isTranscribing || !currentUser || !promptInput) return;
+    if (isSending || isTranscribing || isRequestingMic || isSettlingRecorder || !currentUser || !promptInput) return;
     if (isLiveDictating || isAiRecording) {
+      const wasAiRecording = isAiRecording;
       stopAllVoice({ cancel: false });
-      if (isAiRecording) return;
+      if (wasAiRecording) return;
     }
     const text = String(rawText || "").trim();
     const turnAttachments = isRetry
@@ -4257,11 +4509,13 @@
         renderHistoryList();
       }
 
+      const saveCtrl = new AbortController();
+      const saveTimer = setTimeout(() => saveCtrl.abort(), 15000);
       try {
         await apiRequest("/api/conversations", {
           method: "POST",
           body: JSON.stringify(savedConversation),
-          signal: stopped ? undefined : controller.signal
+          signal: saveCtrl.signal
         });
         if (activeSend !== sendJob || !currentUser) return;
         if (requestMode === chatMode) {
@@ -4273,8 +4527,11 @@
         }
         if (chatStatus) chatStatus.textContent = stopped ? t("stoppedStatus") : t("idleStatus");
       } catch (saveErr) {
-        if (saveErr?.name === "AbortError" || !currentUser) return;
+        if (!currentUser) return;
         if (chatStatus) chatStatus.textContent = t("errSaveWarning");
+        void saveErr;
+      } finally {
+        clearTimeout(saveTimer);
       }
     };
 
@@ -4315,6 +4572,7 @@
       );
 
       cancelPendingStreamRender();
+      clearTimeout(timer);
       if (activeSend !== sendJob || !currentUser) return;
       if (typeof answer.reply !== "string" || !answer.reply.trim()) {
         throw new Error(t("errGeneric"));
@@ -4326,6 +4584,7 @@
       });
     } catch (error) {
       cancelPendingStreamRender();
+      clearTimeout(timer);
       if (activeSend !== sendJob || !currentUser) return;
 
       if (sendJob.userStopped) {
@@ -4333,19 +4592,23 @@
         if (partial) {
           await persistTurn(partial, { stopped: true, streamedVisibly: true });
         } else {
-          if (isViewingActiveSend()) {
-            pendingTurn = null;
-            activeSend = null;
+          if (!modeDrafts[requestMode] && text) modeDrafts[requestMode] = text;
+          if (!modeAttachments[requestMode]?.length && turnAttachments.length) {
+            modeAttachments[requestMode] = turnAttachments.slice();
+          }
+          if (chatMode === requestMode) {
             if (!promptInput.value.trim() && text) {
               promptInput.value = text;
-              modeDrafts[requestMode] = text;
               resizePrompt();
             }
             if (!pendingAttachments.length && turnAttachments.length) {
               pendingAttachments = turnAttachments.slice();
-              modeAttachments[requestMode] = pendingAttachments.slice();
               renderPendingAttachments();
             }
+          }
+          if (isViewingActiveSend()) {
+            pendingTurn = null;
+            activeSend = null;
             renderThread({ animate: false });
           }
           if (chatStatus) chatStatus.textContent = t("stoppedStatus");
@@ -4372,6 +4635,8 @@
         activeSend = null;
         renderThread({ animate: false });
         if (chatStatus) chatStatus.textContent = t("retryStatus");
+      } else if (chatStatus) {
+        chatStatus.textContent = t("idleStatus");
       }
     } finally {
       cancelPendingStreamRender();
@@ -4385,12 +4650,13 @@
         if (finishedCurrent && currentUser && sendJob.mode === chatMode) {
           renderHistoryList();
         }
+        const activeEl = document.activeElement;
+        const focusInSidebarOrDialog =
+          sidebar?.contains(activeEl) || securityDialog.open || resetDialog.open || deleteDialog.open;
         if (
           currentUser &&
           !workspace.hidden &&
-          !securityDialog.open &&
-          !resetDialog.open &&
-          !deleteDialog.open &&
+          !focusInSidebarOrDialog &&
           !matchMedia("(pointer: coarse)").matches &&
           !promptInput.disabled
         ) {
@@ -4447,8 +4713,34 @@
     }
   });
 
+  document.addEventListener("focusin", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (attachMenu && !attachMenu.hidden && !attachMenu.contains(target) && !attachBtn?.contains(target)) {
+      attachMenu.hidden = true;
+      attachBtn?.setAttribute("aria-expanded", "false");
+    }
+    if (effortBar && !effortBar.hidden && !effortBar.contains(target) && !effortTrigger?.contains(target)) {
+      effortBar.hidden = true;
+      effortTrigger?.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  [addPhotoBtn, addFileBtn].filter(Boolean).forEach((btn, idx, items) => {
+    btn.addEventListener("keydown", event => {
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+        event.preventDefault();
+        items[(idx + 1) % items.length]?.focus({ preventScroll: true });
+      } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        items[(idx - 1 + items.length) % items.length]?.focus({ preventScroll: true });
+      }
+    });
+  });
+
   securityDialog.addEventListener("cancel", event => {
     event.stopPropagation();
+    if (isSecSubmitting) event.preventDefault();
   });
   resetDialog.addEventListener("cancel", event => {
     event.stopPropagation();
@@ -4683,10 +4975,13 @@
     secCurrent.input.focus();
   });
 
-  secCancel.addEventListener("click", () => securityDialog.close());
+  secCancel.addEventListener("click", () => {
+    if (!isSecSubmitting) securityDialog.close();
+  });
 
   secForm.addEventListener("submit", async event => {
     event.preventDefault();
+    if (isSecSubmitting) return;
     secStatus.textContent = "";
     const oldPw = secCurrent.input.value;
     const newPw = secNew.input.value;
@@ -4701,7 +4996,9 @@
       return;
     }
 
+    isSecSubmitting = true;
     secSave.disabled = true;
+    secCancel.disabled = true;
     try {
       await apiRequest("/api/auth/change-password", {
         method: "POST",
@@ -4722,7 +5019,9 @@
       };
       secStatus.textContent = codeMap[error?.code] || t("pwError");
     } finally {
+      isSecSubmitting = false;
       secSave.disabled = false;
+      secCancel.disabled = false;
     }
   });
 
@@ -4857,19 +5156,21 @@
     if (signoutBtn.disabled) return;
     signoutBtn.disabled = true;
     try {
+      currentUser = null;
       stopAllVoice({ cancel: true });
       closeComposerPopovers();
       if (activeSend) {
         activeSend.controller.abort();
         activeSend = null;
-        setSendingState(false);
+        isSending = false;
       }
-      await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => {});
+      if (securityDialog.open) securityDialog.close();
+      if (resetDialog.open) resetDialog.close();
       forceCloseDeleteDialog();
-      currentUser = null;
+      await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => {});
       resetSessionWorkspaceState();
       closeDrawer(false);
-      openAuthOverlay("login", t("signedOutNotice"));
+      openAuthOverlay("login", t("signedOutNotice"), { restoreFocus: false });
     } finally {
       signoutBtn.disabled = false;
     }
@@ -4892,6 +5193,12 @@
   promptInput?.addEventListener("compositionend", () => {
     isImeComposing = false;
     lastCompositionEndAt = Date.now();
+  });
+  promptInput?.addEventListener("compositioncancel", () => {
+    isImeComposing = false;
+  });
+  promptInput?.addEventListener("blur", () => {
+    isImeComposing = false;
   });
   promptInput?.addEventListener("input", () => {
     resizePrompt();

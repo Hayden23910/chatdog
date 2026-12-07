@@ -36,6 +36,8 @@ export function checkRateLimit(bucketName, key, limit, windowMs) {
   }
 
   existing.count += 1;
+  store.delete(key);
+  store.set(key, existing);
   return { allowed: true, remaining: limit - existing.count, retryAfterSeconds: 0 };
 }
 

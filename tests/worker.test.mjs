@@ -2049,6 +2049,204 @@ test("Multimodal chat attachments, /api/transcribe voice transcription, and D1 a
   assert.ok(PUBLIC_APP_JS.includes("/api/transcribe"));
 });
 
+test("Audit hardening: HTML conditional headers, /admin HEAD/405, inline SSE error, security oracles, conv IDs & frontend parity", async () => {
+  // 1) serveHtmlAsset strips client If-None-Match / Range so Cloudflare Static Assets never returns 304/206 un-upgraded HTML
+  let seenAssetHeaders = null;
+  const env = makeEnv({
+    ASSETS: {
+      async fetch(req) {
+        seenAssetHeaders = {
+          ifNoneMatch: req.headers.get("If-None-Match"),
+          range: req.headers.get("Range")
+        };
+        if (req.headers.get("If-None-Match") || req.headers.get("Range")) {
+          return new Response(null, { status: 304 });
+        }
+        return new Response(PUBLIC_INDEX_HTML, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" }
+        });
+      }
+    }
+  });
+  const htmlReq = new Request(ORIGIN + "/", {
+    method: "GET",
+    headers: { "If-None-Match": '"stale-etag"', Range: "bytes=0-15" }
+  });
+  const htmlRes = await handleFetch(htmlReq, env);
+  assert.equal(htmlRes.status, 200);
+  assert.equal(seenAssetHeaders?.ifNoneMatch, null);
+  assert.equal(seenAssetHeaders?.range, null);
+  assert.ok(htmlRes.headers.get("Content-Security-Policy"));
+  assert.equal(htmlRes.headers.get("Cache-Control"), "no-store");
+
+  // 2) Admin routes restrict methods to GET/HEAD and return empty body for HEAD
+  const postAdmin = await handleFetch(makeReq("/admin", { method: "POST", body: {} }), env);
+  assert.equal(postAdmin.status, 405);
+  const regHayden = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword123!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(regHayden.status, 201);
+  const adminCookie = extractCookie(regHayden);
+  const headAdmin = await handleFetch(makeReq("/admin", { method: "HEAD", cookie: adminCookie }), env);
+  assert.equal(headAdmin.status, 200);
+  assert.equal((await headAdmin.text()).length, 0);
+
+  // 3) Admin import-local-batch checks admin session BEFORE adminCode (no unauthenticated adminCode oracle)
+  const badCodeNoSession = await handleFetch(
+    makeReq("/api/admin/import-local-batch", {
+      method: "POST",
+      body: { adminCode: "wrong-code", accounts: [], histories: [], localValues: [] }
+    }),
+    env
+  );
+  assert.equal(badCodeNoSession.status, 403);
+  assert.equal((await badCodeNoSession.json()).error.code, "admin_only");
+
+  // 4) Disabled 16-byte legacy account returns 409 password_upgrade_required (no pre-auth account_disabled oracle)
+  const legacySalt = crypto.getRandomValues(new Uint8Array(16));
+  const legacyKey = await crypto.subtle.importKey("raw", new TextEncoder().encode("OldPass999"), "PBKDF2", false, ["deriveBits"]);
+  const legacyHash = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: "PBKDF2", salt: legacySalt, iterations: 310000, hash: "SHA-256" }, legacyKey, 256)
+  );
+  const now = Date.now();
+  await env.DB.prepare(
+    "INSERT INTO users (id,username,password_salt,password_hash,role,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)"
+  )
+    .bind("legacy-disabled", "DisabledLegacy", toBase64(legacySalt), toBase64(legacyHash), "member", "disabled", now, now)
+    .run();
+  const disabledLegacyLogin = await handleFetch(
+    makeReq("/api/auth/login", { method: "POST", body: { username: "DisabledLegacy", password: "wrong" } }),
+    env
+  );
+  assert.equal(disabledLegacyLogin.status, 409);
+  assert.equal((await disabledLegacyLogin.json()).error.code, "password_upgrade_required");
+
+  // 5) Conversation ID validation rejects '.' / '..' / slash and scopes legacy history imports per user
+  const regA = await handleFetch(makeReq("/api/auth/register", { method: "POST", body: { username: "UserA_conv", password: "Password123!" } }), env);
+  const regB = await handleFetch(makeReq("/api/auth/register", { method: "POST", body: { username: "UserB_conv", password: "Password123!" } }), env);
+  const cookieA = extractCookie(regA);
+  const cookieB = extractCookie(regB);
+
+  for (const badId of [".", "..", "a/b"]) {
+    const badConv = await handleFetch(
+      makeReq("/api/conversations", {
+        method: "POST",
+        cookie: cookieA,
+        body: {
+          id: badId,
+          mode: "chat",
+          messages: [
+            { role: "user", content: "hi" },
+            { role: "assistant", content: "hello" }
+          ]
+        }
+      }),
+      env
+    );
+    assert.equal(badConv.status, 400);
+  }
+
+  const legacyPayload = {
+    legacyData: [
+      { key: "chatdog.chat.history", value: [{ id: "thread-1", title: "Local Thread", prompt: "Q1", reply: "A1" }] }
+    ]
+  };
+  const impA = await handleFetch(makeReq("/api/auth/import-history", { method: "POST", cookie: cookieA, body: legacyPayload }), env);
+  const impB = await handleFetch(makeReq("/api/auth/import-history", { method: "POST", cookie: cookieB, body: legacyPayload }), env);
+  assert.equal((await impA.json()).imported, 1);
+  assert.equal((await impB.json()).imported, 1);
+
+  // 6) Inline SSE error event triggers failover & rate_limited status instead of empty_reply
+  const sseResponse = frames => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        for (const frame of frames) {
+          ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+        }
+        ctrl.close();
+      }
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8" }
+    });
+  };
+  const inlineErrModels = [];
+  const sseInlineErrRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie: cookieA,
+      body: { mode: "chat", stream: true, thinkingEffort: "low", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env,
+    async url => {
+      inlineErrModels.push(url.match(/\/models\/([^:?/]+)/)?.[1]);
+      if (url.includes("/models/gemini-4-hydrogen:")) {
+        return sseResponse([{ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota" } }]);
+      }
+      return sseResponse([{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "rescued" }] } }] }]);
+    }
+  );
+  assert.equal(sseInlineErrRes.status, 200);
+  const sseInlineRaw = await sseInlineErrRes.text();
+  assert.deepEqual(inlineErrModels, ["gemini-4-hydrogen", "gemini-3.8-flash"]);
+  assert.ok(sseInlineRaw.includes("rescued"));
+
+  const allInline429Res = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie: cookieA,
+      body: { mode: "chat", stream: true, thinkingEffort: "low", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env,
+    async () => sseResponse([{ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota" } }])
+  );
+  assert.equal(allInline429Res.status, 200);
+  assert.ok((await allInline429Res.text()).includes('"code":"rate_limited"'));
+
+  // 7) Transcribe ignores prototype keys like 'toString' and fails over if 200 body has invalid JSON
+  let seenPrompt = "";
+  const tinyWavB64 = Buffer.from("RIFF0000WAVEfmt ").toString("base64");
+  const transRes = await handleFetch(
+    makeReq("/api/transcribe", {
+      method: "POST",
+      cookie: cookieA,
+      body: { mimeType: "audio/wav", data: tinyWavB64, language: "toString" }
+    }),
+    env,
+    async (url, init) => {
+      const parsed = JSON.parse(init.body);
+      seenPrompt = parsed.contents[0].parts[0].text;
+      if (url.includes("/models/gemini-4-hydrogen:")) {
+        return new Response("not-json", { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "好清晰" }] } }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+  );
+  assert.equal(transRes.status, 200);
+  assert.equal(seenPrompt.includes("native code"), false);
+  const transJson = await transRes.json();
+  assert.equal(transJson.text, "好清晰");
+  assert.equal(transJson.model, "gemini-3.8-flash");
+
+  // 8) Frontend regression markers for audit fixes
+  assert.equal(PUBLIC_INDEX_HTML.includes('<section class="account-thread" id="account-thread" hidden></section>'), true);
+  assert.ok(PUBLIC_APP_JS.includes("ALLOWED_AUDIO_MIME_TYPES"));
+  assert.ok(PUBLIC_APP_JS.includes("image/svg+xml"));
+  assert.ok(PUBLIC_APP_JS.includes("voiceSessionId"));
+  assert.ok(PUBLIC_APP_JS.includes("isSecSubmitting"));
+  assert.ok(PUBLIC_APP_JS.includes("hiddenByNewChat"));
+});
+
 
 
 

@@ -110,14 +110,15 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
   // Cloudflare Static Assets (auto-trailing-slash) 307-redirects /index.html -> /,
   // so always fetch "/" to avoid redirect loops.
   assetUrl.pathname = assetPath === "/index.html" ? "/" : assetPath;
-  const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET", headers: request.headers }));
+  // Fetch asset cleanly without forwarding conditional/Range headers that would cause 304/206 and bypass CSP/upgrade
+  const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET" }));
   const contentType = asset.headers.get("content-type") || "";
   if (asset.ok && contentType.includes("text/html")) {
     const upgraded = upgradeHtmlDocument(await asset.text(), { baseHref });
     const resp = htmlResponse(upgraded, asset.status);
     return request.method === "HEAD" ? new Response(null, { status: resp.status, headers: resp.headers }) : resp;
   }
-  const out = withSecurityHeaders(asset);
+  const out = withSecurityHeaders(asset, { isHtml: contentType.includes("text/html") });
   if (request.method === "HEAD") {
     out.body?.cancel?.().catch(() => {});
     return new Response(null, { status: out.status, headers: out.headers });
@@ -132,13 +133,16 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
   try {
     // 1. Admin portal (/admin, /admin/, /api/admin)
     if (pathname === "/api/admin" || pathname === "/admin" || pathname === "/admin/") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return failResponse("method_not_allowed", "只接受 GET 或 HEAD 請求。", 405, { Allow: "GET, HEAD" });
+      }
       const user = await getSessionUser(request, env);
       if (!user) {
         const loginTarget = pathname.startsWith("/api/") ? "/api/app/#account" : "/#account";
         return redirectWithSecurityHeaders(new URL(loginTarget, request.url), 302);
       }
       if (user.role !== "admin") {
-        return new Response("只有管理員可以使用後台。", {
+        return new Response(request.method === "HEAD" ? null : "只有管理員可以使用後台。", {
           status: 403,
           headers: {
             ...SECURITY_HEADERS,
@@ -147,7 +151,10 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
           }
         });
       }
-      return renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/");
+      const page = renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/");
+      return request.method === "HEAD"
+        ? new Response(null, { status: page.status, headers: page.headers })
+        : page;
     }
 
     // 2. Unified frontend JS endpoint (compatible with both /app.js and legacy /api/chatdog-cloud.js)

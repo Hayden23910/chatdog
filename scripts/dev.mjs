@@ -197,23 +197,33 @@ function createLocalMockGeminiFetch() {
       for (let i = 0; i < chars.length; i += chunkSize) {
         parts.push(chars.slice(i, i + chunkSize).join(""));
       }
+      let streamClosed = false;
       const stream = new ReadableStream({
         async start(ctrl) {
-          for (let i = 0; i < parts.length; i += 1) {
-            if (options?.signal?.aborted) break;
-            const isLast = i === parts.length - 1;
-            const frame = {
-              candidates: [
-                {
-                  ...(isLast ? { finishReason: "STOP" } : {}),
-                  content: { parts: [{ text: parts[i] }] }
-                }
-              ]
-            };
-            ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
-            if (!isLast) await new Promise(r => setTimeout(r, 18));
+          try {
+            for (let i = 0; i < parts.length; i += 1) {
+              if (streamClosed || options?.signal?.aborted) break;
+              const isLast = i === parts.length - 1;
+              const frame = {
+                candidates: [
+                  {
+                    ...(isLast ? { finishReason: "STOP" } : {}),
+                    content: { parts: [{ text: parts[i] }] }
+                  }
+                ]
+              };
+              ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+              if (!isLast) await new Promise(r => setTimeout(r, 18));
+            }
+          } catch {}
+          if (!streamClosed) {
+            try {
+              ctrl.close();
+            } catch {}
           }
-          ctrl.close();
+        },
+        cancel() {
+          streamClosed = true;
         }
       });
       return new Response(stream, {
@@ -235,7 +245,7 @@ const devVars = loadDevVars();
 const hasRealGeminiKey = Boolean(process.env.GEMINI_API_KEY || devVars.GEMINI_API_KEY);
 const dbPath = path.join(ROOT, ".wrangler", "local-dev.sqlite");
 const hasExplicitAdminPw = Boolean(process.env.CHATDOG_ADMIN_PASSWORD || devVars.CHATDOG_ADMIN_PASSWORD);
-const MAX_LOCAL_BODY_BYTES = 1200 * 1024;
+const MAX_LOCAL_BODY_BYTES = 13 * 1024 * 1024;
 
 const env = {
   DB: new LocalD1(dbPath),
@@ -293,8 +303,42 @@ const server = http.createServer(async (req, res) => {
     }
 
     res.writeHead(webResponse.status, outHeaders);
-    const ab = await webResponse.arrayBuffer();
-    res.end(Buffer.from(ab));
+    if (
+      req.method === "HEAD" ||
+      webResponse.status === 204 ||
+      webResponse.status === 304 ||
+      !webResponse.body
+    ) {
+      webResponse.body?.cancel?.().catch(() => {});
+      res.end();
+      return;
+    }
+
+    const reader = webResponse.body.getReader();
+    let clientClosed = false;
+    const onClose = () => {
+      clientClosed = true;
+      reader.cancel().catch(() => {});
+    };
+    res.on("close", onClose);
+    try {
+      while (!clientClosed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0 && !res.writableEnded) {
+          const ok = res.write(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+          if (!ok && !clientClosed) {
+            await new Promise(resolve => res.once("drain", resolve));
+          }
+        }
+      }
+    } catch {
+      // Connection closed or aborted mid-stream
+    } finally {
+      res.off("close", onClose);
+      reader.cancel().catch(() => {});
+      if (!res.writableEnded) res.end();
+    }
   } catch (error) {
     console.error("[local-dev] error:", error);
     res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });

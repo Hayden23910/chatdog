@@ -172,8 +172,9 @@ export async function verifyUpgradeChallengeToken(secret, username, token, now =
   const parts = token.split(".");
   if (parts.length !== 2) return false;
   const [expiresRaw, sig] = parts;
+  if (!/^\d{1,16}$/.test(expiresRaw)) return false;
   const expiresAt = Number(expiresRaw);
-  if (!Number.isFinite(expiresAt) || expiresAt < now) return false;
+  if (!Number.isSafeInteger(expiresAt) || expiresAt < now) return false;
   const normalized = String(username || "").trim().toLowerCase();
   const expectedSig = toBase64Url(
     await hmacSha256Bytes(secret, `upgrade-challenge:${normalized}|${expiresAt}`)

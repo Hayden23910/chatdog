@@ -90,7 +90,12 @@ const ALLOWED_BINARY_MIME_TYPES = new Set([
 
 function normalizeAttachmentMimeType(raw) {
   if (typeof raw !== "string") return "";
-  const base = raw.split(";")[0].trim().toLowerCase();
+  const base = raw
+    .split(";")[0]
+    .replace(/[\r\n\t\x00-\x1f\x7f]/g, "")
+    .trim()
+    .toLowerCase()
+    .slice(0, 80);
   if (base === "image/jpg") return "image/jpeg";
   if (base === "audio/m4a" || base === "audio/x-m4a") return "audio/mp4";
   if (base === "audio/mp3") return "audio/mpeg";
@@ -139,7 +144,7 @@ function buildGeminiAttachmentParts(attachments, totalState) {
     const name = sanitizeAttachmentFileName(att.name);
     const kind = typeof att.kind === "string" ? att.kind.trim().toLowerCase() : "";
 
-    if (kind === "text" || (typeof att.text === "string" && !att.data)) {
+    if (kind === "text" || ((!kind || kind === "file") && typeof att.text === "string" && !att.data)) {
       if (typeof att.text !== "string") {
         return {
           ok: false,
@@ -500,21 +505,38 @@ async function openGeminiSseStream(
         }
       );
 
-      clearTimeout(timeout);
-      timeout = null;
-
       if (response.ok) {
         const contentType = (response.headers.get("content-type") || "").toLowerCase();
         if (contentType.includes("text/event-stream") && response.body) {
-          return { ok: true, model, response, isSse: true, controller, detachExternal: () => externalSignal?.removeEventListener?.("abort", onExternalAbort) };
+          clearTimeout(timeout);
+          timeout = null;
+          return {
+            ok: true,
+            model,
+            response,
+            isSse: true,
+            controller,
+            detachExternal: () => externalSignal?.removeEventListener?.("abort", onExternalAbort)
+          };
         }
-        externalSignal?.removeEventListener?.("abort", onExternalAbort);
-        const data = await response.json().catch(() => null);
-        return { ok: true, model, response, data, isSse: false, controller };
+        try {
+          const data = await response.json().catch(() => null);
+          return { ok: true, model, response, data, isSse: false, controller };
+        } finally {
+          clearTimeout(timeout);
+          timeout = null;
+          externalSignal?.removeEventListener?.("abort", onExternalAbort);
+        }
       }
 
-      externalSignal?.removeEventListener?.("abort", onExternalAbort);
-      const upstreamError = await readUpstreamError(response);
+      let upstreamError;
+      try {
+        upstreamError = await readUpstreamError(response);
+      } finally {
+        clearTimeout(timeout);
+        timeout = null;
+        externalSignal?.removeEventListener?.("abort", onExternalAbort);
+      }
       lastFailure = { ok: false, model, response, upstreamError };
       if (![503, 504].includes(response.status) || attempt === RETRY_DELAYS_MS.length) {
         break;
@@ -544,14 +566,16 @@ async function* iterateGeminiSseEvents(body, controller, deadlineAt, firstChunkT
   const decoder = new TextDecoder();
   let buffer = "";
   let gotVisibleChunk = false;
+  const firstVisibleDeadline = Math.min(deadlineAt, Date.now() + firstChunkTimeoutMs);
 
   const readNext = async () => {
-    const remainingMs = deadlineAt - Date.now();
+    const now = Date.now();
+    const remainingMs = (gotVisibleChunk ? deadlineAt : firstVisibleDeadline) - now;
     if (remainingMs <= 100) {
       controller.abort();
       throw Object.assign(new Error("Upstream budget exhausted"), { name: "AbortError" });
     }
-    const waitMs = Math.min(gotVisibleChunk ? STREAM_CHUNK_TIMEOUT_MS : firstChunkTimeoutMs, remainingMs);
+    const waitMs = gotVisibleChunk ? Math.min(STREAM_CHUNK_TIMEOUT_MS, remainingMs) : remainingMs;
     const timer = setTimeout(() => controller.abort(), waitMs);
     try {
       return await reader.read();
@@ -578,6 +602,10 @@ async function* iterateGeminiSseEvents(body, controller, deadlineAt, firstChunkT
       try {
         parsed = JSON.parse(raw);
       } catch {
+        continue;
+      }
+      if (parsed?.error) {
+        out.push({ upstreamError: parsed.error });
         continue;
       }
       const blockReason = parsed?.promptFeedback?.blockReason;
@@ -721,6 +749,8 @@ async function handleStreamingChat(
           ctrl.enqueue(bytes);
         } catch {
           cancelled = true;
+          stopKeepalive();
+          streamAbort.abort();
         }
       };
       const safeClose = () => {
@@ -798,7 +828,11 @@ async function handleStreamingChat(
           }
 
           // Fallback if a mock/upstream returned buffered JSON instead of SSE stream
-          if (!opened.isSse && opened.data) {
+          if (!opened.isSse) {
+            if (!opened.data) {
+              lastFailure = { model };
+              continue;
+            }
             const blockReason = opened.data?.promptFeedback?.blockReason;
             const candidate = opened.data?.candidates?.[0];
             if (blockReason || BLOCKED_REASONS.has(candidate?.finishReason)) {
@@ -849,6 +883,7 @@ async function handleStreamingChat(
           let firstFinishReason = null;
           let firstFiltered = false;
           let firstStreamError = null;
+          let firstUpstreamError = null;
           let streamFinishedEarly = false;
 
           try {
@@ -859,6 +894,10 @@ async function handleStreamingChat(
                 break;
               }
               const ev = next.value;
+              if (ev.upstreamError) {
+                firstUpstreamError = ev.upstreamError;
+                break;
+              }
               if (ev.contentFiltered) {
                 firstFiltered = true;
                 break;
@@ -895,13 +934,20 @@ async function handleStreamingChat(
             return;
           }
 
-          if (firstStreamError || !firstText) {
+          if (firstUpstreamError || firstStreamError || !firstText) {
             opened.controller.abort();
             await iterator.return?.().catch(() => {});
             detachExternal?.();
             detachExternal = null;
             activeController = null;
             activeIterator = null;
+            const inlineStatus = firstUpstreamError ? Number(firstUpstreamError.code) || 502 : opened.response.status;
+            const normalizedUpstreamErr = firstUpstreamError
+              ? {
+                  status: typeof firstUpstreamError.status === "string" ? firstUpstreamError.status : null,
+                  message: typeof firstUpstreamError.message === "string" ? firstUpstreamError.message.slice(0, 240) : null
+                }
+              : null;
             console.error(
               JSON.stringify({
                 level: "error",
@@ -911,18 +957,36 @@ async function handleStreamingChat(
                 thinkingEffort,
                 thinkingLevel,
                 colo: request.cf?.colo || null,
-                status: opened.response.status,
+                status: inlineStatus,
+                upstreamErrorStatus: normalizedUpstreamErr?.status || null,
+                upstreamErrorMessage: normalizedUpstreamErr?.message || null,
                 errorName: firstStreamError?.name || null,
-                emptyReply: !firstStreamError && !firstText
+                emptyReply: !firstUpstreamError && !firstStreamError && !firstText
               })
             );
-            lastFailure = firstStreamError ? { model, error: firstStreamError } : { model, emptyReply: true };
+            if (firstUpstreamError) {
+              const fakeFail = {
+                response: { status: inlineStatus },
+                upstreamError: normalizedUpstreamErr
+              };
+              const immediate = classifyUpstreamFailureInfo(fakeFail);
+              if (immediate) {
+                safeEnqueue(encodeSseEvent(encoder, { type: "error", code: immediate.code, message: immediate.message }));
+                safeClose();
+                return;
+              }
+              if (inlineStatus === 429) sawRateLimit = true;
+              lastFailure = fakeFail;
+            } else {
+              lastFailure = firstStreamError ? { model, error: firstStreamError } : { model, emptyReply: true };
+            }
             continue;
           }
 
           // First visible token arrived — stream live deltas and handle MAX_TOKENS continuations
           stopKeepalive();
           let fullReply = firstText;
+          let lastTurnText = firstText;
           let finishReason = firstFinishReason;
           let truncated = false;
 
@@ -934,13 +998,14 @@ async function handleStreamingChat(
                 const next = await activeIterator.next();
                 if (next.done) break;
                 const ev = next.value;
-                if (ev.contentFiltered) {
+                if (ev.upstreamError || ev.contentFiltered) {
                   truncated = true;
                   break;
                 }
                 if (ev.finishReason) finishReason = ev.finishReason;
                 if (ev.text) {
                   fullReply += ev.text;
+                  lastTurnText += ev.text;
                   safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
                 }
               }
@@ -955,7 +1020,7 @@ async function handleStreamingChat(
               }
               contents = [
                 ...contents,
-                { role: "model", parts: [{ text: fullReply }] },
+                { role: "model", parts: [{ text: lastTurnText }] },
                 {
                   role: "user",
                   parts: [
@@ -979,7 +1044,37 @@ async function handleStreamingChat(
                 thinkingLevel,
                 streamAbort.signal
               );
-              if (!contOpened?.ok || !contOpened.response?.body) {
+              if (!contOpened?.ok) {
+                contOpened?.detachExternal?.();
+                truncated = true;
+                break;
+              }
+              finishReason = null;
+              let contAdded = "";
+              if (!contOpened.isSse) {
+                contOpened.detachExternal?.();
+                const contCandidate = contOpened.data?.candidates?.[0];
+                const contBlock = contOpened.data?.promptFeedback?.blockReason;
+                if (contBlock || BLOCKED_REASONS.has(contCandidate?.finishReason)) {
+                  truncated = true;
+                  break;
+                }
+                finishReason = contCandidate?.finishReason || null;
+                contAdded = getVisibleCandidateParts(contCandidate)
+                  .map(part => part.text)
+                  .join("");
+                if (contAdded) {
+                  fullReply += contAdded;
+                  lastTurnText = contAdded;
+                  safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: contAdded }));
+                } else {
+                  truncated = true;
+                  break;
+                }
+                continue;
+              }
+              if (!contOpened.response?.body) {
+                contOpened.detachExternal?.();
                 truncated = true;
                 break;
               }
@@ -991,13 +1086,11 @@ async function handleStreamingChat(
                 deadlineAt,
                 firstTokenTimeoutMs
               );
-              finishReason = null;
-              let contAdded = "";
               while (!cancelled) {
                 const next = await activeIterator.next();
                 if (next.done) break;
                 const ev = next.value;
-                if (ev.contentFiltered) {
+                if (ev.upstreamError || ev.contentFiltered) {
                   truncated = true;
                   break;
                 }
@@ -1012,6 +1105,7 @@ async function handleStreamingChat(
                 truncated = true;
                 break;
               }
+              lastTurnText = contAdded;
             }
 
             if (finishReason === "MAX_TOKENS") truncated = true;
@@ -1426,9 +1520,10 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     return failResponse("service_not_configured", "AI 語音服務尚未設定好，請稍後再試。", 503);
   }
 
-  const langHint =
-    TRANSCRIBE_LANGUAGE_HINTS[typeof body.language === "string" ? body.language : ""] ||
-    TRANSCRIBE_LANGUAGE_HINTS["zh-Hant"];
+  const rawLang = typeof body.language === "string" ? body.language : "";
+  const langHint = Object.hasOwn(TRANSCRIBE_LANGUAGE_HINTS, rawLang)
+    ? TRANSCRIBE_LANGUAGE_HINTS[rawLang]
+    : TRANSCRIBE_LANGUAGE_HINTS["zh-Hant"];
 
   const promptText =
     `請將附帶語音準確轉寫成文字（用戶偏好語言參考：${langHint}）。` +
@@ -1462,7 +1557,7 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     });
 
     const result = await requestModel(model, payload, env.GEMINI_API_KEY, fetchImpl, deadlineAt, 16000);
-    if (result?.response?.ok) {
+    if (result?.response?.ok && result.data) {
       const blockReason = result.data?.promptFeedback?.blockReason;
       const candidate = result.data?.candidates?.[0];
       if (blockReason || BLOCKED_REASONS.has(candidate?.finishReason)) {
