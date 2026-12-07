@@ -34,6 +34,8 @@
       ".account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}" +
       "@media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}" +
       ".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}" +
+      ".account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}" +
+      "@keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}" +
       "@media(prefers-color-scheme:light){.account-reply pre{background:#e9eee6;color:#202820;border:1px solid #d4ddd1}.account-reply hr{border-top-color:#d4ddd1}}" +
       ".account-message{font-size:12px;line-height:1.45}" +
       "@media(prefers-color-scheme:dark){.account-message{color:#b8df9e}}" +
@@ -126,7 +128,7 @@
       ".nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}" +
       "@media(max-width:650px){.nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease .08s,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}.nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease 0s,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}.nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease}.nav-wrap .links>:nth-child(1){transition-delay:.10s}.nav-wrap .links>:nth-child(2){transition-delay:.08s}.nav-wrap .links>:nth-child(3){transition-delay:.06s}.nav-wrap .links>:nth-child(4){transition-delay:.04s}.nav-wrap .links>:nth-child(5){transition-delay:.02s}.nav-wrap .links>:nth-child(6){transition-delay:0s}.nav-wrap.open .links>*{opacity:1;transform:translateY(0);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}.nav-wrap.open .links>:nth-child(1){transition-delay:.04s}.nav-wrap.open .links>:nth-child(2){transition-delay:.08s}.nav-wrap.open .links>:nth-child(3){transition-delay:.12s}.nav-wrap.open .links>:nth-child(4){transition-delay:.16s}.nav-wrap.open .links>:nth-child(5){transition-delay:.20s}.nav-wrap.open .links>:nth-child(6){transition-delay:.24s}.nav-wrap .links #chatdog-language-control{margin-inline:0}}" +
       "@media(max-width:650px) and (prefers-color-scheme:dark){.nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}}" +
-      "@media(prefers-reduced-motion:reduce){#account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}}";
+      "@media(prefers-reduced-motion:reduce){#account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}.account-stream-cursor{animation:none!important;opacity:.6}}";
     document.head.append(style);
   }
 
@@ -2070,15 +2072,23 @@
     if (effectivePending) {
       threadSection.append(renderUserBubble(effectivePending.prompt, animate));
       if (showLoading) {
-        const thinking = document.createElement("span");
-        thinking.className = "account-thinking";
-        thinking.textContent = chatMode === "task" ? t("thinkingTask") : t("thinkingChat");
-        const dots = document.createElement("span");
-        dots.className = "account-thinking-dots";
-        dots.setAttribute("aria-hidden", "true");
-        dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
-        thinking.append(dots);
-        threadSection.append(renderAssistantBubble(thinking, animate));
+        let contentNode;
+        if (isViewingActiveSend() && activeSend.streamText) {
+          contentNode = renderStreamingReplyNode(activeSend.streamText);
+        } else {
+          const thinking = document.createElement("span");
+          thinking.className = "account-thinking";
+          thinking.textContent = chatMode === "task" ? t("thinkingTask") : t("thinkingChat");
+          const dots = document.createElement("span");
+          dots.className = "account-thinking-dots";
+          dots.setAttribute("aria-hidden", "true");
+          dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
+          thinking.append(dots);
+          contentNode = thinking;
+        }
+        const bubble = renderAssistantBubble(contentNode, animate);
+        bubble.dataset.streamingBubble = "true";
+        threadSection.append(bubble);
       } else if (effectivePending.failed) {
         const body = renderMarkdownReply(effectivePending.errorText || t("errGeneric"));
         const retryBtn = document.createElement("button");
@@ -2509,6 +2519,110 @@
     promptInput.style.height = Math.min(promptInput.scrollHeight, 110) + "px";
   }
 
+  function renderStreamingReplyNode(text) {
+    const body = renderMarkdownReply(text);
+    const cursor = document.createElement("span");
+    cursor.className = "account-stream-cursor";
+    cursor.setAttribute("aria-hidden", "true");
+    const lastEl = body.lastElementChild;
+    if (lastEl && ["P", "H3"].includes(lastEl.tagName)) {
+      lastEl.append(cursor);
+    } else if (lastEl && ["UL", "OL"].includes(lastEl.tagName) && lastEl.lastElementChild) {
+      lastEl.lastElementChild.append(cursor);
+    } else {
+      body.append(cursor);
+    }
+    return body;
+  }
+
+  async function sendChatStream(payload, signal, onDelta) {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      credentials: "same-origin",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream, application/json"
+      },
+      body: JSON.stringify({ ...payload, stream: true })
+    });
+
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const code = data?.error?.code || "request_failed";
+      const err = new Error(mapServerError(code, data?.error?.message));
+      err.code = code;
+      err.status = response.status;
+      if ((response.status === 401 || code === "not_signed_in") && currentUser) {
+        handleSessionExpired();
+      }
+      throw err;
+    }
+
+    if (contentType.includes("application/json") || !response.body) {
+      const data = await response.json().catch(() => ({}));
+      return { reply: data?.reply || "", model: data?.model || null, truncated: Boolean(data?.truncated) };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullReply = "";
+    let model = null;
+    let truncated = false;
+
+    const processFrames = flush => {
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = flush ? "" : blocks.pop() || "";
+      for (const block of blocks) {
+        const dataLines = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+        }
+        if (!dataLines.length) continue;
+        let ev;
+        try {
+          ev = JSON.parse(dataLines.join("\n"));
+        } catch {
+          continue;
+        }
+        if (ev?.type === "delta" && typeof ev.text === "string" && ev.text) {
+          fullReply += ev.text;
+          onDelta(fullReply);
+        } else if (ev?.type === "done") {
+          if (ev.model) model = ev.model;
+          if (ev.truncated) truncated = true;
+        } else if (ev?.type === "error") {
+          if (!fullReply.trim()) {
+            const code = ev.code || "upstream_error";
+            const err = new Error(mapServerError(code, ev.message));
+            err.code = code;
+            throw err;
+          }
+          truncated = true;
+        }
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+          processFrames(false);
+        }
+      }
+      buffer += decoder.decode();
+      processFrames(true);
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+
+    return { reply: fullReply, model, truncated };
+  }
+
   async function sendChatMessage(rawText, isRetry = false) {
     if (isSending || !currentUser || !promptInput) return;
     const text = String(rawText || "").trim();
@@ -2537,10 +2651,40 @@
       mode: requestMode,
       convId: targetConvId,
       isNew: isNewConv,
-      prompt: text
+      prompt: text,
+      streamText: ""
     };
     activeSend = sendJob;
     const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+    let streamRenderRaf = 0;
+
+    const cancelPendingStreamRender = () => {
+      if (streamRenderRaf) {
+        cancelAnimationFrame(streamRenderRaf);
+        streamRenderRaf = 0;
+      }
+    };
+
+    const flushStreamingBubble = () => {
+      streamRenderRaf = 0;
+      if (activeSend !== sendJob || !currentUser || !isViewingActiveSend() || !threadSection) return;
+      const bubble = q('[data-streaming-bubble="true"]', threadSection);
+      const nearBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight < 120;
+      if (bubble) {
+        const avatar = q(".account-assistant-avatar", bubble);
+        const contentNode = renderStreamingReplyNode(sendJob.streamText);
+        if (avatar) {
+          bubble.replaceChildren(avatar, contentNode);
+        } else {
+          bubble.replaceChildren(contentNode);
+        }
+        if (nearBottom) {
+          threadSection.scrollTop = threadSection.scrollHeight;
+        }
+      } else {
+        renderThread({ loading: true, animate: false });
+      }
+    };
 
     if (!isRetry) {
       promptInput.value = "";
@@ -2558,17 +2702,25 @@
 
     try {
       const payloadMessages = buildChatPayloadMessages(text, requestMode, baseConversation?.messages || []);
-      const answer = await apiRequest("/api/chat", {
-        method: "POST",
-        body: JSON.stringify({ mode: requestMode, messages: payloadMessages }),
-        signal: controller.signal
-      });
+      const answer = await sendChatStream(
+        { mode: requestMode, messages: payloadMessages },
+        controller.signal,
+        partialText => {
+          if (activeSend !== sendJob || !currentUser) return;
+          sendJob.streamText = partialText;
+          if (!streamRenderRaf && isViewingActiveSend()) {
+            streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
+          }
+        }
+      );
 
+      cancelPendingStreamRender();
       if (activeSend !== sendJob || !currentUser) return;
       if (typeof answer.reply !== "string" || !answer.reply.trim()) {
         throw new Error(t("errGeneric"));
       }
 
+      const streamedVisibly = Boolean(sendJob.streamText);
       const now = Date.now();
       const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];
       const updatedMessages = existingMessages.concat([
@@ -2607,7 +2759,7 @@
           messages: savedConversation.messages.slice()
         };
         pendingTurn = null;
-        renderThread({ animate: true });
+        renderThread({ animate: !streamedVisibly });
       }
       if (requestMode === chatMode) {
         renderHistoryList();
@@ -2635,6 +2787,7 @@
         if (chatStatus) chatStatus.textContent = t("errSaveWarning");
       }
     } catch (error) {
+      cancelPendingStreamRender();
       if (activeSend !== sendJob || !currentUser) return;
       const errorText =
         navigator.onLine === false
@@ -2651,6 +2804,7 @@
         if (chatStatus) chatStatus.textContent = t("retryStatus");
       }
     } finally {
+      cancelPendingStreamRender();
       clearTimeout(timer);
       const finishedCurrent = activeSend === sendJob;
       if (finishedCurrent) {

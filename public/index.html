@@ -324,6 +324,8 @@
   .account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}
   @media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}
   .account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}
+  .account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}
+  @keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}
   .account-message{font-size:12px;line-height:1.45}
   .account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}
   .account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#7c877c;line-height:1.5}
@@ -448,6 +450,7 @@
   }
   @media(prefers-reduced-motion:reduce){
     #account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}
+    .account-stream-cursor{animation:none!important;opacity:.6}
   }
 </style>
 </head>

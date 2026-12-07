@@ -1430,4 +1430,140 @@ test("Chat classifies Gemini 400 location restriction, invalid API key, and bad 
   assert.equal((await badPromptRes.json()).error.code, "gemini_bad_request");
 });
 
+test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-commit 503 failover, continuation & easter egg", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "StreamTester", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const parseSseEvents = async res => {
+    const raw = await res.text();
+    const events = [];
+    for (const block of raw.split(/\r?\n\r?\n/)) {
+      const dataLines = block
+        .split(/\r?\n/)
+        .filter(line => line.startsWith("data:"))
+        .map(line => line.slice(5).trimStart());
+      if (dataLines.length) events.push(JSON.parse(dataLines.join("\n")));
+    }
+    return events;
+  };
+
+  const makeSseResponse = frames => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        for (const frame of frames) {
+          ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+        }
+        ctrl.close();
+      }
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8" }
+    });
+  };
+
+  // 1) Easter egg streams immediately without upstream fetch
+  let eggCalls = 0;
+  const eggStreamRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, messages: [{ role: "user", content: "聽唔聽到個 announcement" }] }
+    }),
+    env,
+    async () => {
+      eggCalls += 1;
+      return new Response("unexpected", { status: 500 });
+    }
+  );
+  assert.equal(eggStreamRes.status, 200);
+  assert.match(eggStreamRes.headers.get("Content-Type") || "", /text\/event-stream/);
+  const eggEvents = await parseSseEvents(eggStreamRes);
+  assert.equal(eggCalls, 0);
+  assert.equal(eggEvents[0].type, "delta");
+  assert.equal(eggEvents[0].text, "喂!我聽唔到announcement 啊!");
+  assert.equal(eggEvents[1].type, "done");
+
+  // 2) Chat mode prefers gemini-3.5-flash-lite WITHOUT thinkingConfig (native MINIMAL) & strips part.thought
+  const chatCalls = [];
+  const fastChatFetch = async (url, init) => {
+    chatCalls.push({ url, body: JSON.parse(init.body) });
+    return makeSseResponse([
+      { candidates: [{ content: { parts: [{ text: "secret thought", thought: true }] } }] },
+      { candidates: [{ content: { parts: [{ text: "你好，" }] } }] },
+      { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "即刻答你！" }] } }] }
+    ]);
+  };
+  const chatStreamRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, messages: [{ role: "user", content: "Hello" }] }
+    }),
+    env,
+    fastChatFetch
+  );
+  assert.equal(chatStreamRes.status, 200);
+  assert.equal(chatCalls.length, 1);
+  assert.ok(chatCalls[0].url.includes("/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"));
+  assert.equal(chatCalls[0].body.generationConfig.thinkingConfig, undefined);
+  const chatEvents = await parseSseEvents(chatStreamRes);
+  const chatText = chatEvents
+    .filter(e => e.type === "delta")
+    .map(e => e.text)
+    .join("");
+  assert.equal(chatText, "你好，即刻答你！");
+  assert.equal(chatText.includes("secret thought"), false);
+  const chatDone = chatEvents.find(e => e.type === "done");
+  assert.equal(chatDone?.model, "gemini-3.5-flash-lite");
+
+  // 3) Task mode tries gemini-3.8-flash (thinkingLevel: low), fails over on 503 to gemini-3.6-flash, and streams MAX_TOKENS continuation
+  const taskUrls = [];
+  let task36Calls = 0;
+  const taskFailoverFetch = async (url, init) => {
+    taskUrls.push({ url, config: JSON.parse(init.body).generationConfig });
+    if (url.includes("/models/gemini-3.8-flash:streamGenerateContent")) {
+      return new Response("overloaded", { status: 503 });
+    }
+    if (url.includes("/models/gemini-3.6-flash:streamGenerateContent")) {
+      task36Calls += 1;
+      if (task36Calls === 1) {
+        return makeSseResponse([
+          { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "第一步：" }] } }] }
+        ]);
+      }
+      return makeSseResponse([
+        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "完成！" }] } }] }
+      ]);
+    }
+    return new Response("unexpected", { status: 500 });
+  };
+
+  const taskStreamRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "task", stream: true, messages: [{ role: "user", content: "幫我拆解計劃" }] }
+    }),
+    env,
+    taskFailoverFetch
+  );
+  assert.equal(taskStreamRes.status, 200);
+  assert.equal(taskUrls[0].config.thinkingConfig?.thinkingLevel, "low");
+  const taskEvents = await parseSseEvents(taskStreamRes);
+  const taskText = taskEvents
+    .filter(e => e.type === "delta")
+    .map(e => e.text)
+    .join("");
+  assert.equal(taskText, "第一步：完成！");
+  assert.equal(taskEvents.find(e => e.type === "done")?.model, "gemini-3.6-flash");
+});
+
+
 
