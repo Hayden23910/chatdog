@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f8f3" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0b0f0b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f5f8fd" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#050712" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" type="image/jpeg" href="avatar.jpg">
   <style>
@@ -766,6 +766,257 @@
     .scifi-hud-bar{background:rgba(0,0,0,.08)}
   }
 </style>
+<style id="chatdog-landing-v2">
+  /* 2026 Next-Gen Sci-Fi Landing & Sign-In Portal Redesign (Dark + Light) */
+  body{background:#04060f;color:#eef2ff;overflow-x:clip}
+  .announcement{position:relative;height:38px;background:linear-gradient(90deg,#060b1d 0%,#121d42 38%,#0a2a36 68%,#060b1d 100%);border-bottom:1px solid rgba(129,140,248,.22);color:#e2e8f0;font-size:12px;letter-spacing:.01em}
+  .announcement .pip{box-shadow:0 0 10px rgba(217,241,108,.85);animation:chatdog-pip-glow 2.4s ease-in-out infinite}
+  @keyframes chatdog-pip-glow{0%,100%{transform:scale(1);opacity:.85}50%{transform:scale(1.25);opacity:1}}
+  .announcement a{color:#d9f16c;margin-left:8px;padding:2px 9px;border-radius:999px;background:rgba(217,241,108,.12);border:1px solid rgba(217,241,108,.28);transition:background .18s ease,border-color .18s ease}
+  .announcement a:hover{background:rgba(217,241,108,.22);border-color:rgba(217,241,108,.5)}
+  .nav-wrap{position:sticky;top:0;z-index:45;background:rgba(5,8,18,.74);backdrop-filter:blur(20px) saturate(145%);-webkit-backdrop-filter:blur(20px) saturate(145%);border-bottom:1px solid rgba(148,163,184,.14)}
+  .nav{height:72px}
+  .brand{font-weight:700;letter-spacing:-.05em;color:#f8fafc}
+  .brand .mark{box-shadow:0 0 0 1px rgba(217,241,108,.45),0 0 18px rgba(217,241,108,.25)}
+  .links{gap:22px;align-items:center;color:#9aa7c2}
+  .links a{padding:7px 10px;border-radius:999px;transition:color .18s ease,background .18s ease}
+  .links a:hover{color:#ffffff;background:rgba(129,140,248,.12)}
+  .links a[data-account-mode="signin"]{padding:8px 15px;border:1px solid rgba(148,163,184,.28);background:rgba(255,255,255,.04);color:#eef2ff;font-weight:600}
+  .links a[data-account-mode="signin"]:hover{border-color:rgba(129,140,248,.62);background:rgba(99,102,241,.18);color:#fff}
+  #chatdog-language-control select{border-radius:999px;padding:6px 12px;border-color:rgba(148,163,184,.24);background:rgba(255,255,255,.05);color:#e2e8f0}
+  .nav-cta{padding:10px 18px;border-radius:999px;border:1px solid rgba(217,241,108,.45);background:linear-gradient(135deg,#d9f16c 0%,#6ee7b7 100%);color:#07130d;font-weight:700;box-shadow:0 8px 24px rgba(110,231,183,.22);transition:transform .18s ease,box-shadow .18s ease,filter .18s ease}
+  .nav-cta:hover{transform:translateY(-1.5px);box-shadow:0 12px 30px rgba(110,231,183,.34);filter:brightness(1.04)}
+  #top{position:relative;background:radial-gradient(ellipse 75% 48% at 18% 8%,rgba(79,70,229,.22) 0%,transparent 65%),radial-gradient(ellipse 68% 44% at 86% 12%,rgba(14,165,233,.18) 0%,transparent 62%),radial-gradient(ellipse 70% 42% at 50% 28%,rgba(168,85,247,.12) 0%,transparent 68%),#04060f}
+  .hero{min-height:660px;padding-top:34px;padding-bottom:76px;gap:28px}
+  .hero::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(148,163,184,.16) 1px,transparent 1px);background-size:28px 28px;mask-image:radial-gradient(ellipse 75% 70% at 50% 42%,rgba(0,0,0,.65) 0%,transparent 78%);-webkit-mask-image:radial-gradient(ellipse 75% 70% at 50% 42%,rgba(0,0,0,.65) 0%,transparent 78%)}
+  .eyebrow{display:inline-flex;align-items:center;gap:9px;padding:5px 12px;border-radius:999px;background:rgba(99,102,241,.12);border:1px solid rgba(129,140,248,.28);color:#c7d2fe;letter-spacing:.12em}
+  .eyebrow:before{width:7px;height:7px;border-radius:50%;background:linear-gradient(135deg,#d9f16c,#38bdf8);box-shadow:0 0 10px rgba(56,189,248,.75)}
+  .hero h1{color:#f8fafc;text-shadow:0 10px 42px rgba(79,70,229,.22)}
+  .hero h1 .serif{background:linear-gradient(125deg,#d9f16c 0%,#6ee7b7 52%,#7dd3fc 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero-copy>p{color:#9fb0cc;font-size:17px}
+  .hero-tiers{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+  .hero-tier-pill{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;background:rgba(15,23,42,.72);border:1px solid rgba(148,163,184,.2);color:#e2e8f0;font:600 11px/1.2 var(--mono);letter-spacing:.03em;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .hero-tier-pill i{width:7px;height:7px;border-radius:50%;display:block}
+  .hero-tier-pill--lite{border-color:rgba(217,241,108,.3);background:rgba(24,34,18,.68);color:#ecfccb}
+  .hero-tier-pill--lite i{background:#d9f16c;box-shadow:0 0 8px rgba(217,241,108,.8)}
+  .hero-tier-pill--pro{border-color:rgba(192,132,252,.32);background:rgba(28,20,44,.68);color:#f3e8ff}
+  .hero-tier-pill--pro i{background:#c084fc;box-shadow:0 0 8px rgba(192,132,252,.8)}
+  .hero-tier-pill--ultra{border-color:rgba(251,146,60,.36);background:rgba(40,22,22,.68);color:#ffedd5}
+  .hero-tier-pill--ultra i{background:#fb923c;box-shadow:0 0 8px rgba(251,146,60,.85)}
+  .button{padding:14px 22px;border-radius:999px;font-size:13px;font-weight:700;letter-spacing:.01em;transition:transform .2s ease,box-shadow .2s ease,filter .2s ease}
+  .button.dark{background:linear-gradient(135deg,#6366f1 0%,#3b82f6 52%,#10b981 100%);color:#ffffff;box-shadow:0 12px 32px rgba(99,102,241,.36),inset 0 1px 0 rgba(255,255,255,.28)}
+  .button.dark:hover{transform:translateY(-2px);box-shadow:0 16px 38px rgba(99,102,241,.5);filter:brightness(1.06)}
+  .button.light{background:linear-gradient(135deg,#d9f16c 0%,#6ee7b7 100%);color:#07130d;box-shadow:0 12px 32px rgba(110,231,183,.3)}
+  .button.light:hover{transform:translateY(-2px);box-shadow:0 16px 38px rgba(110,231,183,.45)}
+  .text-link{font-size:13px;color:#cbd5e1;border-bottom:1px solid rgba(148,163,184,.45);padding-bottom:4px;transition:color .18s ease,border-color .18s ease}
+  .text-link:hover{color:#ffffff;border-color:#7dd3fc}
+  .hero-foot{color:#8fa0bd;margin-top:38px}
+  .faces i{border-color:#04060f}
+  .art{height:552px;border-radius:30px;border:1px solid rgba(129,140,248,.24);background:radial-gradient(ellipse at 50% 42%,rgba(79,70,229,.28) 0%,rgba(14,165,233,.12) 38%,rgba(6,10,22,.88) 76%);box-shadow:0 28px 80px rgba(0,0,0,.62),inset 0 1px 0 rgba(255,255,255,.12)}
+  .orbit{border:1px solid rgba(129,140,248,.26);border-top-color:rgba(56,189,248,.65);border-right-color:rgba(217,241,108,.45);animation:chatdog-landing-spin 36s linear infinite}
+  .orbit.inner{border-color:rgba(192,132,252,.24);border-bottom-color:rgba(52,211,153,.55);animation:chatdog-landing-spin 24s linear infinite reverse}
+  @keyframes chatdog-landing-spin{to{transform:rotate(360deg)}}
+  .sun{background:radial-gradient(circle,rgba(217,241,108,.38) 0%,rgba(56,189,248,.22) 52%,transparent 76%);filter:blur(14px)}
+  .hero-character{top:26px;height:444px;border-radius:22px;border:1px solid rgba(255,255,255,.22);box-shadow:0 24px 64px rgba(0,0,0,.65),0 0 36px rgba(99,102,241,.28)}
+  .note{z-index:4;padding:12px 15px;border-radius:16px;background:rgba(12,18,34,.82);border:1px solid rgba(129,140,248,.28);color:#cbd5e1;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 16px 38px rgba(0,0,0,.48)}
+  .note b{color:#f8fafc}
+  .note i{border-radius:10px;background:rgba(217,241,108,.18);color:#d9f16c;border:1px solid rgba(217,241,108,.3)}
+  .note.right i{background:rgba(192,132,252,.18);color:#e9d5ff;border:1px solid rgba(192,132,252,.32)}
+  .art-cap{bottom:18px;z-index:4;padding:6px 13px;border-radius:999px;background:rgba(8,12,24,.76);border:1px solid rgba(148,163,184,.22);color:#cbd5e1;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .hero-bottom{color:#7c8ca8}
+  .scroll{background:linear-gradient(90deg,#6366f1,#34d399)}
+  /* Product / Demo Workspace Preview */
+  .product{background:linear-gradient(180deg,#050814 0%,#080d1e 100%);border-top:1px solid rgba(148,163,184,.12)}
+  .section-title,.about-title{color:#f8fafc}
+  .section-title .serif,.about-title .serif,.cta h2 .serif,.principles-head .serif{background:linear-gradient(125deg,#a5b4fc 0%,#7dd3fc 52%,#6ee7b7 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .section-head>p,.about-copy>p{color:#9aaac6}
+  .demo{border-radius:22px;background:radial-gradient(ellipse at 52% 106%,rgba(37,99,235,.22) 0%,rgba(12,18,36,.95) 42%,#070a14 100%);border:1px solid rgba(129,140,248,.24);box-shadow:0 32px 96px rgba(0,0,0,.68),0 0 42px rgba(79,70,229,.12)}
+  .sidebar{background:rgba(7,10,19,.85);border-right:1px solid rgba(148,163,184,.14)}
+  .side-link{border-radius:10px;color:#9aa7c2}
+  .side-link.active{background:rgba(99,102,241,.2);color:#eef2ff;border:1px solid rgba(129,140,248,.28)}
+  .chat-top{border-bottom:1px solid rgba(148,163,184,.14);color:#eef2ff}
+  .online{background:#34d399;box-shadow:0 0 10px rgba(52,211,153,.8)}
+  .preview{border-radius:999px;background:rgba(99,102,241,.18);border:1px solid rgba(129,140,248,.3);color:#c7d2fe}
+  .welcome-icon{border-radius:16px;background:rgba(99,102,241,.16);border:1px solid rgba(129,140,248,.28)}
+  .welcome h3{color:#f8fafc}
+  .welcome p,.welcome small{color:#94a3b8}
+  .prompt-card{border-radius:14px;background:rgba(15,23,42,.72);border:1px solid rgba(148,163,184,.18);color:#e2e8f0;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .prompt-card:hover{border-color:rgba(129,140,248,.58);background:rgba(30,41,72,.82);box-shadow:0 10px 26px rgba(0,0,0,.35)}
+  .prompt-card small{color:#94a3b8}
+  .reply{padding:12px 14px;border-radius:16px;background:rgba(15,23,42,.56);border:1px solid rgba(148,163,184,.14)}
+  .reply-label{color:#818cf8}
+  .reply-text{color:#dbe4f3}
+  .composer{border-radius:18px;background:rgba(15,20,34,.88);border:1px solid rgba(129,140,248,.26);padding:12px 14px 10px}
+  .composer:focus-within{border-color:rgba(129,140,248,.65);box-shadow:0 0 0 3px rgba(99,102,241,.2)}
+  .composer textarea{color:#f8fafc}
+  .send{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#d9f16c,#6ee7b7);color:#08120c;font-weight:800}
+  .caption{color:#8fa0bd}
+  /* Principles Bento Cards */
+  .principles{background:#04060f;border-top:1px solid rgba(148,163,184,.1)}
+  .principles-head>p{color:#f1f5f9}
+  .grid{gap:18px}
+  .card{border-radius:22px;padding:26px;border:1px solid rgba(148,163,184,.16);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}
+  .card:hover{transform:translateY(-4px);box-shadow:0 20px 46px rgba(0,0,0,.45)}
+  .card.yellow{background:linear-gradient(155deg,rgba(44,46,20,.72),rgba(14,18,24,.92));border-color:rgba(217,241,108,.24)}
+  .card.yellow:hover{border-color:rgba(217,241,108,.5)}
+  .card.blue{background:linear-gradient(155deg,rgba(18,38,58,.76),rgba(11,16,30,.92));border-color:rgba(56,189,248,.26)}
+  .card.blue:hover{border-color:rgba(56,189,248,.52)}
+  .card.pink{background:linear-gradient(155deg,rgba(48,22,42,.74),rgba(14,14,28,.92));border-color:rgba(192,132,252,.28)}
+  .card.pink:hover{border-color:rgba(192,132,252,.54)}
+  .number{color:#94a3b8}
+  .card h3{color:#f8fafc}
+  .card>p{color:#b6c2d6}
+  /* About & CTA & Footer */
+  .about{background:linear-gradient(180deg,#050814 0%,#060b18 100%);border-top:1px solid rgba(148,163,184,.1)}
+  .about-art{border-radius:26px;border:1px solid rgba(129,140,248,.22);background:radial-gradient(ellipse at center,rgba(79,70,229,.22) 0%,rgba(10,16,32,.9) 72%)}
+  .about-ring{border-color:rgba(129,140,248,.28);animation:chatdog-landing-spin 40s linear infinite}
+  .about-ring.inner{border-color:rgba(52,211,153,.28);animation:chatdog-landing-spin 28s linear infinite reverse}
+  .sticker{background:rgba(15,23,42,.88);border:1px solid rgba(217,241,108,.35);color:#ecfccb;box-shadow:0 12px 30px rgba(0,0,0,.4)}
+  .cta{background:radial-gradient(ellipse 80% 90% at 50% 100%,rgba(16,185,129,.22) 0%,rgba(79,70,229,.22) 45%,#050916 88%);border-top:1px solid rgba(129,140,248,.2);color:#f8fafc}
+  .cta-orbit{border-color:rgba(129,140,248,.2)}
+  .cta-orbit.right{border-color:rgba(52,211,153,.2)}
+  .footer{background:#03050c;border-top:1px solid rgba(148,163,184,.12);color:#94a3b8}
+  /* Redesigned 2026 Sci-Fi Sign-In / Create Account Portal */
+  .account-overlay{background:radial-gradient(ellipse at 50% 20%,rgba(30,41,92,.46) 0%,rgba(3,6,15,.88) 72%);backdrop-filter:blur(22px) saturate(140%);-webkit-backdrop-filter:blur(22px) saturate(140%);padding:20px}
+  .account-card{width:min(920px,100%);min-height:540px;border-radius:26px;border:1px solid rgba(129,140,248,.28);background:#0b0f1d;color:#eef2ff;box-shadow:0 36px 110px rgba(0,0,0,.78),0 0 64px rgba(79,70,229,.18);animation:chatdog-modal-enter .34s cubic-bezier(.16,1,.3,1)}
+  @keyframes chatdog-modal-enter{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+  .account-side{position:relative;overflow:hidden;padding:38px 34px;background:radial-gradient(ellipse at 18% 15%,rgba(79,70,229,.42) 0%,transparent 58%),radial-gradient(ellipse at 86% 85%,rgba(16,185,129,.32) 0%,transparent 56%),linear-gradient(160deg,#0a1026 0%,#061822 100%);border-right:1px solid rgba(148,163,184,.16)}
+  .account-side::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(to right,rgba(129,140,248,.07) 1px,transparent 1px),linear-gradient(to bottom,rgba(52,211,153,.07) 1px,transparent 1px);background-size:32px 32px;mask-image:radial-gradient(circle at 30% 35%,rgba(0,0,0,.85),transparent 82%);-webkit-mask-image:radial-gradient(circle at 30% 35%,rgba(0,0,0,.85),transparent 82%)}
+  .account-side::after{content:"";position:absolute;width:320px;height:320px;right:-110px;bottom:-110px;border-radius:50%;border:1px dashed rgba(56,189,248,.26);border-top-color:rgba(217,241,108,.48);pointer-events:none;animation:chatdog-landing-spin 38s linear infinite}
+  .account-side>*{position:relative;z-index:1}
+  .account-side .mark{width:56px;height:56px;box-shadow:0 0 0 2px rgba(217,241,108,.45),0 0 30px rgba(217,241,108,.3)}
+  .account-side h2{font-size:clamp(32px,3.6vw,44px);line-height:1.06;letter-spacing:-.05em;color:#f8fafc;margin:28px 0 14px}
+  .account-side h2 em{background:linear-gradient(125deg,#d9f16c 0%,#6ee7b7 60%,#7dd3fc 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .account-side p{font-size:13.5px;color:#b8c7df;line-height:1.68;max-width:290px}
+  .account-side small{display:inline-flex;align-items:center;gap:8px;width:max-content;padding:6px 12px;border-radius:999px;background:rgba(15,23,42,.66);border:1px solid rgba(52,211,153,.3);color:#a7f3d0;font:600 10px/1.2 var(--mono);letter-spacing:.08em}
+  .account-side small::before{content:"";width:6px;height:6px;border-radius:50%;background:#34d399;box-shadow:0 0 8px rgba(52,211,153,.9)}
+  .account-panel{padding:36px clamp(26px,4.5vw,52px);background:linear-gradient(180deg,#0d1222 0%,#090d1a 100%);color:#eef2ff}
+  .account-close{width:34px;height:34px;border-radius:50%;right:18px;top:16px;display:grid;place-items:center;background:rgba(255,255,255,.05);border:1px solid rgba(148,163,184,.2);color:#94a3b8;font-size:20px;line-height:1;transition:background .16s ease,color .16s ease,border-color .16s ease}
+  .account-close:hover{background:rgba(255,255,255,.12);border-color:rgba(129,140,248,.45);color:#ffffff}
+  .account-tag{font:700 10px/1.2 var(--mono);letter-spacing:.16em;color:#818cf8}
+  .account-panel h3{font-size:30px;letter-spacing:-.04em;color:#f8fafc;margin:10px 0 6px}
+  .account-intro{font-size:13.5px;color:#94a3b8;margin:0 0 20px}
+  .account-tabs{padding:4px;border-radius:14px;background:rgba(15,23,42,.88);border:1px solid rgba(148,163,184,.16);margin:0 0 18px}
+  .account-tab{border-radius:10px;padding:9px 8px;font-size:13px;font-weight:600;color:#94a3b8;transition:background .18s ease,color .18s ease,box-shadow .18s ease}
+  .account-tab[aria-selected="true"]{background:linear-gradient(135deg,rgba(99,102,241,.36),rgba(14,165,233,.28));color:#ffffff;box-shadow:0 4px 16px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.18)}
+  .account-form{gap:13px}
+  .account-field label{font-size:12px;font-weight:600;color:#cbd5e1}
+  .account-field input{height:46px;padding:0 14px;border-radius:12px;background:rgba(15,23,42,.72);border:1px solid rgba(148,163,184,.22);color:#f8fafc;font-size:14px;transition:border-color .18s ease,box-shadow .18s ease,background .18s ease}
+  .account-field input::placeholder{color:#64748b}
+  .account-field input:focus{border-color:#818cf8;background:rgba(15,23,42,.95);box-shadow:0 0 0 3px rgba(99,102,241,.25)}
+  .account-password input{padding-right:68px}
+  .account-show{right:9px;padding:5px 9px;border-radius:8px;background:rgba(255,255,255,.06);color:#cbd5e1;font-size:11px;font-weight:600;transition:background .16s ease,color .16s ease}
+  .account-show:hover{background:rgba(129,140,248,.22);color:#ffffff}
+  .account-submit{height:48px;margin-top:4px;border-radius:13px;background:linear-gradient(135deg,#d9f16c 0%,#5eead4 100%);color:#07130d;font-size:14px;font-weight:800;letter-spacing:.02em;box-shadow:0 10px 28px rgba(94,234,212,.24);transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+  .account-submit:hover:not(:disabled){background:linear-gradient(135deg,#e4f88a 0%,#6ee7b7 100%);transform:translateY(-1px);box-shadow:0 14px 34px rgba(94,234,212,.36);filter:brightness(1.03)}
+  .account-forgot-btn{color:#94a3b8;font-size:12.5px;text-decoration:none;border-bottom:1px dashed rgba(148,163,184,.4);border-radius:0;padding:3px 2px;margin-top:10px}
+  .account-forgot-btn:hover{color:#e2e8f0;border-bottom-color:#7dd3fc}
+  .account-message{font-size:12.5px;color:#a7f3d0}
+  .account-note{margin:14px 0 0;padding:11px 13px;border-radius:12px;background:rgba(15,23,42,.66);border:1px solid rgba(148,163,184,.16);color:#94a3b8;font-size:11.5px;line-height:1.55}
+  @media(max-width:660px){
+    .art{height:432px}
+    .hero-character{top:14px;height:348px}
+    .art-cap{bottom:14px}
+    .account-overlay{padding:12px}
+    .account-card{border-radius:22px}
+    .account-side{padding:22px 20px;min-height:142px;border-right:0;border-bottom:1px solid rgba(148,163,184,.16)}
+    .account-panel{padding:24px 20px 22px}
+    .nav-wrap.open .links{background:rgba(6,10,22,.96);border-color:rgba(129,140,248,.22);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+    .menu i{background:#eef2ff}
+  }
+  @media(prefers-color-scheme:light){
+    body{background:#f5f8fd;color:#111827}
+    .announcement{background:linear-gradient(90deg,#111827 0%,#1e1b4b 45%,#0f3b3a 100%);border-bottom-color:rgba(99,102,241,.2)}
+    .nav-wrap{background:rgba(247,250,255,.82);border-bottom-color:rgba(99,102,241,.14)}
+    .brand{color:#0f172a}
+    .links{color:#475569}
+    .links a:hover{color:#0f172a;background:rgba(99,102,241,.08)}
+    .links a[data-account-mode="signin"]{border-color:rgba(99,102,241,.24);background:#ffffff;color:#1e293b}
+    .links a[data-account-mode="signin"]:hover{border-color:#6366f1;background:#eef2ff;color:#1e1b4b}
+    #chatdog-language-control select{border-color:rgba(99,102,241,.22);background:#ffffff;color:#1e293b}
+    .nav-cta{background:linear-gradient(135deg,#1e1b4b 0%,#2563eb 55%,#0d9488 100%);border-color:transparent;color:#ffffff;box-shadow:0 8px 22px rgba(37,99,235,.22)}
+    #top{background:radial-gradient(ellipse 75% 48% at 18% 8%,rgba(99,102,241,.12) 0%,transparent 64%),radial-gradient(ellipse 68% 44% at 86% 12%,rgba(14,165,233,.12) 0%,transparent 62%),#f5f8fd}
+    .hero::before{background-image:radial-gradient(rgba(79,70,229,.14) 1px,transparent 1px)}
+    .eyebrow{background:#eef2ff;border-color:#c7d2fe;color:#4338ca}
+    .hero h1{color:#0f172a;text-shadow:none}
+    .hero h1 .serif{background:linear-gradient(125deg,#4f46e5 0%,#0284c7 55%,#0d9488 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+    .hero-copy>p{color:#475569}
+    .hero-tier-pill{background:rgba(255,255,255,.86);color:#1e293b}
+    .hero-tier-pill--lite{border-color:#bfd692;background:#f4fae6;color:#365314}
+    .hero-tier-pill--lite i{background:#65a30d;box-shadow:none}
+    .hero-tier-pill--pro{border-color:#d4bdfb;background:#f5f0ff;color:#5b21b6}
+    .hero-tier-pill--pro i{background:#7c3aed;box-shadow:none}
+    .hero-tier-pill--ultra{border-color:#fdba74;background:#fff7ed;color:#9a3412}
+    .hero-tier-pill--ultra i{background:#ea580c;box-shadow:none}
+    .text-link{color:#334155;border-color:#94a3b8}
+    .text-link:hover{color:#0f172a;border-color:#4f46e5}
+    .hero-foot,.hero-bottom,.caption{color:#64748b}
+    .faces i{border-color:#f5f8fd}
+    .art{border-color:rgba(99,102,241,.2);background:radial-gradient(ellipse at 50% 42%,rgba(199,210,254,.55) 0%,rgba(224,242,254,.4) 44%,rgba(255,255,255,.88) 78%);box-shadow:0 24px 66px rgba(30,41,82,.12)}
+    .orbit{border-color:rgba(79,70,229,.22);border-top-color:rgba(14,165,233,.55);border-right-color:rgba(13,148,136,.4)}
+    .orbit.inner{border-color:rgba(124,58,237,.18);border-bottom-color:rgba(13,148,136,.45)}
+    .hero-character{border-color:rgba(255,255,255,.9);box-shadow:0 20px 52px rgba(30,41,82,.2)}
+    .note{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.2);color:#475569;box-shadow:0 12px 32px rgba(30,41,82,.1)}
+    .note b{color:#0f172a}
+    .note i{background:#eef7d8;color:#4d7c0f;border-color:#cfe2a4}
+    .note.right i{background:#f3e8ff;color:#6d28d9;border-color:#ddd6fe}
+    .art-cap{background:rgba(255,255,255,.86);border-color:rgba(99,102,241,.18);color:#334155}
+    .product{background:linear-gradient(180deg,#ffffff 0%,#f5f8fd 100%);border-top-color:#e2e8f0}
+    .section-title,.about-title,.principles-head>p,.card h3,.welcome h3{color:#0f172a}
+    .section-title .serif,.about-title .serif,.principles-head .serif{background:linear-gradient(125deg,#4f46e5 0%,#0284c7 52%,#0d9488 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+    .section-head>p,.about-copy>p,.card>p,.welcome p,.welcome small{color:#475569}
+    .demo{background:radial-gradient(ellipse at 52% 106%,rgba(199,210,254,.4) 0%,rgba(248,250,252,.96) 45%,#ffffff 100%);border-color:#dbe4f3;box-shadow:0 24px 70px rgba(30,41,82,.1)}
+    .sidebar{background:#f1f5fb;border-right-color:#e2e8f0}
+    .side-link{color:#475569}
+    .side-link.active{background:#e0e7ff;color:#1e1b4b;border-color:#c7d2fe}
+    .chat-top{border-bottom-color:#e2e8f0;color:#0f172a}
+    .preview{background:#eef2ff;border-color:#c7d2fe;color:#4338ca}
+    .welcome-icon{background:#eef2ff;border-color:#c7d2fe}
+    .prompt-card{background:#ffffff;border-color:#e2e8f0;color:#0f172a}
+    .prompt-card:hover{border-color:#818cf8;background:#f8faff;box-shadow:0 10px 24px rgba(30,41,82,.08)}
+    .prompt-card small{color:#64748b}
+    .reply{background:#f8fafc;border-color:#e2e8f0}
+    .reply-label{color:#4f46e5}
+    .reply-text{color:#334155}
+    .composer{background:#ffffff;border-color:#cbd5e1}
+    .composer:focus-within{border-color:#4f46e5}
+    .composer textarea{color:#0f172a}
+    .send{background:linear-gradient(135deg,#1e1b4b,#2563eb);color:#ffffff}
+    .principles{background:#f3f6fc;border-top-color:#e2e8f0}
+    .card.yellow{background:linear-gradient(155deg,#fafce8,#ffffff);border-color:#d7e5a9}
+    .card.blue{background:linear-gradient(155deg,#eef6ff,#ffffff);border-color:#bfdbfe}
+    .card.pink{background:linear-gradient(155deg,#f6f0ff,#ffffff);border-color:#ddd6fe}
+    .about{background:#ffffff;border-top-color:#e2e8f0}
+    .about-art{background:radial-gradient(ellipse at center,#e0e7ff 0%,#f5f8fd 74%);border-color:#dbe4f3}
+    .sticker{background:#ffffff;border-color:#c7d2fe;color:#312e81;box-shadow:0 10px 26px rgba(30,41,82,.1)}
+    .footer{background:#f8fafd;border-top-color:#e2e8f0;color:#64748b}
+    .account-overlay{background:radial-gradient(ellipse at 50% 20%,rgba(99,102,241,.22) 0%,rgba(15,23,42,.56) 72%)}
+    .account-card{background:#ffffff;border-color:rgba(99,102,241,.24);color:#0f172a;box-shadow:0 32px 96px rgba(15,23,42,.28)}
+    .account-panel{background:linear-gradient(180deg,#ffffff 0%,#f8faff 100%);color:#0f172a}
+    .account-close{background:#f1f5f9;border-color:#e2e8f0;color:#475569}
+    .account-close:hover{background:#e2e8f0;color:#0f172a}
+    .account-tag{color:#4f46e5}
+    .account-panel h3{color:#0f172a}
+    .account-intro,.account-note,.account-forgot-btn{color:#475569}
+    .account-tabs{background:#eef2f9;border-color:#dbe4f3}
+    .account-tab{color:#475569}
+    .account-tab[aria-selected="true"]{background:#ffffff;color:#0f172a;box-shadow:0 2px 10px rgba(15,23,42,.08)}
+    .account-field label{color:#334155}
+    .account-field input{background:#ffffff;border-color:#cbd5e1;color:#0f172a}
+    .account-field input:focus{border-color:#4f46e5;background:#ffffff;box-shadow:0 0 0 3px rgba(99,102,241,.18)}
+    .account-show{background:#f1f5f9;color:#334155}
+    .account-show:hover{background:#e0e7ff;color:#1e1b4b}
+    .account-submit{background:linear-gradient(135deg,#1e1b4b 0%,#2563eb 55%,#0d9488 100%);color:#ffffff;box-shadow:0 10px 26px rgba(37,99,235,.24)}
+    .account-submit:hover:not(:disabled){background:linear-gradient(135deg,#312e81 0%,#1d4ed8 55%,#0f766e 100%)}
+    .account-message{color:#0f766e}
+    .account-note{background:#f1f5fb;border-color:#dbe4f3}
+    .menu i{background:#0f172a}
+    @media(max-width:660px){.nav-wrap.open .links{background:rgba(247,250,255,.97);border-color:#dbe4f3}}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .announcement .pip,.orbit,.orbit.inner,.about-ring,.about-ring.inner,.account-side::after,.account-card{animation:none!important}
+  }
+</style>
 </head>
 <body>
   <div class="announcement"><span class="pip"></span> A new kind of AI is taking shape <a href="#about">Meet the idea ↗</a></div>
@@ -776,7 +1027,7 @@
   </nav></header>
   <main id="top">
     <section class="hero page">
-      <div class="hero-copy"><div class="eyebrow">HUMAN IDEAS, MEET VC</div><h1>Big Vincent<br><span class="serif">Good</span><span class="hero-dog-word"> DOG</span></h1><p>Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.</p><div class="actions"><a class="button dark" href="#try">Meet your new sidekick <span>↗</span></a><a class="text-link" href="#principles">See what we believe</a></div><div class="hero-foot"><span class="faces" aria-hidden="true"><i>✳</i><i>◒</i><i>♡</i></span><span>Made for curious minds</span><span class="divider"></span><span class="mono">01 / 03</span></div></div>
+      <div class="hero-copy"><div class="eyebrow">HUMAN IDEAS, MEET VC</div><h1>Big Vincent<br><span class="serif">Good</span><span class="hero-dog-word"> DOG</span></h1><p>Meet ChatDOG — an AI companion built to help you think things through, make something new, and keep moving.</p><div class="hero-tiers" aria-label="DOG AI models"><span class="hero-tier-pill hero-tier-pill--lite"><i></i>DOG Lite</span><span class="hero-tier-pill hero-tier-pill--pro"><i></i>DOG Pro</span><span class="hero-tier-pill hero-tier-pill--ultra"><i></i>DOG Ultra</span></div><div class="actions"><a class="button dark" href="#try">Meet your new sidekick <span>↗</span></a><a class="text-link" href="#principles">See what we believe</a></div><div class="hero-foot"><span class="faces" aria-hidden="true"><i>✳</i><i>◒</i><i>♡</i></span><span>Made for curious minds</span><span class="divider"></span><span class="mono">01 / 03</span></div></div>
       <div class="art" role="img" aria-label="ChatDOG hero photo gently floating">
         <div class="orbit"></div><div class="orbit inner"></div><div class="sun"></div><div class="spark one">✳</div><div class="spark two">✦</div>
         <div class="note left"><i>✳</i><span>What if<br><b>we tried?</b></span></div><div class="note right"><i>⌁</i><span>Thinking<br><b>with you</b></span></div>
@@ -846,6 +1097,6 @@
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.0.14" defer></script>
+  <script src="/app.js?v=2.0.15" defer></script>
 </body>
 </html>

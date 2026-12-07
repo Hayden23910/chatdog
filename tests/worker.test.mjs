@@ -2803,6 +2803,8 @@ test("Task mode is strictly locked to DOG Ultra (high/xhigh) on both backend and
   assert.ok(PUBLIC_INDEX_HTML.includes('.account-workspace[data-mode="task"] #account-effort-bar'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-hud"'));
   assert.ok(PUBLIC_INDEX_HTML.includes("chatdog-aaa-hud"));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="chatdog-landing-v2"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes("hero-tiers"));
   assert.ok(PUBLIC_APP_JS.includes("function getEffectiveEffort("));
   assert.ok(PUBLIC_APP_JS.includes("effortTaskLocked"));
   assert.ok(PUBLIC_APP_JS.includes("drawTransitionFx"));
