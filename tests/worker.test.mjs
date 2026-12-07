@@ -1164,19 +1164,19 @@ test("Chat handles missing key (503), rate limit (429), 503 failover & continuat
   assert.equal(upstream429.status, 429);
   assert.equal((await upstream429.json()).error.code, "rate_limited");
 
-  // 503 on gemini-3.5-flash-lite (minimal) -> retries once then fails over to gemini-3.6-flash and filters part.thought on MAX_TOKENS continuation
+  // 503 on gemini-4-hydrogen (low) -> retries once then fails over to gemini-3.8-flash and filters part.thought on MAX_TOKENS continuation
   const seenModels = [];
   let continuationBody = null;
   const failoverAndContinueFetch = async (url, init) => {
     const parsed = JSON.parse(init.body);
-    if (url.includes("/models/gemini-3.5-flash-lite:generateContent")) {
-      seenModels.push("3.5-lite");
+    if (url.includes("/models/gemini-4-hydrogen:generateContent")) {
+      seenModels.push("hydrogen");
       assert.equal(parsed.generationConfig.thinkingConfig?.thinkingLevel, "low");
       assert.equal(parsed.generationConfig.maxOutputTokens, 8192);
       return new Response("busy", { status: 503 });
     }
-    if (url.includes("/models/gemini-3.6-flash:generateContent")) {
-      seenModels.push("3.6");
+    if (url.includes("/models/gemini-3.8-flash:generateContent")) {
+      seenModels.push("3.8");
       assert.equal(parsed.generationConfig.thinkingConfig?.thinkingLevel, "low");
       if (parsed.contents.length === 1) {
         return new Response(
@@ -1224,10 +1224,10 @@ test("Chat handles missing key (503), rate limit (429), 503 failover & continuat
   assert.equal(chatOk.status, 200);
   const chatData = await chatOk.json();
   assert.equal(chatData.ok, true);
-  assert.equal(chatData.model, "gemini-3.6-flash");
+  assert.equal(chatData.model, "gemini-3.8-flash");
   assert.equal(chatData.thinkingLevel, "low");
   assert.equal(chatData.reply, "Part A Part B");
-  assert.deepEqual(seenModels, ["3.5-lite", "3.5-lite", "3.6", "3.6"]);
+  assert.deepEqual(seenModels, ["hydrogen", "hydrogen", "3.8", "3.8"]);
   const serializedContinuation = JSON.stringify(continuationBody);
   assert.equal(serializedContinuation.includes("internal secret reasoning"), false);
   assert.equal(serializedContinuation.includes("Part A "), true);
@@ -1494,7 +1494,7 @@ test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-co
   assert.equal(eggEvents[0].text, "喂!我聽唔到announcement 啊!");
   assert.equal(eggEvents[1].type, "done");
 
-  // 2) Chat mode (default minimal) uses gemini-3.5-flash-lite WITH thinkingLevel: low & strips part.thought
+  // 2) Chat mode (default low) uses gemini-4-hydrogen WITH thinkingLevel: low & strips part.thought
   const chatCalls = [];
   const fastChatFetch = async (url, init) => {
     chatCalls.push({ url, body: JSON.parse(init.body) });
@@ -1514,11 +1514,11 @@ test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-co
     fastChatFetch
   );
   assert.equal(chatStreamRes.status, 200);
+  const chatEvents = await parseSseEvents(chatStreamRes);
   assert.equal(chatCalls.length, 1);
-  assert.ok(chatCalls[0].url.includes("/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"));
+  assert.ok(chatCalls[0].url.includes("/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"));
   assert.equal(chatCalls[0].body.generationConfig.thinkingConfig?.thinkingLevel, "low");
   assert.equal(chatCalls[0].body.generationConfig.maxOutputTokens, 8192);
-  const chatEvents = await parseSseEvents(chatStreamRes);
   const chatText = chatEvents
     .filter(e => e.type === "delta")
     .map(e => e.text)
@@ -1526,7 +1526,7 @@ test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-co
   assert.equal(chatText, "你好，即刻答你！");
   assert.equal(chatText.includes("secret thought"), false);
   const chatDone = chatEvents.find(e => e.type === "done");
-  assert.equal(chatDone?.model, "gemini-3.5-flash-lite");
+  assert.equal(chatDone?.model, "gemini-4-hydrogen");
   assert.equal(chatDone?.thinkingLevel, "low");
 
   // 3) Deep thinking (high) tries gemini-4-hydrogen (thinkingLevel: xhigh), fails over on 503 to gemini-3.8-flash (high), and streams MAX_TOKENS continuation
@@ -1629,13 +1629,13 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
     assert.equal((await badRes.json()).error.code, "invalid_thinking_effort");
   }
 
-  // 2) low (最快檔, plus legacy minimal alias): gemini-3.5-flash-lite (low) -> fallback gemini-3.6-flash (low) on 429/503
+  // 2) low (DOG Lite, plus legacy minimal alias): gemini-4-hydrogen (low) -> fallback gemini-3.8-flash (low) on 429/503
   const minimalCalls = [];
   const minimalFailoverFetch = async (url, init) => {
     minimalCalls.push({ url, config: JSON.parse(init.body).generationConfig });
-    if (url.includes("/models/gemini-3.6-flash:streamGenerateContent")) {
+    if (url.includes("/models/gemini-3.8-flash:streamGenerateContent")) {
       return makeSseResponse([
-        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "fallback-36-ok" }] } }] }
+        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "fallback-38-ok" }] } }] }
       ]);
     }
     return new Response("busy", { status: 429 });
@@ -1652,15 +1652,15 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(minimalRes.status, 200);
   const minimalEvents = await parseSseEvents(minimalRes);
   const minimalModels = minimalCalls.map(c => c.url.match(/\/models\/([^:?/]+)/)?.[1]);
-  assert.deepEqual(minimalModels, ["gemini-3.5-flash-lite", "gemini-3.6-flash"]);
+  assert.deepEqual(minimalModels, ["gemini-4-hydrogen", "gemini-3.8-flash"]);
   assert.equal(minimalCalls[0].config.thinkingConfig?.thinkingLevel, "low");
   assert.equal(minimalCalls[1].config.thinkingConfig?.thinkingLevel, "low");
   const minimalDone = minimalEvents.find(e => e.type === "done");
-  assert.equal(minimalDone?.model, "gemini-3.6-flash");
+  assert.equal(minimalDone?.model, "gemini-3.8-flash");
   assert.equal(minimalDone?.thinkingEffort, "low");
   assert.equal(minimalDone?.thinkingLevel, "low");
 
-  // 3) low (最快檔): gemini-3.5-flash-lite with thinkingLevel: low
+  // 3) low (DOG Lite): gemini-4-hydrogen with thinkingLevel: low
   const lowCalls = [];
   const lowRes = await handleFetch(
     makeReq("/api/chat", {
@@ -1679,13 +1679,13 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(lowRes.status, 200);
   const lowDone = (await parseSseEvents(lowRes)).find(e => e.type === "done");
   assert.equal(lowCalls.length, 1);
-  assert.ok(lowCalls[0].url.includes("/models/gemini-3.5-flash-lite:"));
+  assert.ok(lowCalls[0].url.includes("/models/gemini-4-hydrogen:"));
   assert.equal(lowCalls[0].config.thinkingConfig?.thinkingLevel, "low");
-  assert.equal(lowDone?.model, "gemini-3.5-flash-lite");
+  assert.equal(lowDone?.model, "gemini-4-hydrogen");
   assert.equal(lowDone?.thinkingEffort, "low");
   assert.equal(lowDone?.thinkingLevel, "low");
 
-  // 4) medium (中間檔): gemini-3.8-flash with thinkingLevel: medium (non-streaming JSON check)
+  // 4) medium (DOG Pro): gemini-4-hydrogen with thinkingLevel: medium (non-streaming JSON check)
   const mediumCalls = [];
   const mediumRes = await handleFetch(
     makeReq("/api/chat", {
@@ -1706,11 +1706,11 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   );
   assert.equal(mediumRes.status, 200);
   assert.equal(mediumCalls.length, 1);
-  assert.ok(mediumCalls[0].url.includes("/models/gemini-3.8-flash:generateContent"));
+  assert.ok(mediumCalls[0].url.includes("/models/gemini-4-hydrogen:generateContent"));
   assert.equal(mediumCalls[0].config.thinkingConfig?.thinkingLevel, "medium");
   const mediumJson = await mediumRes.json();
   assert.equal(mediumJson.reply, "medium-ok");
-  assert.equal(mediumJson.model, "gemini-3.8-flash");
+  assert.equal(mediumJson.model, "gemini-4-hydrogen");
   assert.equal(mediumJson.thinkingEffort, "medium");
   assert.equal(mediumJson.thinkingLevel, "medium");
 
@@ -1772,7 +1772,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(hydrogenDirectJson.model, "gemini-4-hydrogen");
   assert.equal(hydrogenDirectJson.thinkingLevel, "xhigh");
 
-  // 5c) medium (DOG Pro) fails over from gemini-3.8-flash -> gemini-4-hydrogen (medium) -> gemini-3.5-flash-lite (medium) on AbortError/429 inside SSE with keepalive comment
+  // 5c) medium (DOG Pro) fails over from gemini-4-hydrogen -> gemini-3.8-flash (medium) -> gemini-3.5-flash-lite (medium) on AbortError/429 inside SSE with keepalive comment
   const mediumFallbackCalls = [];
   const mediumFallbackRes = await handleFetch(
     makeReq("/api/chat", {
@@ -1783,11 +1783,11 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
     env,
     async (url, init) => {
       mediumFallbackCalls.push({ url, config: JSON.parse(init.body).generationConfig });
-      if (url.includes("/models/gemini-3.8-flash:")) {
+      if (url.includes("/models/gemini-4-hydrogen:")) {
         throw Object.assign(new Error("aborted"), { name: "AbortError" });
       }
       return makeSseResponse([
-        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "pro-fallback-hydrogen" }] } }] }
+        { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "pro-fallback-38" }] } }] }
       ]);
     }
   );
@@ -1795,10 +1795,10 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   const rawMediumSse = await mediumFallbackRes.text();
   assert.ok(rawMediumSse.includes(": connected"));
   assert.equal(mediumFallbackCalls.length, 2);
-  assert.ok(mediumFallbackCalls[0].url.includes("/models/gemini-3.8-flash:"));
-  assert.ok(mediumFallbackCalls[1].url.includes("/models/gemini-4-hydrogen:"));
+  assert.ok(mediumFallbackCalls[0].url.includes("/models/gemini-4-hydrogen:"));
+  assert.ok(mediumFallbackCalls[1].url.includes("/models/gemini-3.8-flash:"));
   assert.equal(mediumFallbackCalls[1].config.thinkingConfig?.thinkingLevel, "medium");
-  assert.ok(rawMediumSse.includes('"model":"gemini-4-hydrogen"'));
+  assert.ok(rawMediumSse.includes('"model":"gemini-3.8-flash"'));
 
   // 5d) high (DOG Ultra) emits SSE error event cleanly if all 3 fallback tiers abort
   const allAbortModels = [];
