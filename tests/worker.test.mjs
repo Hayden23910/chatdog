@@ -2475,6 +2475,13 @@ test("Latency optimizations preserve exact models while enabling includeThoughts
   assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"low\"]"));
   assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"medium\"]"));
   assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"high\"]"));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-bg"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-canvas"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes("scifi-chat-layer"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("scifi-task-layer"));
+  assert.ok(PUBLIC_APP_JS.includes("drawChatCosmos"));
+  assert.ok(PUBLIC_APP_JS.includes("drawTaskCommand"));
+  assert.ok(PUBLIC_APP_JS.includes("syncSciFiBackdrop"));
 });
 
 test("US West placement config & streaming resilience recover from stray egress geo-flake and multi-503 spikes", async () => {

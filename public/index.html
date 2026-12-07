@@ -629,9 +629,87 @@
   }
   @media(prefers-reduced-motion:reduce){
     #account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}
-    .account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line{animation:none!important}
+    .account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line,.scifi-nebula,.scifi-orbital,.scifi-holo-grid,.scifi-scan-beam,.scifi-task-aurora,.scifi-transition-sweep{animation:none!important}
+    .scifi-layer{transition:none!important}
     .account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}
     .account-stream-cursor{opacity:.6}
+  }
+  /* Ultimate Sci-Fi Dual-Mode Dynamic Backgrounds (Chat: Neural Cosmos / Task: Cyber Command) */
+  .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d1738 0%,#060a18 44%,#02040a 100%)!important;transition:background .7s ease}
+  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#06303c 0%,#04141e 44%,#02070b 100%)!important}
+  .account-main>:not(.account-scifi-bg){z-index:2}
+  .account-scifi-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;user-select:none;contain:strict}
+  .scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}
+  .account-workspace:not([data-mode="task"]) .scifi-chat-layer,.account-workspace[data-mode="chat"] .scifi-chat-layer{opacity:1;transform:scale(1)}
+  .account-workspace[data-mode="task"] .scifi-task-layer{opacity:1;transform:scale(1)}
+  .scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+  .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.62;will-change:transform}
+  .scifi-nebula--a{width:min(68vw,740px);height:min(58vh,520px);top:-14%;left:-8%;background:radial-gradient(circle at 42% 45%,rgba(79,70,229,.52) 0%,rgba(56,189,248,.26) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}
+  .scifi-nebula--b{width:min(64vw,700px);height:min(58vh,540px);top:8%;right:-12%;background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.46) 0%,rgba(236,72,153,.2) 45%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}
+  .scifi-nebula--c{width:min(74vw,820px);height:min(44vh,380px);bottom:-18%;left:14%;background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.38) 0%,rgba(129,140,248,.22) 45%,rgba(217,241,108,.09) 65%,transparent 76%);animation:chatdog-nebula-c 19s ease-in-out infinite alternate}
+  @keyframes chatdog-nebula-a{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(6%,7%,0) scale(1.12)}}
+  @keyframes chatdog-nebula-b{0%{transform:translate3d(0,0,0) scale(1.04)}100%{transform:translate3d(-7%,5%,0) scale(.94)}}
+  @keyframes chatdog-nebula-c{0%{transform:translate3d(-3%,0,0) scale(1)}100%{transform:translate3d(5%,-5%,0) scale(1.08)}}
+  .scifi-orbital{position:absolute;left:50%;top:46%;border-radius:50%;border:1px solid rgba(129,140,248,.14);box-shadow:0 0 36px rgba(99,102,241,.08) inset;transform-origin:center}
+  .scifi-orbital--outer{width:min(82vw,840px);height:min(82vw,840px);margin-left:calc(min(82vw,840px)/-2);margin-top:calc(min(82vw,840px)/-2);border-top-color:rgba(56,189,248,.34);border-right-color:rgba(192,132,252,.24);animation:chatdog-orbit-spin 48s linear infinite}
+  .scifi-orbital--inner{width:min(54vw,540px);height:min(54vw,540px);margin-left:calc(min(54vw,540px)/-2);margin-top:calc(min(54vw,540px)/-2);border-style:dashed;border-color:rgba(168,85,247,.16);border-bottom-color:rgba(56,189,248,.32);animation:chatdog-orbit-spin 34s linear infinite reverse}
+  @keyframes chatdog-orbit-spin{from{transform:rotate(0deg) scaleY(.58)}to{transform:rotate(360deg) scaleY(.58)}}
+  .scifi-horizon-glow{position:absolute;left:-10%;right:-10%;bottom:-14%;height:38%;filter:blur(54px);opacity:.78}
+  .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 38%,transparent 72%)}
+  .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(16,185,129,.44) 0%,rgba(6,182,212,.26) 40%,transparent 72%)}
+  .scifi-task-aurora{position:absolute;inset:-8% -6% auto -6%;height:62%;background:radial-gradient(ellipse at 24% 18%,rgba(6,182,212,.28) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(16,185,129,.26) 0%,transparent 50%),radial-gradient(ellipse at 50% 48%,rgba(52,211,153,.12) 0%,transparent 55%);filter:blur(56px);animation:chatdog-task-breathe 14s ease-in-out infinite alternate}
+  @keyframes chatdog-task-breathe{0%{opacity:.72;transform:scale(1)}100%{opacity:1;transform:scale(1.06)}}
+  .scifi-holo-grid{position:absolute;left:-32%;right:-32%;bottom:-14%;height:64%;transform-origin:50% 100%;transform:perspective(560px) rotateX(68deg);background-image:linear-gradient(to right,rgba(34,211,238,.3) 1px,transparent 1px),linear-gradient(to bottom,rgba(16,185,129,.34) 1px,transparent 1px);background-size:60px 60px;mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);animation:chatdog-grid-scroll 5.2s linear infinite;opacity:.92}
+  @keyframes chatdog-grid-scroll{from{background-position:0 0}to{background-position:0 60px}}
+  .scifi-scan-beam{position:absolute;left:0;right:0;top:-12%;height:140px;background:linear-gradient(to bottom,transparent 0%,rgba(34,211,238,.06) 55%,rgba(52,211,153,.24) 97%,rgba(167,243,208,.55) 100%);opacity:.55;animation:chatdog-scan-beam 9s cubic-bezier(.4,0,.2,1) infinite}
+  @keyframes chatdog-scan-beam{0%{transform:translateY(-15vh);opacity:0}12%{opacity:.55}82%{opacity:.45}100%{transform:translateY(112vh);opacity:0}}
+  .scifi-hud-brackets{position:absolute;inset:14px;pointer-events:none;opacity:.52}
+  .scifi-hud-brackets i{position:absolute;width:22px;height:22px;border-color:rgba(52,211,153,.55);border-style:solid;border-width:0}
+  .scifi-hud-brackets i:nth-child(1){top:0;left:0;border-top-width:1.5px;border-left-width:1.5px;border-top-left-radius:4px}
+  .scifi-hud-brackets i:nth-child(2){top:0;right:0;border-top-width:1.5px;border-right-width:1.5px;border-top-right-radius:4px}
+  .scifi-hud-brackets i:nth-child(3){bottom:0;left:0;border-bottom-width:1.5px;border-left-width:1.5px;border-bottom-left-radius:4px}
+  .scifi-hud-brackets i:nth-child(4){bottom:0;right:0;border-bottom-width:1.5px;border-right-width:1.5px;border-bottom-right-radius:4px}
+  .scifi-transition-sweep{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(56,189,248,.16) 47%,rgba(192,132,252,.22) 50%,rgba(52,211,153,.16) 53%,transparent 70%);transform:translateX(-110%)}
+  .scifi-transition-sweep.is-sweeping{animation:chatdog-phase-sweep .72s cubic-bezier(.22,1,.36,1) forwards}
+  @keyframes chatdog-phase-sweep{0%{opacity:0;transform:translateX(-105%)}22%{opacity:1}100%{opacity:0;transform:translateX(105%)}}
+  .scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(4,7,15,.44) 0%,rgba(4,7,15,.16) 62%,transparent 100%)}
+  .account-workspace[data-mode="task"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(2,10,14,.46) 0%,rgba(2,10,14,.18) 62%,transparent 100%)}
+  .account-composer-shell{background:rgba(11,14,24,.76);backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);border-color:rgba(129,140,248,.22);box-shadow:0 18px 46px rgba(0,0,0,.56),0 0 28px rgba(79,70,229,.12)}
+  .account-composer-shell:focus-within{border-color:rgba(129,140,248,.46);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 34px rgba(99,102,241,.2)}
+  .account-composer{background:rgba(18,22,34,.78);border-color:rgba(255,255,255,.11)}
+  .account-workspace[data-mode="task"] .account-composer-shell{background:rgba(6,18,24,.78);border-color:rgba(52,211,153,.24);box-shadow:0 18px 46px rgba(0,0,0,.56),0 0 28px rgba(16,185,129,.12)}
+  .account-workspace[data-mode="task"] .account-composer-shell:focus-within{border-color:rgba(52,211,153,.52);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 36px rgba(6,182,212,.22)}
+  .account-workspace[data-mode="task"] .account-composer{background:rgba(9,24,31,.8);border-color:rgba(52,211,153,.14)}
+  .account-user-message{background:rgba(28,33,52,.78);border-color:rgba(129,140,248,.24);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .account-workspace[data-mode="task"] .account-user-message{background:rgba(12,35,44,.78);border-color:rgba(52,211,153,.24)}
+  .account-home-mode{letter-spacing:.14em;text-shadow:0 0 18px rgba(129,140,248,.4)}
+  .account-workspace[data-mode="task"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}
+  .account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}
+  .account-workspace[data-mode="task"] .account-home-avatar{box-shadow:0 0 0 1px rgba(52,211,153,.42),0 0 34px rgba(16,185,129,.28)}
+  @media(prefers-color-scheme:light){
+    .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}
+    .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}
+    .scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}
+    .scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}
+    .scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}
+    .scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}
+    .scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}
+    .scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}
+    .scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}
+    .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}
+    .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}
+    .scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}
+    .scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}
+    .scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}
+    .scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}
+    .scifi-readability-vignette,.account-workspace[data-mode="task"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(248,250,253,.52) 0%,rgba(248,250,253,.14) 64%,transparent 100%)}
+    .account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}
+    .account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}
+    .account-workspace[data-mode="task"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}
+    .account-workspace[data-mode="task"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}
+    .account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}
+    .account-workspace[data-mode="task"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}
+    .account-home-mode,.account-workspace[data-mode="task"] .account-home-mode{text-shadow:none}
   }
 </style>
 </head>
@@ -685,6 +763,26 @@
     </aside>
     <div class="account-sidebar-backdrop" id="account-sidebar-backdrop"></div>
     <main class="account-main">
+      <div class="account-scifi-bg" id="account-scifi-bg" aria-hidden="true">
+        <div class="scifi-layer scifi-chat-layer">
+          <div class="scifi-nebula scifi-nebula--a"></div>
+          <div class="scifi-nebula scifi-nebula--b"></div>
+          <div class="scifi-nebula scifi-nebula--c"></div>
+          <div class="scifi-orbital scifi-orbital--outer"></div>
+          <div class="scifi-orbital scifi-orbital--inner"></div>
+          <div class="scifi-horizon-glow scifi-horizon-glow--chat"></div>
+        </div>
+        <div class="scifi-layer scifi-task-layer">
+          <div class="scifi-task-aurora"></div>
+          <div class="scifi-holo-grid"></div>
+          <div class="scifi-hud-brackets"><i></i><i></i><i></i><i></i></div>
+          <div class="scifi-scan-beam"></div>
+          <div class="scifi-horizon-glow scifi-horizon-glow--task"></div>
+        </div>
+        <canvas class="scifi-canvas" id="account-scifi-canvas"></canvas>
+        <div class="scifi-transition-sweep" id="account-scifi-sweep"></div>
+        <div class="scifi-readability-vignette"></div>
+      </div>
       <header class="account-topbar"><div class="account-top-left"><button class="account-icon-button" id="account-top-toggle" aria-controls="account-sidebar" type="button" aria-label="開啟側欄"><span class="account-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><span id="account-mode-title">對話</span></div><div class="account-top-right"><span class="account-local-badge" id="account-cloud-badge"><i></i><span id="account-cloud-badge-text">雲端同步</span></span><span class="account-avatar-top" aria-hidden="true" id="account-avatar-top">C</span></div></header>
       <section class="account-home" id="account-home"><img class="account-home-avatar" src="avatar.jpg" alt="ChatDOG"><div class="account-home-mode" id="account-home-mode">CHATDOG · 對話</div><div class="account-home-title"><span class="account-greeting-prefix" id="account-greeting-prefix">你好，</span><span id="account-greeting"></span></div><p id="account-home-subtitle">今日想由咩開始？</p></section>
       <section class="account-thread" id="account-thread" hidden></section>
@@ -693,6 +791,6 @@
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.0.10" defer></script>
+  <script src="/app.js?v=2.0.12" defer></script>
 </body>
 </html>
