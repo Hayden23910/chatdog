@@ -97,7 +97,8 @@
       ".account-effort-trigger{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 10px 0 8px;border-radius:999px;border:0;background:transparent;color:#c8ccd4;font:500 14px/1 var(--sans);cursor:pointer;transition:background .16s ease,color .16s ease}" +
       ".account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:rgba(255,255,255,.08);color:#f5f6f8}" +
       ".account-effort-trigger:disabled{opacity:.45;cursor:not-allowed}" +
-      ".account-sparkle-icon,.account-chevron-icon{flex:none}" +
+      ".account-sparkle-icon{width:20px;height:20px;border-radius:50%;object-fit:cover;object-position:50% 36%;border:1.5px solid rgba(217,241,108,.75);box-shadow:0 0 0 1px rgba(0,0,0,.35);display:block;flex:none}" +
+      ".account-chevron-icon{flex:none}" +
       ".account-effort-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}" +
       ".account-chevron-icon{opacity:.75;transition:transform .18s ease}" +
       ".account-effort-trigger[aria-expanded=\"true\"] .account-chevron-icon{transform:rotate(180deg)}" +
@@ -143,7 +144,7 @@
       ".account-msg-file-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}" +
       ".account-msg-text{white-space:pre-wrap;overflow-wrap:anywhere}" +
       "@media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:214px;max-width:calc(100vw - 36px)}}" +
-      "@media(prefers-color-scheme:light){.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#9eb56a}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#7f8b7f}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#60a5fa}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#6b766c}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#586559}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#6a766b;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#687469}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#6c776d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#6d796e}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-timer{color:#b91c1c}}" +
+      "@media(prefers-color-scheme:light){.account-sparkle-icon{border-color:#98b448;box-shadow:0 1px 3px rgba(0,0,0,.14)}.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#9eb56a}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#7f8b7f}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#60a5fa}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#6b766c}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#586559}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#6a766b;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#687469}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#6c776d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#6d796e}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-timer{color:#b91c1c}}" +
       "@media(prefers-color-scheme:light){.account-reply pre{background:#e9eee6;color:#202820;border:1px solid #d4ddd1}.account-reply hr{border-top-color:#d4ddd1}}" +
       ".account-message{font-size:12px;line-height:1.45}" +
       "@media(prefers-color-scheme:dark){.account-message{color:#b8df9e}}" +
@@ -1552,25 +1553,13 @@
       effTrigger.setAttribute("aria-haspopup", "menu");
       effTrigger.setAttribute("aria-expanded", "false");
       effTrigger.setAttribute("aria-controls", "account-effort-bar");
-      const sparkSvg = createSvgEl("svg", {
-        class: "account-sparkle-icon", width: 18, height: 18, viewBox: "0 0 24 24", "aria-hidden": "true"
-      });
-      const defs = createSvgEl("defs");
-      const grad = createSvgEl("linearGradient", { id: "chatdog-dog-grad", x1: "10%", y1: "0%", x2: "90%", y2: "100%" });
-      grad.append(
-        createSvgEl("stop", { offset: "0%", "stop-color": "#d9f16c" }),
-        createSvgEl("stop", { offset: "50%", "stop-color": "#2dd4bf" }),
-        createSvgEl("stop", { offset: "100%", "stop-color": "#6366f1" })
-      );
-      defs.append(grad);
-      sparkSvg.append(
-        defs,
-        createSvgEl("path", {
-          fill: "url(#chatdog-dog-grad)",
-          "fill-rule": "evenodd",
-          d: "M4.5 10.5L4.1 3.9Q4 2.2 5.6 2.9L9.6 6.1Q12 5.4 14.4 6.1L18.4 2.9Q20 2.2 19.9 3.9L19.5 10.5C20.9 13.3 20.6 16.9 17.8 19.3C15.9 20.9 13.8 21.6 12 21.6C10.2 21.6 8.1 20.9 6.2 19.3C3.4 16.9 3.1 13.3 4.5 10.5ZM8.6 11.2A1.35 1.35 0 1 0 8.6 13.9A1.35 1.35 0 1 0 8.6 11.2ZM15.4 11.2A1.35 1.35 0 1 0 15.4 13.9A1.35 1.35 0 1 0 15.4 11.2ZM10.2 15.7Q12 15 13.8 15.7Q14.3 16 13.9 16.6L12.55 18.1Q12 18.7 11.45 18.1L10.1 16.6Q9.7 16 10.2 15.7Z"
-        })
-      );
+      const sparkIcon = document.createElement("img");
+      sparkIcon.className = "account-sparkle-icon";
+      sparkIcon.src = "/avatar.jpg";
+      sparkIcon.alt = "";
+      sparkIcon.setAttribute("aria-hidden", "true");
+      sparkIcon.width = 20;
+      sparkIcon.height = 20;
       const effText = document.createElement("span");
       effText.className = "account-effort-trigger-text";
       effText.id = "account-effort-trigger-text";
@@ -1579,7 +1568,7 @@
         stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
       });
       chevSvg.append(createSvgEl("path", { d: "M6 9l6 6 6-6" }));
-      effTrigger.append(sparkSvg, effText, chevSvg);
+      effTrigger.append(sparkIcon, effText, chevSvg);
 
       const effMenu = document.createElement("div");
       effMenu.className = "account-popover account-effort-menu";
