@@ -4,7 +4,7 @@
 
   const LANGUAGE_STORAGE_KEY = "chatdog-intro-language";
   const EFFORT_STORAGE_KEY = "chatdog-thinking-effort";
-  const EFFORT_LEVELS = ["minimal", "low", "medium", "high"];
+  const EFFORT_LEVELS = ["low", "medium", "high"];
   const CHAT_TIMEOUT_MS = 90000;
   const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;
   const MAX_CONTEXT_MESSAGES = 20;
@@ -114,8 +114,7 @@
       ".account-pop-copy b,.account-effort-name{font:600 13px/1.2 var(--sans);color:#f3f4f6}" +
       ".account-pop-copy small,.account-effort-sub{font:400 11px/1.3 var(--sans);color:#9ca3af}" +
       ".account-effort-dot{width:8px;height:8px;border-radius:50%;flex:none}" +
-      ".account-effort-btn[data-effort=\"minimal\"] .account-effort-dot{background:#d9f16c}" +
-      ".account-effort-btn[data-effort=\"low\"] .account-effort-dot{background:#818cf8}" +
+      ".account-effort-btn[data-effort=\"low\"] .account-effort-dot{background:#d9f16c}" +
       ".account-effort-btn[data-effort=\"medium\"] .account-effort-dot{background:#c084fc}" +
       ".account-effort-btn[data-effort=\"high\"] .account-effort-dot{background:#fb923c}" +
       ".account-effort-check{opacity:0;font-weight:700;color:#e4f88a;margin-left:auto;flex:none}" +
@@ -626,18 +625,14 @@
       deleteMsgCount: "{n} 則訊息",
       effortAria: "DOG 模型與思考強度",
       effortLabel: "DOG 模型與思考強度",
-      effortMinimalModel: "DOG Lite",
-      effortMinimal: "極速",
-      effortMinimalSub: "DOG Lite · 最快回覆",
-      effortMinimalTip: "DOG Lite — 極速回覆（最少思考時間）",
-      effortLowModel: "DOG Swift",
-      effortLow: "輕量",
-      effortLowSub: "DOG Swift · 輕度思考",
-      effortLowTip: "DOG Swift — 輕量思考（兼顧速度與準確度）",
+      effortLowModel: "DOG Lite",
+      effortLow: "極速",
+      effortLowSub: "DOG Lite · 最快回覆",
+      effortLowTip: "DOG Lite — 極速回覆（最低延遲）",
       effortMediumModel: "DOG Pro",
       effortMedium: "均衡",
       effortMediumSub: "DOG Pro · 均衡推理",
-      effortMediumTip: "DOG Pro — 中等思考（較深入分析問題）",
+      effortMediumTip: "DOG Pro — 均衡思考（較深入分析問題）",
       effortHighModel: "DOG Ultra",
       effortHigh: "深度",
       effortHighSub: "DOG Ultra · 深度推理",
@@ -797,18 +792,14 @@
       deleteMsgCount: "{n} 条消息",
       effortAria: "DOG 模型与思考强度",
       effortLabel: "DOG 模型与思考强度",
-      effortMinimalModel: "DOG Lite",
-      effortMinimal: "极速",
-      effortMinimalSub: "DOG Lite · 最快回复",
-      effortMinimalTip: "DOG Lite — 极速回复（最少思考时间）",
-      effortLowModel: "DOG Swift",
-      effortLow: "轻量",
-      effortLowSub: "DOG Swift · 轻度思考",
-      effortLowTip: "DOG Swift — 轻量思考（兼顾速度与准确度）",
+      effortLowModel: "DOG Lite",
+      effortLow: "极速",
+      effortLowSub: "DOG Lite · 最快回复",
+      effortLowTip: "DOG Lite — 极速回复（最低延迟）",
       effortMediumModel: "DOG Pro",
       effortMedium: "均衡",
       effortMediumSub: "DOG Pro · 均衡推理",
-      effortMediumTip: "DOG Pro — 中等思考（较深入分析问题）",
+      effortMediumTip: "DOG Pro — 均衡思考（较深入分析问题）",
       effortHighModel: "DOG Ultra",
       effortHigh: "深度",
       effortHighSub: "DOG Ultra · 深度推理",
@@ -969,20 +960,16 @@
       deleteMsgOne: "1 message",
       effortAria: "DOG model & thinking effort",
       effortLabel: "DOG Models",
-      effortMinimalModel: "DOG Lite",
-      effortMinimal: "Minimal",
-      effortMinimalSub: "DOG Lite · Fastest replies",
-      effortMinimalTip: "DOG Lite — Fastest replies with minimal thinking",
-      effortLowModel: "DOG Swift",
-      effortLow: "Low",
-      effortLowSub: "DOG Swift · Light thinking",
-      effortLowTip: "DOG Swift — Light thinking for quick, clear answers",
+      effortLowModel: "DOG Lite",
+      effortLow: "Fast",
+      effortLowSub: "DOG Lite · Fastest replies",
+      effortLowTip: "DOG Lite — Fastest replies with low latency",
       effortMediumModel: "DOG Pro",
-      effortMedium: "Medium",
+      effortMedium: "Balanced",
       effortMediumSub: "DOG Pro · Balanced reasoning",
       effortMediumTip: "DOG Pro — Balanced reasoning for harder prompts",
       effortHighModel: "DOG Ultra",
-      effortHigh: "High",
+      effortHigh: "Deep",
       effortHighSub: "DOG Ultra · Deep reasoning",
       effortHighTip: "DOG Ultra — Deepest thinking for complex reasoning",
       attachAria: "Attach photos or files",
@@ -1140,20 +1127,16 @@
       deleteMsgCount: "{n} 件のメッセージ",
       effortAria: "DOG モデルと思考レベル",
       effortLabel: "DOG モデル",
-      effortMinimalModel: "DOG Lite",
-      effortMinimal: "最速",
-      effortMinimalSub: "DOG Lite · 最速応答",
-      effortMinimalTip: "DOG Lite — 最小限の思考で最速応答",
-      effortLowModel: "DOG Swift",
-      effortLow: "低",
-      effortLowSub: "DOG Swift · 軽い思考",
-      effortLowTip: "DOG Swift — 軽い思考で素早く回答",
+      effortLowModel: "DOG Lite",
+      effortLow: "最速",
+      effortLowSub: "DOG Lite · 最速応答",
+      effortLowTip: "DOG Lite — 最速応答でスムーズに回答",
       effortMediumModel: "DOG Pro",
-      effortMedium: "中",
+      effortMedium: "標準",
       effortMediumSub: "DOG Pro · バランス推論",
       effortMediumTip: "DOG Pro — バランスの取れた推論",
       effortHighModel: "DOG Ultra",
-      effortHigh: "高",
+      effortHigh: "深い",
       effortHighSub: "DOG Ultra · 深い推論",
       effortHighTip: "DOG Ultra — 複雑な課題向けの深い思考",
       attachAria: "写真またはファイルを添付",
@@ -1613,8 +1596,8 @@
         btn.className = "account-effort-btn";
         btn.setAttribute("role", "menuitemradio");
         btn.dataset.effort = level;
-        btn.setAttribute("aria-checked", String(level === "minimal"));
-        btn.tabIndex = level === "minimal" ? 0 : -1;
+        btn.setAttribute("aria-checked", String(level === "low"));
+        btn.tabIndex = level === "low" ? 0 : -1;
         const dot = document.createElement("span");
         dot.className = "account-effort-dot";
         dot.setAttribute("aria-hidden", "true");
@@ -1734,9 +1717,10 @@
   let authMode = "login"; // "login" | "create"
   let currentUser = null;
   let chatMode = workspace.dataset.mode === "task" ? "task" : "chat";
-  let thinkingEffort = "minimal";
+  let thinkingEffort = "low";
   try {
-    const savedEffort = localStorage.getItem(EFFORT_STORAGE_KEY);
+    const rawSavedEffort = localStorage.getItem(EFFORT_STORAGE_KEY);
+    const savedEffort = rawSavedEffort === "minimal" ? "low" : rawSavedEffort;
     if (savedEffort && EFFORT_LEVELS.includes(savedEffort)) thinkingEffort = savedEffort;
   } catch {}
   let cachedConversations = [];
@@ -2529,12 +2513,11 @@
     }
 
     const effortCopyMap = {
-      minimal: { model: t("effortMinimalModel"), label: t("effortMinimal"), sub: t("effortMinimalSub"), tip: t("effortMinimalTip") },
       low: { model: t("effortLowModel"), label: t("effortLow"), sub: t("effortLowSub"), tip: t("effortLowTip") },
       medium: { model: t("effortMediumModel"), label: t("effortMedium"), sub: t("effortMediumSub"), tip: t("effortMediumTip") },
       high: { model: t("effortHighModel"), label: t("effortHigh"), sub: t("effortHighSub"), tip: t("effortHighTip") }
     };
-    const activeEffortCopy = effortCopyMap[thinkingEffort] || effortCopyMap.minimal;
+    const activeEffortCopy = effortCopyMap[thinkingEffort] || effortCopyMap.low;
     if (effortTriggerText) {
       effortTriggerText.textContent = `${activeEffortCopy.model} · ${activeEffortCopy.label}`;
     }
@@ -2567,12 +2550,11 @@
       localStorage.setItem(EFFORT_STORAGE_KEY, thinkingEffort);
     } catch {}
     const labelKeyMap = {
-      minimal: ["effortMinimalModel", "effortMinimal", "effortMinimalTip"],
       low: ["effortLowModel", "effortLow", "effortLowTip"],
       medium: ["effortMediumModel", "effortMedium", "effortMediumTip"],
       high: ["effortHighModel", "effortHigh", "effortHighTip"]
     };
-    const [modelKey, lblKey, tipKey] = labelKeyMap[thinkingEffort] || labelKeyMap.minimal;
+    const [modelKey, lblKey, tipKey] = labelKeyMap[thinkingEffort] || labelKeyMap.low;
     if (effortTriggerText) {
       effortTriggerText.textContent = `${t(modelKey)} · ${t(lblKey)}`;
     }

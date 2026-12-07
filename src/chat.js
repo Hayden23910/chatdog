@@ -11,15 +11,14 @@ import { checkRateLimit } from "./rate-limit.js";
 import { getSessionUser } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
-  // 最快檔：gemini-3.5-flash-lite (thinking low) -> 失敗 fallback 去 gemini-3.6-flash (thinking low)
-  minimal: [
+  // 最快檔 (low)：gemini-3.5-flash-lite (thinking low) -> 失敗 fallback 去 gemini-3.6-flash (thinking low)
+  low: [
     { model: "gemini-3.5-flash-lite", thinkingLevel: "low" },
     { model: "gemini-3.6-flash", thinkingLevel: "low" }
   ],
-  // 中間檔位：一律用 gemini-3.8-flash，thinking level 跟返嗰檔
-  low: [{ model: "gemini-3.8-flash", thinkingLevel: "low" }],
+  // 均衡檔 (medium)：gemini-3.8-flash (thinking medium)
   medium: [{ model: "gemini-3.8-flash", thinkingLevel: "medium" }],
-  // 深度思考／最高檔：gemini-4-hydrogen (thinking xhigh) -> 失敗 fallback 去 gemini-3.8-flash (thinking high)
+  // 深度思考檔 (high)：gemini-4-hydrogen (thinking xhigh) -> 失敗 fallback 去 gemini-3.8-flash (thinking high)
   high: [
     { model: "gemini-4-hydrogen", thinkingLevel: "xhigh" },
     { model: "gemini-3.8-flash", thinkingLevel: "high" }
@@ -32,7 +31,7 @@ export const MODELS = [
   "gemini-3.5-flash-lite"
 ];
 export const CHAT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
-export const THINKING_EFFORTS = ["minimal", "low", "medium", "high"];
+export const THINKING_EFFORTS = ["low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
 const RETRY_DELAYS_MS = [400];
@@ -41,8 +40,7 @@ const STREAM_FIRST_TOKEN_TIMEOUT_MS = 8500;
 const STREAM_CHUNK_TIMEOUT_MS = 12000;
 const TOTAL_CHAT_BUDGET_MS = 90000;
 const EFFORT_TIMEOUTS_MS = {
-  minimal: { connect: 8500, buffered: 12000 },
-  low: { connect: 10000, buffered: 14000 },
+  low: { connect: 8500, buffered: 12000 },
   medium: { connect: 16000, buffered: 22000 },
   high: { connect: 65000, buffered: 75000 }
 };
@@ -224,7 +222,7 @@ const SYSTEM_INSTRUCTIONS = {
 };
 
 function getModelTargetsForRequest(thinkingEffort) {
-  return EFFORT_MODEL_CHAINS[thinkingEffort] || EFFORT_MODEL_CHAINS.minimal;
+  return EFFORT_MODEL_CHAINS[thinkingEffort] || EFFORT_MODEL_CHAINS.low;
 }
 
 function buildGenerationConfig(model, thinkingLevel = "low") {
@@ -1064,16 +1062,20 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return failResponse("invalid_turn", "最後一則訊息必須係用戶問題。", 400);
   }
 
-  let thinkingEffort = body.mode === "task" ? "low" : "minimal";
+  let thinkingEffort = body.mode === "task" ? "medium" : "low";
   const rawEffort =
     body.thinkingEffort !== undefined && body.thinkingEffort !== null && body.thinkingEffort !== ""
       ? body.thinkingEffort
       : body.effort;
   if (rawEffort !== undefined && rawEffort !== null && rawEffort !== "") {
-    if (typeof rawEffort !== "string" || !VALID_THINKING_EFFORTS.has(rawEffort)) {
-      return failResponse("invalid_thinking_effort", "思考強度必須係 minimal、low、medium 或 high。", 400);
+    if (typeof rawEffort !== "string") {
+      return failResponse("invalid_thinking_effort", "思考強度必須係 low、medium 或 high。", 400);
     }
-    thinkingEffort = rawEffort;
+    const normalizedEffort = rawEffort === "minimal" ? "low" : rawEffort;
+    if (!VALID_THINKING_EFFORTS.has(normalizedEffort)) {
+      return failResponse("invalid_thinking_effort", "思考強度必須係 low、medium 或 high。", 400);
+    }
+    thinkingEffort = normalizedEffort;
   }
 
   const wantsStream =

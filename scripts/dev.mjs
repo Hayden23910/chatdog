@@ -148,8 +148,8 @@ function createLocalMockGeminiFetch() {
       .filter(p => typeof p?.text === "string" && p.text.startsWith("[附帶檔案："))
       .map(p => p.text.split("\n")[0]);
     const isTask = String(reqBody.systemInstruction?.parts?.[0]?.text || "").includes("分步驟");
-    const effortLevel = reqBody.generationConfig?.thinkingConfig?.thinkingLevel || "minimal";
-    const dogModelMap = { minimal: "DOG Lite", low: "DOG Swift", medium: "DOG Pro", high: "DOG Ultra" };
+    const effortLevel = reqBody.generationConfig?.thinkingConfig?.thinkingLevel || "low";
+    const dogModelMap = { low: "DOG Lite", medium: "DOG Pro", high: "DOG Ultra", xhigh: "DOG Ultra" };
     const dogModelLabel = dogModelMap[effortLevel] || "DOG Lite";
     const modelMatch = String(url || "").match(/\/models\/([^:?/]+)/);
     const modelName = modelMatch ? modelMatch[1] : "local-mock";

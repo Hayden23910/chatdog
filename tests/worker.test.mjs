@@ -1629,7 +1629,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
     assert.equal((await badRes.json()).error.code, "invalid_thinking_effort");
   }
 
-  // 2) minimal (最快檔): gemini-3.5-flash-lite (low) -> fallback gemini-3.6-flash (low) on 429/503
+  // 2) low (最快檔, plus legacy minimal alias): gemini-3.5-flash-lite (low) -> fallback gemini-3.6-flash (low) on 429/503
   const minimalCalls = [];
   const minimalFailoverFetch = async (url, init) => {
     minimalCalls.push({ url, config: JSON.parse(init.body).generationConfig });
@@ -1657,10 +1657,10 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   const minimalEvents = await parseSseEvents(minimalRes);
   const minimalDone = minimalEvents.find(e => e.type === "done");
   assert.equal(minimalDone?.model, "gemini-3.6-flash");
-  assert.equal(minimalDone?.thinkingEffort, "minimal");
+  assert.equal(minimalDone?.thinkingEffort, "low");
   assert.equal(minimalDone?.thinkingLevel, "low");
 
-  // 3) low (中間檔): gemini-3.8-flash with thinkingLevel: low
+  // 3) low (最快檔): gemini-3.5-flash-lite with thinkingLevel: low
   const lowCalls = [];
   const lowRes = await handleFetch(
     makeReq("/api/chat", {
@@ -1678,10 +1678,10 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   );
   assert.equal(lowRes.status, 200);
   assert.equal(lowCalls.length, 1);
-  assert.ok(lowCalls[0].url.includes("/models/gemini-3.8-flash:"));
+  assert.ok(lowCalls[0].url.includes("/models/gemini-3.5-flash-lite:"));
   assert.equal(lowCalls[0].config.thinkingConfig?.thinkingLevel, "low");
   const lowDone = (await parseSseEvents(lowRes)).find(e => e.type === "done");
-  assert.equal(lowDone?.model, "gemini-3.8-flash");
+  assert.equal(lowDone?.model, "gemini-3.5-flash-lite");
   assert.equal(lowDone?.thinkingEffort, "low");
   assert.equal(lowDone?.thinkingLevel, "low");
 
@@ -1772,10 +1772,13 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(hydrogenDirectJson.model, "gemini-4-hydrogen");
   assert.equal(hydrogenDirectJson.thinkingLevel, "xhigh");
 
-  // 6) Frontend assets include effort selector UI & persistence hook
+  // 6) Frontend assets include exactly 3 effort levels (low/medium/high) & persistence hook
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-effort-bar"'));
-  assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="minimal"'));
+  assert.equal((PUBLIC_INDEX_HTML.match(/role="menuitemradio" data-effort="/g) || []).length, 3);
+  assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="low"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="medium"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="high"'));
+  assert.equal(PUBLIC_INDEX_HTML.includes('data-effort="minimal"'), false);
   assert.ok(PUBLIC_APP_JS.includes("EFFORT_STORAGE_KEY"));
   assert.ok(PUBLIC_APP_JS.includes("thinkingEffort"));
 });
@@ -1985,12 +1988,14 @@ test("Multimodal chat attachments, /api/transcribe voice transcription, and D1 a
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-voice-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-ai-voice-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Lite"));
-  assert.ok(PUBLIC_INDEX_HTML.includes("DOG Swift"));
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Pro"));
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Ultra"));
+  assert.equal(PUBLIC_INDEX_HTML.includes("DOG Swift"), false);
   assert.equal(/flash/i.test(PUBLIC_INDEX_HTML), false);
   assert.ok(PUBLIC_APP_JS.includes("DOG Lite"));
+  assert.ok(PUBLIC_APP_JS.includes("DOG Pro"));
   assert.ok(PUBLIC_APP_JS.includes("DOG Ultra"));
+  assert.equal(PUBLIC_APP_JS.includes("DOG Swift"), false);
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
   assert.ok(PUBLIC_APP_JS.includes("/api/transcribe"));
 });
