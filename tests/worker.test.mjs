@@ -2034,6 +2034,8 @@ test("Multimodal chat attachments, /api/transcribe voice transcription, and D1 a
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-effort-trigger"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-voice-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-ai-voice-btn"'));
+  assert.equal(PUBLIC_INDEX_HTML.includes("account-mode-quick-btn"), false);
+  assert.equal(PUBLIC_APP_JS.includes("account-mode-quick-btn"), false);
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Lite"));
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Pro"));
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Ultra"));

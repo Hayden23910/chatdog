@@ -92,7 +92,6 @@
       ".account-tool-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#f3f4f6}" +
       ".account-tool-btn:active:not(:disabled){transform:scale(.94)}" +
       ".account-tool-btn:disabled{opacity:.4;cursor:not-allowed}" +
-      ".account-mode-quick-btn[data-mode=\"task\"]{color:#6ee7b7;background:rgba(16,185,129,.12)}" +
       ".account-voice-btn[aria-pressed=\"true\"]{color:#fca5a5;background:rgba(239,68,68,.2);box-shadow:0 0 0 2px rgba(239,68,68,.28)}" +
       ".account-effort-trigger{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 10px 0 8px;border-radius:999px;border:0;background:transparent;color:#c8ccd4;font:500 14px/1 var(--sans);cursor:pointer;transition:background .16s ease,color .16s ease}" +
       ".account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:rgba(255,255,255,.08);color:#f5f6f8}" +
@@ -647,8 +646,6 @@
       attachLimitNote: "最多 5 個附件 · 單檔上限 4 MB",
       dropHint: "放開即可附加圖片或檔案",
       removeAttachmentAria: "移除附件",
-      modeQuickChat: "目前：對話模式（點擊切換為任務）",
-      modeQuickTask: "目前：任務模式（點擊切換為對話）",
       voiceBtnAria: "即時語音輸入",
       aiVoiceBtnAria: "AI 高準度語音轉文字（廣東話／中英夾雜）",
       voiceListening: "正在聆聽… 講完再撳咪高峰停止",
@@ -814,8 +811,6 @@
       attachLimitNote: "最多 5 个附件 · 单文件上限 4 MB",
       dropHint: "松开即可附加图片或文件",
       removeAttachmentAria: "移除附件",
-      modeQuickChat: "当前：对话模式（点击切换为任务）",
-      modeQuickTask: "当前：任务模式（点击切换为对话）",
       voiceBtnAria: "实时语音输入",
       aiVoiceBtnAria: "AI 高准确度语音转文字",
       voiceListening: "正在聆听… 说完再点麦克风停止",
@@ -982,8 +977,6 @@
       attachLimitNote: "Up to 5 attachments · 4 MB max each",
       dropHint: "Drop photos or files to attach",
       removeAttachmentAria: "Remove attachment",
-      modeQuickChat: "Mode: Chat (click for Task)",
-      modeQuickTask: "Mode: Task (click for Chat)",
       voiceBtnAria: "Live voice dictation",
       aiVoiceBtnAria: "AI voice transcription",
       voiceListening: "Listening… click mic again to stop",
@@ -1149,8 +1142,6 @@
       attachLimitNote: "最大 5 件 · 1ファイル上限 4 MB",
       dropHint: "ここにドロップして添付",
       removeAttachmentAria: "添付を削除",
-      modeQuickChat: "現在：チャット（クリックでタスクへ）",
-      modeQuickTask: "現在：タスク（クリックでチャットへ）",
       voiceBtnAria: "リアルタイム音声入力",
       aiVoiceBtnAria: "AI 高精度音声文字起こし",
       voiceListening: "聞き取り中… もう一度押すと停止",
@@ -1610,21 +1601,6 @@
       const rightGroup = document.createElement("div");
       rightGroup.className = "account-composer-right";
 
-      const modeQBtn = document.createElement("button");
-      modeQBtn.type = "button";
-      modeQBtn.className = "account-tool-btn account-mode-quick-btn";
-      modeQBtn.id = "account-mode-quick-btn";
-      modeQBtn.dataset.mode = "chat";
-      const modeSvg = createSvgEl("svg", {
-        width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-        "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
-      });
-      modeSvg.append(
-        createSvgEl("path", { d: "M12 3l7 3v5c0 4.5-3 8.2-7 9.8-4-1.6-7-5.3-7-9.8V6l7-3z" }),
-        createSvgEl("path", { d: "M12 8.5v4M12 15.5h.01" })
-      );
-      modeQBtn.append(modeSvg);
-
       const micBtn = document.createElement("button");
       micBtn.type = "button";
       micBtn.className = "account-tool-btn account-voice-btn";
@@ -1669,9 +1645,9 @@
         stopSq.className = "account-stop-square";
         stopSq.setAttribute("aria-hidden", "true");
         sendBtn.append(arrowSvg, stopSq);
-        rightGroup.append(modeQBtn, micBtn, aiVBtn, sendBtn);
+        rightGroup.append(micBtn, aiVBtn, sendBtn);
       } else {
-        rightGroup.append(modeQBtn, micBtn, aiVBtn);
+        rightGroup.append(micBtn, aiVBtn);
       }
 
       composerBottom.append(leftGroup, rightGroup);
@@ -1696,7 +1672,6 @@
   const effortBar = q("#account-effort-bar", workspace);
   const effortLabelEl = q("#account-effort-label", workspace);
   const effortButtons = effortBar ? qa(".account-effort-btn", effortBar) : [];
-  const modeQuickBtn = q("#account-mode-quick-btn", workspace);
   const voiceBtn = q("#account-voice-btn", workspace);
   const aiVoiceBtn = q("#account-ai-voice-btn", workspace);
 
@@ -2486,12 +2461,6 @@
     setText("#account-attach-limit-note", t("attachLimitNote"));
     if (dropHint) dropHint.textContent = t("dropHint");
     if (voiceCancelBtn) voiceCancelBtn.textContent = t("voiceCancel");
-    if (modeQuickBtn) {
-      modeQuickBtn.dataset.mode = chatMode;
-      const modeTip = isTask ? t("modeQuickTask") : t("modeQuickChat");
-      modeQuickBtn.setAttribute("aria-label", modeTip);
-      modeQuickBtn.title = modeTip;
-    }
     if (voiceBtn) {
       voiceBtn.setAttribute("aria-label", t("voiceBtnAria"));
       voiceBtn.title = t("voiceBtnAria");
@@ -3486,7 +3455,6 @@
     if (promptInput) promptInput.disabled = sending;
     if (attachBtn) attachBtn.disabled = sending;
     if (effortTrigger) effortTrigger.disabled = sending;
-    if (modeQuickBtn) modeQuickBtn.disabled = sending;
     effortButtons.forEach(btn => {
       btn.disabled = sending;
     });
@@ -4761,11 +4729,6 @@
   // Workspace controls
   qa("[data-chat-mode]", workspace).forEach(btn => {
     btn.addEventListener("click", () => switchChatMode(btn.dataset.chatMode));
-  });
-
-  modeQuickBtn?.addEventListener("click", () => {
-    if (isSending) return;
-    switchChatMode(chatMode === "task" ? "chat" : "task");
   });
 
   attachBtn?.addEventListener("click", event => {
