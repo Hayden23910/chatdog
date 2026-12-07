@@ -140,15 +140,51 @@ const localAssets = {
 function createLocalMockGeminiFetch() {
   return async (url, options) => {
     const reqBody = JSON.parse(options.body || "{}");
-    const lastUser = [...(reqBody.contents || [])].reverse().find(m => m.role === "user")?.parts?.[0]?.text || "";
+    const lastUserObj = [...(reqBody.contents || [])].reverse().find(m => m.role === "user");
+    const userParts = Array.isArray(lastUserObj?.parts) ? lastUserObj.parts : [];
+    const lastUser = userParts.find(p => typeof p?.text === "string")?.text || "";
+    const inlineParts = userParts.filter(p => p?.inlineData?.mimeType);
+    const attachedFileHeaders = userParts
+      .filter(p => typeof p?.text === "string" && p.text.startsWith("[附帶檔案："))
+      .map(p => p.text.split("\n")[0]);
     const isTask = String(reqBody.systemInstruction?.parts?.[0]?.text || "").includes("分步驟");
     const effortLevel = reqBody.generationConfig?.thinkingConfig?.thinkingLevel || "minimal";
     const modelMatch = String(url || "").match(/\/models\/([^:?/]+)/);
     const modelName = modelMatch ? modelMatch[1] : "local-mock";
 
+    // Handle local mock voice transcription requests
+    const hasAudioTranscribe =
+      inlineParts.some(p => String(p.inlineData.mimeType || "").startsWith("audio/")) &&
+      lastUser.includes("轉寫成文字");
+    if (hasAudioTranscribe) {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [{ text: "你好 ChatDOG，呢段係本機模擬嘅 AI 語音轉文字測試。" }]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const imageCount = inlineParts.filter(p => String(p.inlineData.mimeType || "").startsWith("image/")).length;
+    const binaryFileCount = inlineParts.length - imageCount;
+    const attachmentSummaryParts = [];
+    if (imageCount > 0) attachmentSummaryParts.push(`${imageCount} 張圖片`);
+    if (binaryFileCount > 0) attachmentSummaryParts.push(`${binaryFileCount} 個二進位檔案`);
+    if (attachedFileHeaders.length > 0) attachmentSummaryParts.push(`${attachedFileHeaders.length} 個文字檔案`);
+    const attachmentSummary = attachmentSummaryParts.length
+      ? `\n\n> 已接收附件：**${attachmentSummaryParts.join("、")}**${attachedFileHeaders.length ? `（${attachedFileHeaders.slice(0, 2).join(" / ")}）` : ""}`
+      : "";
+
     const reply = isTask
-      ? `### 任務拆解（本機預覽模擬回覆 · ${modelName} / effort: ${effortLevel}）\n\n收到你嘅目標：**${lastUser}**\n\n1. **確認核心目標**：先寫清楚今次最想完成嘅成果。\n2. **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n3. **檢查同調整**：完成每一步之後記錄進度。\n\n\`\`\`\n提示：目前係本機測試模式（未設定 GEMINI_API_KEY），部署上 Cloudflare 後就會自動連接真正 Gemini AI。\n\`\`\``
-      : `你好！收到你問：**${lastUser}**\n\n呢個係 **ChatDOG v2.0 本機預覽模式** 嘅即時串流模擬回覆（\`${modelName}\` · thinking effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- **粗體**、\`行內程式碼\` 同清單 Markdown 即時渲染\n- 本機 SQLite 雲端同步模擬儲存\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 Gemini！`;
+      ? `### 任務拆解（本機預覽模擬回覆 · ${modelName} / effort: ${effortLevel}）\n\n收到你嘅目標：**${lastUser}**${attachmentSummary}\n\n1. **確認核心目標**：先寫清楚今次最想完成嘅成果。\n2. **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n3. **檢查同調整**：完成每一步之後記錄進度。\n\n\`\`\`\n提示：目前係本機測試模式（未設定 GEMINI_API_KEY），部署上 Cloudflare 後就會自動連接真正 Gemini AI。\n\`\`\``
+      : `你好！收到你問：**${lastUser}**${attachmentSummary}\n\n呢個係 **ChatDOG v2.0 本機預覽模式** 嘅即時串流模擬回覆（\`${modelName}\` · thinking effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- 支援圖片、檔案同語音轉文字輸入\n- 本機 SQLite 雲端同步模擬儲存\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 Gemini！`;
 
     if (String(url || "").includes(":streamGenerateContent")) {
       const encoder = new TextEncoder();

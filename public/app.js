@@ -9,6 +9,18 @@
   const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;
   const MAX_CONTEXT_MESSAGES = 20;
   const MAX_USER_CHARS = 800;
+  const MAX_ATTACHMENTS = 5;
+  const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+  const MAX_TOTAL_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+  const MAX_TEXT_ATTACHMENT_CHARS = 40000;
+  const MAX_VOICE_SECONDS = 120;
+  const TEXT_FILE_EXTENSIONS = new Set([
+    "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "css",
+    "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "java", "c", "cpp", "cc", "h",
+    "hpp", "go", "rs", "rb", "php", "sh", "bash", "zsh", "sql", "yaml", "yml",
+    "toml", "ini", "env", "log", "svg"
+  ]);
+  const ALLOWED_AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "ogg", "webm", "aac", "flac"]);
 
   const q = (selector, root = document) => root.querySelector(selector);
   const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -38,23 +50,101 @@
       ".account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}" +
       ".account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}" +
       "@keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}" +
-      ".account-composer-bottom{gap:8px;margin-top:6px;min-width:0}" +
-      ".account-composer-bottom #account-chat-status{margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
-      ".account-composer-bottom .account-send{flex:none}" +
-      ".account-effort-bar{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:#101218;border:1px solid #262a35;flex:0 1 auto;min-width:0;max-width:calc(100% - 42px);overflow-x:auto;scrollbar-width:none}" +
-      ".account-effort-bar::-webkit-scrollbar{display:none}" +
-      ".account-effort-label{font:600 10px var(--mono);color:#858d9c;padding:0 5px 0 7px;white-space:nowrap;user-select:none}" +
-      ".account-effort-btn{border:0;background:transparent;color:#969fae;font:600 11px/1 var(--sans);padding:6px 9px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:background .18s ease,color .18s ease,box-shadow .18s ease,transform .14s ease}" +
-      ".account-effort-btn:hover:not(:disabled){color:#eef0f4;background:rgba(255,255,255,.06)}" +
-      ".account-effort-btn:active:not(:disabled){transform:scale(.96)}" +
-      ".account-effort-btn:disabled{opacity:.48;cursor:not-allowed}" +
-      ".account-effort-btn[data-effort=\"minimal\"][aria-checked=\"true\"]{background:rgba(217,241,108,.18);color:#e4f88a;box-shadow:inset 0 0 0 1px rgba(217,241,108,.38)}" +
-      ".account-effort-btn[data-effort=\"low\"][aria-checked=\"true\"]{background:rgba(129,140,248,.22);color:#cdd4ff;box-shadow:inset 0 0 0 1px rgba(129,140,248,.42)}" +
-      ".account-effort-btn[data-effort=\"medium\"][aria-checked=\"true\"]{background:rgba(168,85,247,.24);color:#e9d5ff;box-shadow:inset 0 0 0 1px rgba(192,132,252,.45)}" +
-      ".account-effort-btn[data-effort=\"high\"][aria-checked=\"true\"]{background:rgba(251,146,60,.22);color:#fed7aa;box-shadow:inset 0 0 0 1px rgba(251,146,60,.46)}" +
-      "@media(max-width:560px){.account-composer-bottom{flex-wrap:wrap}.account-composer-bottom #account-chat-status{order:3;flex:1 0 100%;margin-left:4px}.account-composer-bottom .account-send{margin-left:auto}}" +
-      "@media(max-width:440px){.account-effort-label{display:none}.account-effort-btn{padding:6px 8px}}" +
-      "@media(prefers-color-scheme:light){.account-effort-bar{background:#eef2ea;border-color:#d6dfd2}.account-effort-label{color:#677468}.account-effort-btn{color:#566357}.account-effort-btn:hover:not(:disabled){color:#1f2a20;background:rgba(0,0,0,.04)}.account-effort-btn[data-effort=\"minimal\"][aria-checked=\"true\"]{background:#e6f4b2;color:#2f4311;box-shadow:inset 0 0 0 1px #b8cf6a}.account-effort-btn[data-effort=\"low\"][aria-checked=\"true\"]{background:#e3e8fc;color:#253b8a;box-shadow:inset 0 0 0 1px #b5c3f5}.account-effort-btn[data-effort=\"medium\"][aria-checked=\"true\"]{background:#f0e6fe;color:#5b21b6;box-shadow:inset 0 0 0 1px #d0b4fc}.account-effort-btn[data-effort=\"high\"][aria-checked=\"true\"]{background:#ffedd5;color:#9a3412;box-shadow:inset 0 0 0 1px #fdba74}}" +
+      ".account-composer-position{width:min(680px,calc(100% - 24px))}" +
+      ".account-composer-shell{position:relative;padding:5px;border-radius:26px;background:#0e0f13;border:1px solid rgba(255,255,255,.08);box-shadow:0 16px 42px rgba(0,0,0,.52);transition:border-color .18s ease,box-shadow .18s ease}" +
+      ".account-composer-shell:focus-within{border-color:rgba(255,255,255,.16);box-shadow:0 18px 46px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.05)}" +
+      ".account-composer-shell.is-dragover{border-color:rgba(147,197,253,.7);box-shadow:0 0 0 2px rgba(96,165,250,.28),0 18px 46px rgba(0,0,0,.6)}" +
+      ".account-composer{position:relative;border-radius:21px;background:#1a1b1f;border:1px solid rgba(255,255,255,.11);padding:13px 14px 10px;box-shadow:none;display:grid;gap:8px;transition:border-color .18s ease,background-color .18s ease}" +
+      ".account-composer:focus-within{border-color:rgba(255,255,255,.2);box-shadow:none}" +
+      ".account-composer .account-composer-context{display:none}" +
+      ".account-composer textarea{min-height:28px;max-height:150px;padding:2px 4px;font:400 16px/1.5 var(--sans);color:#eef0f4;background:transparent;border:0;resize:none}" +
+      ".account-composer textarea::placeholder{color:#8f949e;opacity:1}" +
+      ".account-drop-hint{position:absolute;inset:0;z-index:8;border-radius:20px;background:rgba(22,25,34,.92);border:1.5px dashed rgba(147,197,253,.75);display:grid;place-items:center;font:600 14px var(--sans);color:#dbeafe;pointer-events:none;backdrop-filter:blur(4px)}" +
+      ".account-drop-hint[hidden]{display:none}" +
+      ".account-attachments{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:thin}" +
+      ".account-attachments[hidden]{display:none}" +
+      ".account-att-chip{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;max-width:210px;padding:6px 28px 6px 8px;border-radius:12px;background:#24262d;border:1px solid rgba(255,255,255,.1);color:#e5e7eb;font:500 12px/1.25 var(--sans)}" +
+      ".account-att-chip--image{padding:0;width:58px;height:58px;overflow:hidden;border-radius:12px;background:#141519}" +
+      ".account-att-chip--image img{width:100%;height:100%;object-fit:cover;display:block}" +
+      ".account-att-badge{flex:none;padding:3px 6px;border-radius:6px;background:rgba(129,140,248,.18);color:#c7d2fe;font:700 10px/1 var(--mono);text-transform:uppercase}" +
+      ".account-att-info{min-width:0;display:grid;gap:2px}" +
+      ".account-att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#f3f4f6}" +
+      ".account-att-size{font:10px var(--mono);color:#9ca3af}" +
+      ".account-att-remove{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(10,11,15,.78);color:#f3f4f6;font-size:13px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .15s ease,transform .12s ease}" +
+      ".account-att-remove:hover{background:#ef4444;color:#fff;transform:scale(1.06)}" +
+      ".account-voice-banner{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;background:rgba(239,68,68,.12);border:1px solid rgba(248,113,113,.32);color:#fecaca;font:500 12px/1.3 var(--sans)}" +
+      ".account-voice-banner[hidden]{display:none}" +
+      ".account-voice-banner.is-transcribing{background:rgba(129,140,248,.14);border-color:rgba(165,180,252,.36);color:#e0e7ff}" +
+      ".account-voice-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;flex:none;animation:chatdog-voice-pulse 1.1s ease-in-out infinite}" +
+      ".account-voice-banner.is-transcribing .account-voice-dot{background:#818cf8}" +
+      "@keyframes chatdog-voice-pulse{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1.25);opacity:1}}" +
+      ".account-voice-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+      ".account-voice-timer{font:600 11px var(--mono);color:#fca5a5;flex:none}" +
+      ".account-voice-cancel{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:3px 9px;font:600 11px var(--sans);cursor:pointer;flex:none}" +
+      ".account-voice-cancel:hover{background:rgba(255,255,255,.15)}" +
+      ".account-composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;min-width:0}" +
+      ".account-composer-left,.account-composer-right{display:flex;align-items:center;gap:6px;min-width:0}" +
+      ".account-composer-left{flex:1 1 auto}" +
+      ".account-composer-right{flex:none}" +
+      ".account-pop-wrap{position:relative;flex:none}" +
+      ".account-effort-wrap{min-width:0;flex:0 1 auto}" +
+      ".account-tool-btn{width:34px;height:34px;border-radius:50%;border:0;background:transparent;color:#9da2ac;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .16s ease,color .16s ease,transform .12s ease}" +
+      ".account-tool-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#f3f4f6}" +
+      ".account-tool-btn:active:not(:disabled){transform:scale(.94)}" +
+      ".account-tool-btn:disabled{opacity:.4;cursor:not-allowed}" +
+      ".account-mode-quick-btn[data-mode=\"task\"]{color:#6ee7b7;background:rgba(16,185,129,.12)}" +
+      ".account-voice-btn[aria-pressed=\"true\"]{color:#fca5a5;background:rgba(239,68,68,.2);box-shadow:0 0 0 2px rgba(239,68,68,.28)}" +
+      ".account-effort-trigger{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 10px 0 8px;border-radius:999px;border:0;background:transparent;color:#c8ccd4;font:500 14px/1 var(--sans);cursor:pointer;transition:background .16s ease,color .16s ease}" +
+      ".account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:rgba(255,255,255,.08);color:#f5f6f8}" +
+      ".account-effort-trigger:disabled{opacity:.45;cursor:not-allowed}" +
+      ".account-sparkle-icon,.account-chevron-icon{flex:none}" +
+      ".account-effort-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}" +
+      ".account-chevron-icon{opacity:.75;transition:transform .18s ease}" +
+      ".account-effort-trigger[aria-expanded=\"true\"] .account-chevron-icon{transform:rotate(180deg)}" +
+      ".account-popover{position:absolute;left:0;bottom:calc(100% + 10px);z-index:30;min-width:236px;padding:6px;border-radius:16px;background:#1f2128;border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 46px rgba(0,0,0,.62);display:grid;gap:3px;transform-origin:bottom left;animation:chatdog-pop-in .16s cubic-bezier(.22,1,.36,1)}" +
+      ".account-popover[hidden]{display:none}" +
+      "@keyframes chatdog-pop-in{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}" +
+      ".account-pop-head{padding:6px 10px 4px;font:600 11px var(--mono);letter-spacing:.04em;color:#8e95a3}" +
+      ".account-pop-foot{padding:6px 10px 4px;margin-top:2px;border-top:1px solid rgba(255,255,255,.08);font:500 11px var(--sans);color:#8a919f}" +
+      ".account-pop-item,.account-effort-btn{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:11px;background:transparent;color:#e5e7eb;text-align:left;cursor:pointer;font:500 13px/1.3 var(--sans);transition:background .14s ease,color .14s ease}" +
+      ".account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#fff}" +
+      ".account-pop-item:disabled,.account-effort-btn:disabled{opacity:.45;cursor:not-allowed}" +
+      ".account-pop-icon{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);display:grid;place-items:center;color:#d1d5db;flex:none}" +
+      ".account-pop-copy,.account-effort-copy{min-width:0;flex:1;display:grid;gap:2px}" +
+      ".account-pop-copy b,.account-effort-name{font:600 13px/1.2 var(--sans);color:#f3f4f6}" +
+      ".account-pop-copy small,.account-effort-sub{font:400 11px/1.3 var(--sans);color:#9ca3af}" +
+      ".account-effort-dot{width:8px;height:8px;border-radius:50%;flex:none}" +
+      ".account-effort-btn[data-effort=\"minimal\"] .account-effort-dot{background:#d9f16c}" +
+      ".account-effort-btn[data-effort=\"low\"] .account-effort-dot{background:#818cf8}" +
+      ".account-effort-btn[data-effort=\"medium\"] .account-effort-dot{background:#c084fc}" +
+      ".account-effort-btn[data-effort=\"high\"] .account-effort-dot{background:#fb923c}" +
+      ".account-effort-check{opacity:0;font-weight:700;color:#e4f88a;margin-left:auto;flex:none}" +
+      ".account-effort-btn[aria-checked=\"true\"]{background:rgba(255,255,255,.09)}" +
+      ".account-effort-btn[aria-checked=\"true\"] .account-effort-check{opacity:1}" +
+      ".account-ai-voice-btn{width:36px;height:36px;border-radius:50%;border:0;background:#ffffff;color:#111317;display:grid;place-items:center;cursor:pointer;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .14s ease,background .16s ease,color .16s ease,box-shadow .16s ease}" +
+      ".account-ai-voice-btn:hover:not(:disabled){transform:scale(1.04);background:#f3f4f6}" +
+      ".account-ai-voice-btn:active:not(:disabled){transform:scale(.94)}" +
+      ".account-ai-voice-btn:disabled{opacity:.48;cursor:not-allowed;transform:none}" +
+      ".account-ai-voice-btn[aria-pressed=\"true\"]{background:#ef4444;color:#ffffff;box-shadow:0 0 0 4px rgba(239,68,68,.28)}" +
+      ".account-ai-voice-btn.is-transcribing{background:#818cf8;color:#ffffff}" +
+      ".account-composer-bottom .account-send{width:36px;height:36px;border-radius:50%;border:0;background:#2a2c32;color:#a0a5b1;display:grid;place-items:center;cursor:pointer;flex:none;padding:0;transition:background .16s ease,color .16s ease,transform .14s ease,box-shadow .16s ease}" +
+      ".account-composer-bottom .account-send.is-ready{background:#eef0f4;color:#111317;box-shadow:0 4px 14px rgba(0,0,0,.3)}" +
+      ".account-composer-bottom .account-send.is-ready:hover{background:#ffffff;transform:scale(1.04)}" +
+      ".account-composer-bottom .account-send.is-stopping{background:#2b2c31;color:#ef5350;opacity:1;cursor:pointer}" +
+      ".account-composer-bottom .account-send.is-stopping:hover{background:#373840}" +
+      ".account-stop-square{display:none;width:12px;height:12px;border-radius:3px;background:#ef5350}" +
+      ".account-composer-bottom .account-send.is-stopping .account-send-arrow{display:none}" +
+      ".account-composer-bottom .account-send.is-stopping .account-stop-square{display:block}" +
+      ".account-composer-meta{display:flex;align-items:center;justify-content:center;padding:5px 8px 0;min-height:18px}" +
+      ".account-composer-meta #account-chat-status{font:500 11px/1.3 var(--sans);color:#7c8391;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}" +
+      ".account-user-message{display:flex;flex-direction:column;gap:8px}" +
+      ".account-msg-attachments{display:flex;flex-wrap:wrap;gap:8px}" +
+      ".account-msg-photo{max-width:220px;max-height:170px;border-radius:12px;object-fit:cover;border:1px solid rgba(255,255,255,.12);display:block}" +
+      ".account-msg-file-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font:500 12px/1.2 var(--sans);color:inherit;max-width:100%}" +
+      ".account-msg-file-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}" +
+      ".account-msg-text{white-space:pre-wrap;overflow-wrap:anywhere}" +
+      "@media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:214px;max-width:calc(100vw - 36px)}}" +
+      "@media(prefers-color-scheme:light){.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#9eb56a}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#7f8b7f}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#60a5fa}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#6b766c}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#586559}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#6a766b;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#687469}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#6c776d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#6d796e}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-timer{color:#b91c1c}}" +
       "@media(prefers-color-scheme:light){.account-reply pre{background:#e9eee6;color:#202820;border:1px solid #d4ddd1}.account-reply hr{border-top-color:#d4ddd1}}" +
       ".account-message{font-size:12px;line-height:1.45}" +
       "@media(prefers-color-scheme:dark){.account-message{color:#b8df9e}}" +
@@ -518,8 +608,8 @@
       subtitleTask: "寫低目標，ChatDOG 會幫你拆成清晰步驟。",
       composerHintChat: "直接問 ChatDOG 任何問題",
       composerHintTask: "先講目標，ChatDOG 會逐步協助",
-      promptChat: "問 ChatDOG 任何問題…",
-      promptTask: "描述一件想完成嘅事…",
+      promptChat: "問 ChatDOG 任何問題，可加相片、檔案或語音…",
+      promptTask: "描述想完成嘅任務，可加相片、檔案或語音…",
       thinkingChat: "諗緊",
       thinkingTask: "整理步驟中",
       waitingChat: "正在等候 AI 回覆…",
@@ -535,15 +625,50 @@
       deletingBtn: "刪除中…",
       deleteMsgCount: "{n} 則訊息",
       effortAria: "AI 思考強度",
-      effortLabel: "思考",
+      effortLabel: "AI 思考強度",
+      effortTriggerPrefix: "ChatDOG ",
       effortMinimal: "極速",
+      effortMinimalSub: "Flash Lite · 最快回覆",
       effortMinimalTip: "極速回覆（最少思考時間）",
       effortLow: "輕量",
+      effortLowSub: "Flash Lite · 輕度思考",
       effortLowTip: "輕量思考（兼顧速度與準確度）",
       effortMedium: "均衡",
+      effortMediumSub: "3.8 Flash · 均衡推理",
       effortMediumTip: "中等思考（較深入分析問題）",
       effortHigh: "深度",
+      effortHighSub: "3.8 Flash · 深度推理",
       effortHighTip: "深度思考（適合複雜推理與規劃）",
+      attachAria: "附加圖片或檔案",
+      attachmentsAria: "已附加圖片與檔案",
+      addPhoto: "上傳相片",
+      addPhotoDesc: "PNG、JPG、WebP（支援貼上截圖）",
+      addFile: "上傳檔案",
+      addFileDesc: "PDF、文字、CSV、程式碼或音訊",
+      attachLimitNote: "最多 5 個附件 · 單檔上限 4 MB",
+      dropHint: "放開即可附加圖片或檔案",
+      removeAttachmentAria: "移除附件",
+      modeQuickChat: "目前：對話模式（點擊切換為任務）",
+      modeQuickTask: "目前：任務模式（點擊切換為對話）",
+      voiceBtnAria: "即時語音輸入",
+      aiVoiceBtnAria: "AI 高準度語音轉文字（廣東話／中英夾雜）",
+      voiceListening: "正在聆聽… 講完再撳咪高峰停止",
+      voiceRecording: "AI 錄音中… 再撳一下開始轉寫",
+      voiceTranscribing: "AI 正在轉寫語音…",
+      voiceCancel: "取消",
+      voiceDone: "語音已轉成文字，可編輯或直接送出。",
+      voiceEmpty: "未偵測到清晰語音，請再試一次。",
+      sendAria: "送出訊息",
+      stopAria: "停止回覆",
+      stoppedStatus: "已停止生成回覆。",
+      errTooManyAttachments: `每次最多可附帶 ${MAX_ATTACHMENTS} 個圖片或檔案。`,
+      errAttachmentTooLarge: "單一檔案上限為 4 MB，請縮小後再試。",
+      errTotalAttachmentsTooLarge: "所有附件合計唔可以超過 8 MB。",
+      errUnsupportedFile: "暫不支援呢種檔案格式，請用圖片、PDF、音訊或純文字／程式碼檔案。",
+      errAttachmentRead: "讀取檔案失敗，請再試一次。",
+      errMicDenied: "未有咪高峰權限，請喺瀏覽器允許使用咪高峰。",
+      errVoiceUnsupported: "目前瀏覽器未支援錄音／語音輸入。",
+      errTranscribeFailed: "語音轉文字失敗，請稍後再試。",
       pwTitle: "更改密碼",
       pwOld: "舊密碼",
       pwNext: "新密碼",
@@ -651,8 +776,8 @@
       subtitleTask: "写下目标，ChatDOG 会帮你拆成清晰步骤。",
       composerHintChat: "直接向 ChatDOG 提问",
       composerHintTask: "先说目标，ChatDOG 会逐步协助",
-      promptChat: "问 ChatDOG 任何问题…",
-      promptTask: "描述一件想完成的事…",
+      promptChat: "问 ChatDOG 任何问题，可加图片、文件或语音…",
+      promptTask: "描述想完成的任务，可加图片、文件或语音…",
       thinkingChat: "思考中",
       thinkingTask: "整理步骤中",
       waitingChat: "正在等待 AI 回复…",
@@ -668,15 +793,50 @@
       deletingBtn: "删除中…",
       deleteMsgCount: "{n} 条消息",
       effortAria: "AI 思考强度",
-      effortLabel: "思考",
+      effortLabel: "AI 思考强度",
+      effortTriggerPrefix: "ChatDOG ",
       effortMinimal: "极速",
+      effortMinimalSub: "Flash Lite · 最快回复",
       effortMinimalTip: "极速回复（最少思考时间）",
       effortLow: "轻量",
+      effortLowSub: "Flash Lite · 轻度思考",
       effortLowTip: "轻量思考（兼顾速度与准确度）",
       effortMedium: "均衡",
+      effortMediumSub: "3.8 Flash · 均衡推理",
       effortMediumTip: "中等思考（较深入分析问题）",
       effortHigh: "深度",
+      effortHighSub: "3.8 Flash · 深度推理",
       effortHighTip: "深度思考（适合复杂推理与规划）",
+      attachAria: "附加图片或文件",
+      attachmentsAria: "已附加图片与文件",
+      addPhoto: "上传图片",
+      addPhotoDesc: "PNG、JPG、WebP（支持粘贴截图）",
+      addFile: "上传文件",
+      addFileDesc: "PDF、文本、CSV、代码或音频",
+      attachLimitNote: "最多 5 个附件 · 单文件上限 4 MB",
+      dropHint: "松开即可附加图片或文件",
+      removeAttachmentAria: "移除附件",
+      modeQuickChat: "当前：对话模式（点击切换为任务）",
+      modeQuickTask: "当前：任务模式（点击切换为对话）",
+      voiceBtnAria: "实时语音输入",
+      aiVoiceBtnAria: "AI 高准确度语音转文字",
+      voiceListening: "正在聆听… 说完再点麦克风停止",
+      voiceRecording: "AI 录音中… 再点一次开始转写",
+      voiceTranscribing: "AI 正在转写语音…",
+      voiceCancel: "取消",
+      voiceDone: "语音已转为文字，可编辑或直接发送。",
+      voiceEmpty: "未检测到清晰语音，请再试一次。",
+      sendAria: "发送消息",
+      stopAria: "停止回复",
+      stoppedStatus: "已停止生成回复。",
+      errTooManyAttachments: `每次最多可附带 ${MAX_ATTACHMENTS} 个图片或文件。`,
+      errAttachmentTooLarge: "单个文件上限为 4 MB，请压缩后再试。",
+      errTotalAttachmentsTooLarge: "所有附件合计不可超过 8 MB。",
+      errUnsupportedFile: "暂不支持此文件格式，请使用图片、PDF、音频或纯文本／代码文件。",
+      errAttachmentRead: "读取文件失败，请再试一次。",
+      errMicDenied: "未获得麦克风权限，请在浏览器允许使用麦克风。",
+      errVoiceUnsupported: "当前浏览器暂不支持录音或语音输入。",
+      errTranscribeFailed: "语音转文字失败，请稍后再试。",
       pwTitle: "修改密码",
       pwOld: "当前密码",
       pwNext: "新密码",
@@ -784,8 +944,8 @@
       subtitleTask: "Describe your goal and ChatDOG will break it into clear steps.",
       composerHintChat: "Ask ChatDOG anything",
       composerHintTask: "Share your goal for step-by-step help",
-      promptChat: "Ask ChatDOG anything…",
-      promptTask: "Describe a task you want to complete…",
+      promptChat: "Ask anything — add photos, files, or voice…",
+      promptTask: "Describe your task — add photos, files, or voice…",
       thinkingChat: "Thinking",
       thinkingTask: "Planning steps",
       waitingChat: "Waiting for AI reply…",
@@ -802,15 +962,50 @@
       deleteMsgCount: "{n} messages",
       deleteMsgOne: "1 message",
       effortAria: "AI thinking effort",
-      effortLabel: "Think",
+      effortLabel: "Thinking effort",
+      effortTriggerPrefix: "ChatDOG ",
       effortMinimal: "Minimal",
+      effortMinimalSub: "Flash Lite · Fastest replies",
       effortMinimalTip: "Fastest replies with minimal thinking",
       effortLow: "Low",
+      effortLowSub: "Flash Lite · Light thinking",
       effortLowTip: "Light thinking for quick, clear answers",
       effortMedium: "Medium",
+      effortMediumSub: "3.8 Flash · Balanced reasoning",
       effortMediumTip: "Balanced reasoning for harder prompts",
       effortHigh: "High",
+      effortHighSub: "3.8 Flash · Deep reasoning",
       effortHighTip: "Deepest thinking for complex reasoning",
+      attachAria: "Attach photos or files",
+      attachmentsAria: "Attached photos and files",
+      addPhoto: "Upload photo",
+      addPhotoDesc: "PNG, JPG, WebP (or paste screenshots)",
+      addFile: "Upload files",
+      addFileDesc: "PDF, text, CSV, code, or audio",
+      attachLimitNote: "Up to 5 attachments · 4 MB max each",
+      dropHint: "Drop photos or files to attach",
+      removeAttachmentAria: "Remove attachment",
+      modeQuickChat: "Mode: Chat (click for Task)",
+      modeQuickTask: "Mode: Task (click for Chat)",
+      voiceBtnAria: "Live voice dictation",
+      aiVoiceBtnAria: "AI voice transcription",
+      voiceListening: "Listening… click mic again to stop",
+      voiceRecording: "Recording for AI transcription… click to stop",
+      voiceTranscribing: "Transcribing voice with AI…",
+      voiceCancel: "Cancel",
+      voiceDone: "Voice transcribed. Review or press Enter to send.",
+      voiceEmpty: "No clear speech detected. Please try again.",
+      sendAria: "Send message",
+      stopAria: "Stop generating",
+      stoppedStatus: "Generation stopped.",
+      errTooManyAttachments: `You can attach up to ${MAX_ATTACHMENTS} photos or files per message.`,
+      errAttachmentTooLarge: "Each attachment must be 4 MB or smaller.",
+      errTotalAttachmentsTooLarge: "Total attachments cannot exceed 8 MB.",
+      errUnsupportedFile: "Unsupported file type. Use images, PDF, audio, or text/code files.",
+      errAttachmentRead: "Could not read that file. Please try again.",
+      errMicDenied: "Microphone access was denied. Please allow microphone permission.",
+      errVoiceUnsupported: "Voice recording/dictation is not supported in this browser.",
+      errTranscribeFailed: "Voice transcription failed. Please try again.",
       pwTitle: "Change password",
       pwOld: "Current password",
       pwNext: "New password",
@@ -918,8 +1113,8 @@
       subtitleTask: "目標を書くと、ChatDOG が手順を整理します。",
       composerHintChat: "ChatDOG に何でも聞いてください",
       composerHintTask: "目標を入力すると手順ごとに支援します",
-      promptChat: "ChatDOG に何でも聞いてください…",
-      promptTask: "達成したいタスクを入力…",
+      promptChat: "何でも聞いてください（写真・ファイル・音声対応）…",
+      promptTask: "タスクを入力（写真・ファイル・音声対応）…",
       thinkingChat: "考え中",
       thinkingTask: "手順を整理中",
       waitingChat: "AI の応答を待っています…",
@@ -935,15 +1130,50 @@
       deletingBtn: "削除中…",
       deleteMsgCount: "{n} 件のメッセージ",
       effortAria: "AI 思考レベル",
-      effortLabel: "思考",
+      effortLabel: "AI 思考レベル",
+      effortTriggerPrefix: "ChatDOG ",
       effortMinimal: "最速",
+      effortMinimalSub: "Flash Lite · 最速応答",
       effortMinimalTip: "最小限の思考で最速応答",
       effortLow: "低",
+      effortLowSub: "Flash Lite · 軽い思考",
       effortLowTip: "軽い思考で素早く回答",
       effortMedium: "中",
+      effortMediumSub: "3.8 Flash · バランス推論",
       effortMediumTip: "バランスの取れた推論",
       effortHigh: "高",
+      effortHighSub: "3.8 Flash · 深い推論",
       effortHighTip: "複雑な課題向けの深い思考",
+      attachAria: "写真またはファイルを添付",
+      attachmentsAria: "添付された写真とファイル",
+      addPhoto: "写真をアップロード",
+      addPhotoDesc: "PNG・JPG・WebP（貼り付け対応）",
+      addFile: "ファイルをアップロード",
+      addFileDesc: "PDF・テキスト・CSV・コード・音声",
+      attachLimitNote: "最大 5 件 · 1ファイル上限 4 MB",
+      dropHint: "ここにドロップして添付",
+      removeAttachmentAria: "添付を削除",
+      modeQuickChat: "現在：チャット（クリックでタスクへ）",
+      modeQuickTask: "現在：タスク（クリックでチャットへ）",
+      voiceBtnAria: "リアルタイム音声入力",
+      aiVoiceBtnAria: "AI 高精度音声文字起こし",
+      voiceListening: "聞き取り中… もう一度押すと停止",
+      voiceRecording: "AI 録音中… もう一度押すと文字起こし",
+      voiceTranscribing: "AI が音声を文字起こし中…",
+      voiceCancel: "キャンセル",
+      voiceDone: "音声を文字起こししました。",
+      voiceEmpty: "音声を認識できませんでした。もう一度お試しください。",
+      sendAria: "送信",
+      stopAria: "生成を停止",
+      stoppedStatus: "生成を停止しました。",
+      errTooManyAttachments: `添付は最大 ${MAX_ATTACHMENTS} 件までです。`,
+      errAttachmentTooLarge: "1ファイルあたり 4 MB 以下にしてください。",
+      errTotalAttachmentsTooLarge: "添付ファイルの合計は 8 MB 以下にしてください。",
+      errUnsupportedFile: "この形式には未対応です。画像・PDF・音声・テキスト／コードをご利用ください。",
+      errAttachmentRead: "ファイルの読み込みに失敗しました。",
+      errMicDenied: "マイクの権限が許可されていません。",
+      errVoiceUnsupported: "このブラウザは音声入力に対応していません。",
+      errTranscribeFailed: "音声の文字起こしに失敗しました。",
       pwTitle: "パスワードを変更",
       pwOld: "現在のパスワード",
       pwNext: "新しいパスワード",
@@ -1164,37 +1394,327 @@
   const newChatBtn = q("#account-new-chat");
   const chatForm = q("#account-chat-form");
   const promptInput = q("#account-prompt");
-  const sendBtn = q(".account-send", workspace);
+  const sendBtn = q("#account-send-btn", workspace) || q(".account-send", workspace);
   const chatStatus = q("#account-chat-status");
 
-  // Ensure AI Thinking Effort selector exists (also supports legacy HTML via Quick Edit)
-  let effortBar = q("#account-effort-bar", workspace);
-  let effortLabelEl = q("#account-effort-label", workspace);
-  if (!effortBar && chatForm) {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function createSvgEl(tag, attrs = {}) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      el.setAttribute(k, String(v));
+    }
+    return el;
+  }
+
+  // Upgrade legacy static HTML composer (e.g. Quick Edit) into the modern multimodal composer
+  if (chatForm && !q("#account-attach-btn", chatForm)) {
+    const pos = chatForm.parentElement;
+    if (pos && !chatForm.closest(".account-composer-shell")) {
+      const shell = document.createElement("div");
+      shell.className = "account-composer-shell";
+      shell.id = "account-composer-shell";
+      chatForm.before(shell);
+      shell.append(chatForm);
+    }
+    const attachmentsEl = document.createElement("div");
+    attachmentsEl.className = "account-attachments";
+    attachmentsEl.id = "account-attachments";
+    attachmentsEl.hidden = true;
+    const photoIn = document.createElement("input");
+    photoIn.type = "file";
+    photoIn.id = "account-photo-input";
+    photoIn.accept = "image/*";
+    photoIn.multiple = true;
+    photoIn.hidden = true;
+    const fileIn = document.createElement("input");
+    fileIn.type = "file";
+    fileIn.id = "account-file-input";
+    fileIn.accept =
+      ".pdf,.txt,.md,.csv,.json,.xml,.html,.css,.js,.mjs,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.h,.go,.rs,.rb,.php,.sh,.sql,.yaml,.yml,.log,application/pdf,text/*,audio/*";
+    fileIn.multiple = true;
+    fileIn.hidden = true;
+    const dropHintEl = document.createElement("div");
+    dropHintEl.className = "account-drop-hint";
+    dropHintEl.id = "account-drop-hint";
+    dropHintEl.hidden = true;
+    dropHintEl.setAttribute("aria-hidden", "true");
+    promptInput?.before(attachmentsEl, photoIn, fileIn, dropHintEl);
+
+    const voiceBannerEl = document.createElement("div");
+    voiceBannerEl.className = "account-voice-banner";
+    voiceBannerEl.id = "account-voice-banner";
+    voiceBannerEl.hidden = true;
+    voiceBannerEl.setAttribute("role", "status");
+    voiceBannerEl.setAttribute("aria-live", "polite");
+    const vDot = document.createElement("span");
+    vDot.className = "account-voice-dot";
+    vDot.setAttribute("aria-hidden", "true");
+    const vText = document.createElement("span");
+    vText.className = "account-voice-text";
+    vText.id = "account-voice-text";
+    const vTimer = document.createElement("span");
+    vTimer.className = "account-voice-timer";
+    vTimer.id = "account-voice-timer";
+    const vCancel = document.createElement("button");
+    vCancel.type = "button";
+    vCancel.className = "account-voice-cancel";
+    vCancel.id = "account-voice-cancel";
+    voiceBannerEl.append(vDot, vText, vTimer, vCancel);
+    promptInput?.after(voiceBannerEl);
+
     const composerBottom = q(".account-composer-bottom", chatForm);
     if (composerBottom) {
-      effortBar = document.createElement("div");
-      effortBar.className = "account-effort-bar";
-      effortBar.id = "account-effort-bar";
-      effortBar.setAttribute("role", "radiogroup");
-      effortLabelEl = document.createElement("span");
-      effortLabelEl.className = "account-effort-label";
-      effortLabelEl.id = "account-effort-label";
-      effortBar.append(effortLabelEl);
+      if (chatStatus && composerBottom.contains(chatStatus)) {
+        const metaRow = document.createElement("div");
+        metaRow.className = "account-composer-meta";
+        metaRow.append(chatStatus);
+        (chatForm.closest(".account-composer-shell") || chatForm).after(metaRow);
+      }
+      composerBottom.replaceChildren();
+
+      const leftGroup = document.createElement("div");
+      leftGroup.className = "account-composer-left";
+
+      // Attach + popover
+      const attachWrap = document.createElement("div");
+      attachWrap.className = "account-pop-wrap";
+      const plusBtn = document.createElement("button");
+      plusBtn.type = "button";
+      plusBtn.className = "account-tool-btn account-plus-btn";
+      plusBtn.id = "account-attach-btn";
+      plusBtn.setAttribute("aria-haspopup", "menu");
+      plusBtn.setAttribute("aria-expanded", "false");
+      plusBtn.setAttribute("aria-controls", "account-attach-menu");
+      const plusSvg = createSvgEl("svg", {
+        width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": 2, "stroke-linecap": "round", "aria-hidden": "true"
+      });
+      plusSvg.append(createSvgEl("path", { d: "M12 5v14M5 12h14" }));
+      plusBtn.append(plusSvg);
+
+      const attMenu = document.createElement("div");
+      attMenu.className = "account-popover account-attach-menu";
+      attMenu.id = "account-attach-menu";
+      attMenu.setAttribute("role", "menu");
+      attMenu.hidden = true;
+
+      const makePopBtn = (id, labelId, descId, iconSvg) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "account-pop-item";
+        btn.id = id;
+        btn.setAttribute("role", "menuitem");
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "account-pop-icon";
+        iconSpan.setAttribute("aria-hidden", "true");
+        iconSpan.append(iconSvg);
+        const copySpan = document.createElement("span");
+        copySpan.className = "account-pop-copy";
+        const b = document.createElement("b");
+        b.id = labelId;
+        const sm = document.createElement("small");
+        sm.id = descId;
+        copySpan.append(b, sm);
+        btn.append(iconSpan, copySpan);
+        return btn;
+      };
+
+      const photoSvg = createSvgEl("svg", {
+        width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round"
+      });
+      photoSvg.append(
+        createSvgEl("rect", { x: 3, y: 4, width: 18, height: 16, rx: 3 }),
+        createSvgEl("circle", { cx: 9, cy: 10, r: 1.6 }),
+        createSvgEl("path", { d: "M21 16l-5.2-5.2a1.5 1.5 0 0 0-2.1 0L6 18.5" })
+      );
+      const fileSvg = createSvgEl("svg", {
+        width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round"
+      });
+      fileSvg.append(
+        createSvgEl("path", { d: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" }),
+        createSvgEl("path", { d: "M14 3v5h5" }),
+        createSvgEl("path", { d: "M9 13h6M9 17h4" })
+      );
+      const limitFoot = document.createElement("div");
+      limitFoot.className = "account-pop-foot";
+      limitFoot.id = "account-attach-limit-note";
+      attMenu.append(
+        makePopBtn("account-add-photo", "account-add-photo-label", "account-add-photo-desc", photoSvg),
+        makePopBtn("account-add-file", "account-add-file-label", "account-add-file-desc", fileSvg),
+        limitFoot
+      );
+      attachWrap.append(plusBtn, attMenu);
+
+      // Effort dropdown popover
+      const effortWrap = document.createElement("div");
+      effortWrap.className = "account-pop-wrap account-effort-wrap";
+      const effTrigger = document.createElement("button");
+      effTrigger.type = "button";
+      effTrigger.className = "account-effort-trigger";
+      effTrigger.id = "account-effort-trigger";
+      effTrigger.setAttribute("aria-haspopup", "menu");
+      effTrigger.setAttribute("aria-expanded", "false");
+      effTrigger.setAttribute("aria-controls", "account-effort-bar");
+      const sparkSvg = createSvgEl("svg", {
+        class: "account-sparkle-icon", width: 17, height: 17, viewBox: "0 0 24 24", "aria-hidden": "true"
+      });
+      const defs = createSvgEl("defs");
+      const grad = createSvgEl("linearGradient", { id: "chatdog-spark-grad", x1: "0%", y1: "0%", x2: "100%", y2: "100%" });
+      grad.append(
+        createSvgEl("stop", { offset: "0%", "stop-color": "#fbbc05" }),
+        createSvgEl("stop", { offset: "35%", "stop-color": "#ea4335" }),
+        createSvgEl("stop", { offset: "68%", "stop-color": "#9b72cb" }),
+        createSvgEl("stop", { offset: "100%", "stop-color": "#4285f4" })
+      );
+      defs.append(grad);
+      sparkSvg.append(
+        defs,
+        createSvgEl("path", {
+          fill: "url(#chatdog-spark-grad)",
+          d: "M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"
+        })
+      );
+      const effText = document.createElement("span");
+      effText.className = "account-effort-trigger-text";
+      effText.id = "account-effort-trigger-text";
+      const chevSvg = createSvgEl("svg", {
+        class: "account-chevron-icon", width: 13, height: 13, viewBox: "0 0 24 24", fill: "none",
+        stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
+      });
+      chevSvg.append(createSvgEl("path", { d: "M6 9l6 6 6-6" }));
+      effTrigger.append(sparkSvg, effText, chevSvg);
+
+      const effMenu = document.createElement("div");
+      effMenu.className = "account-popover account-effort-menu";
+      effMenu.id = "account-effort-bar";
+      effMenu.setAttribute("role", "menu");
+      effMenu.hidden = true;
+      const effHead = document.createElement("div");
+      effHead.className = "account-pop-head";
+      effHead.id = "account-effort-label";
+      effMenu.append(effHead);
       for (const level of EFFORT_LEVELS) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "account-effort-btn";
-        btn.setAttribute("role", "radio");
+        btn.setAttribute("role", "menuitemradio");
         btn.dataset.effort = level;
         btn.setAttribute("aria-checked", String(level === "minimal"));
         btn.tabIndex = level === "minimal" ? 0 : -1;
-        effortBar.append(btn);
+        const dot = document.createElement("span");
+        dot.className = "account-effort-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const copy = document.createElement("span");
+        copy.className = "account-effort-copy";
+        const nameEl = document.createElement("b");
+        nameEl.className = "account-effort-name";
+        const subEl = document.createElement("small");
+        subEl.className = "account-effort-sub";
+        copy.append(nameEl, subEl);
+        const chk = document.createElement("span");
+        chk.className = "account-effort-check";
+        chk.setAttribute("aria-hidden", "true");
+        chk.textContent = "✓";
+        btn.append(dot, copy, chk);
+        effMenu.append(btn);
       }
-      composerBottom.prepend(effortBar);
+      effortWrap.append(effTrigger, effMenu);
+      leftGroup.append(attachWrap, effortWrap);
+
+      const rightGroup = document.createElement("div");
+      rightGroup.className = "account-composer-right";
+
+      const modeQBtn = document.createElement("button");
+      modeQBtn.type = "button";
+      modeQBtn.className = "account-tool-btn account-mode-quick-btn";
+      modeQBtn.id = "account-mode-quick-btn";
+      modeQBtn.dataset.mode = "chat";
+      const modeSvg = createSvgEl("svg", {
+        width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
+      });
+      modeSvg.append(
+        createSvgEl("path", { d: "M12 3l7 3v5c0 4.5-3 8.2-7 9.8-4-1.6-7-5.3-7-9.8V6l7-3z" }),
+        createSvgEl("path", { d: "M12 8.5v4M12 15.5h.01" })
+      );
+      modeQBtn.append(modeSvg);
+
+      const micBtn = document.createElement("button");
+      micBtn.type = "button";
+      micBtn.className = "account-tool-btn account-voice-btn";
+      micBtn.id = "account-voice-btn";
+      micBtn.setAttribute("aria-pressed", "false");
+      const micSvg = createSvgEl("svg", {
+        width: 17, height: 17, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+        "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
+      });
+      micSvg.append(
+        createSvgEl("rect", { x: 9, y: 3, width: 6, height: 11, rx: 3 }),
+        createSvgEl("path", { d: "M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" })
+      );
+      micBtn.append(micSvg);
+
+      const aiVBtn = document.createElement("button");
+      aiVBtn.type = "button";
+      aiVBtn.className = "account-ai-voice-btn";
+      aiVBtn.id = "account-ai-voice-btn";
+      aiVBtn.setAttribute("aria-pressed", "false");
+      const waveSvg = createSvgEl("svg", {
+        width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true"
+      });
+      waveSvg.append(
+        createSvgEl("path", { d: "M6 10.5v3M9.5 7.5v9M13 5.5v13M16.5 9.5v5", stroke: "currentColor", "stroke-width": 2.1, "stroke-linecap": "round" }),
+        createSvgEl("path", {
+          fill: "currentColor",
+          d: "M18.6 3.2c.25 1.8 1.55 3.1 3.35 3.35-1.8.25-3.1 1.55-3.35 3.35-.25-1.8-1.55-3.1-3.35-3.35 1.8-.25 3.1-1.55 3.35-3.35z"
+        })
+      );
+      aiVBtn.append(waveSvg);
+
+      if (sendBtn) {
+        sendBtn.id = "account-send-btn";
+        sendBtn.replaceChildren();
+        const arrowSvg = createSvgEl("svg", {
+          class: "account-send-arrow", width: 16, height: 16, viewBox: "0 0 24 24", fill: "none",
+          stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
+        });
+        arrowSvg.append(createSvgEl("path", { d: "M12 19V5M6 11l6-6 6 6" }));
+        const stopSq = document.createElement("span");
+        stopSq.className = "account-stop-square";
+        stopSq.setAttribute("aria-hidden", "true");
+        sendBtn.append(arrowSvg, stopSq);
+        rightGroup.append(modeQBtn, micBtn, aiVBtn, sendBtn);
+      } else {
+        rightGroup.append(modeQBtn, micBtn, aiVBtn);
+      }
+
+      composerBottom.append(leftGroup, rightGroup);
     }
   }
+
+  const composerShell = q("#account-composer-shell", workspace) || chatForm;
+  const attachmentsBar = q("#account-attachments", workspace);
+  const photoInput = q("#account-photo-input", workspace);
+  const fileInput = q("#account-file-input", workspace);
+  const dropHint = q("#account-drop-hint", workspace);
+  const voiceBanner = q("#account-voice-banner", workspace);
+  const voiceText = q("#account-voice-text", workspace);
+  const voiceTimer = q("#account-voice-timer", workspace);
+  const voiceCancelBtn = q("#account-voice-cancel", workspace);
+  const attachBtn = q("#account-attach-btn", workspace);
+  const attachMenu = q("#account-attach-menu", workspace);
+  const addPhotoBtn = q("#account-add-photo", workspace);
+  const addFileBtn = q("#account-add-file", workspace);
+  const effortTrigger = q("#account-effort-trigger", workspace);
+  const effortTriggerText = q("#account-effort-trigger-text", workspace);
+  const effortBar = q("#account-effort-bar", workspace);
+  const effortLabelEl = q("#account-effort-label", workspace);
   const effortButtons = effortBar ? qa(".account-effort-btn", effortBar) : [];
+  const modeQuickBtn = q("#account-mode-quick-btn", workspace);
+  const voiceBtn = q("#account-voice-btn", workspace);
+  const aiVoiceBtn = q("#account-ai-voice-btn", workspace);
 
   // =========================================================================
   // 4. State
@@ -1208,11 +1728,11 @@
     if (savedEffort && EFFORT_LEVELS.includes(savedEffort)) thinkingEffort = savedEffort;
   } catch {}
   let cachedConversations = [];
-  let activeConversation = null; // { id, mode, title, messages: [{role, content, at}], createdAt, updatedAt }
-  let pendingTurn = null; // { prompt, failed, errorText }
-  const failedTurns = new Map(); // key -> { prompt, failed: true, errorText }
+  let activeConversation = null; // { id, mode, title, messages: [{role, content, at, attachments?}], createdAt, updatedAt }
+  let pendingTurn = null; // { prompt, attachments?, failed, errorText }
+  const failedTurns = new Map(); // key -> { prompt, attachments?, failed: true, errorText }
   const deletingIds = new Set();
-  let activeSend = null; // { controller, saving, mode, convId, isNew, prompt }
+  let activeSend = null; // { controller, saving, mode, convId, isNew, prompt, attachments, streamText, userStopped }
   let isSending = false;
   let forceShowAdminField = false;
   let historyRequestSeq = 0;
@@ -1226,6 +1746,23 @@
   let deleteDialogCloseTimer = null;
   let lastFocusedBeforeDelete = null;
   const modeDrafts = { chat: "", task: "" };
+  const modeAttachments = { chat: [], task: [] };
+  let pendingAttachments = []; // [{ id, kind, name, mimeType, size, data?, text?, preview? }]
+  let dragDepth = 0;
+
+  // Voice transcription state (Web Speech API live dictation + Gemini AI audio recording)
+  let speechRecognition = null;
+  let speechBaseText = "";
+  let isLiveDictating = false;
+  let mediaRecorder = null;
+  let mediaStream = null;
+  let mediaChunks = [];
+  let mediaMimeType = "";
+  let isAiRecording = false;
+  let isTranscribing = false;
+  let voiceCanceled = false;
+  let voiceTimerId = null;
+  let voiceStartedAt = 0;
 
   function getPendingKey(mode, convId, isNew) {
     return `${mode}:${isNew || !convId ? "__new__" : String(convId)}`;
@@ -1233,7 +1770,12 @@
 
   function getCurrentPendingTurn() {
     if (isViewingActiveSend()) {
-      return { prompt: activeSend.prompt, failed: false, errorText: "" };
+      return {
+        prompt: activeSend.prompt,
+        attachments: activeSend.storedAttachments || [],
+        failed: false,
+        errorText: ""
+      };
     }
     if (pendingTurn) return pendingTurn;
     return failedTurns.get(getPendingKey(chatMode, activeConversation?.id, !activeConversation)) || null;
@@ -1526,6 +2068,8 @@
   // =========================================================================
   function handleSessionExpired() {
     if (!currentUser) return;
+    stopAllVoice({ cancel: true });
+    closeComposerPopovers();
     if (activeSend) {
       activeSend.controller.abort();
       activeSend = null;
@@ -1582,7 +2126,13 @@
       password_mismatch: t("errPasswordMismatch"),
       invalid_reset_code: t("resetInvalidCode"),
       not_signed_in: t("pwSignedOut"),
-      rate_limited: t("errRateLimited")
+      rate_limited: t("errRateLimited"),
+      attachment_too_large: t("errAttachmentTooLarge"),
+      unsupported_attachment_type: t("errUnsupportedFile"),
+      invalid_attachment: t("errAttachmentRead"),
+      audio_too_large: t("errAttachmentTooLarge"),
+      unsupported_audio_type: t("errTranscribeFailed"),
+      invalid_audio: t("errTranscribeFailed")
     };
     return map[code] || fallback || t("errGeneric");
   }
@@ -1935,39 +2485,856 @@
       deleteMeta.textContent = dateStr ? `${countText} · ${dateStr}` : countText;
     }
 
-    // Thinking effort selector labels
+    // Thinking effort selector & composer controls copy
     if (effortBar) effortBar.setAttribute("aria-label", t("effortAria"));
     if (effortLabelEl) effortLabelEl.textContent = t("effortLabel");
+    if (effortTrigger) effortTrigger.setAttribute("aria-label", t("effortAria"));
+    if (attachBtn) {
+      attachBtn.setAttribute("aria-label", t("attachAria"));
+      attachBtn.title = t("attachAria");
+    }
+    if (attachmentsBar) attachmentsBar.setAttribute("aria-label", t("attachmentsAria"));
+    setText("#account-add-photo-label", t("addPhoto"));
+    setText("#account-add-photo-desc", t("addPhotoDesc"));
+    setText("#account-add-file-label", t("addFile"));
+    setText("#account-add-file-desc", t("addFileDesc"));
+    setText("#account-attach-limit-note", t("attachLimitNote"));
+    if (dropHint) dropHint.textContent = t("dropHint");
+    if (voiceCancelBtn) voiceCancelBtn.textContent = t("voiceCancel");
+    if (modeQuickBtn) {
+      modeQuickBtn.dataset.mode = chatMode;
+      const modeTip = isTask ? t("modeQuickTask") : t("modeQuickChat");
+      modeQuickBtn.setAttribute("aria-label", modeTip);
+      modeQuickBtn.title = modeTip;
+    }
+    if (voiceBtn) {
+      voiceBtn.setAttribute("aria-label", t("voiceBtnAria"));
+      voiceBtn.title = t("voiceBtnAria");
+    }
+    if (aiVoiceBtn) {
+      aiVoiceBtn.setAttribute("aria-label", t("aiVoiceBtnAria"));
+      aiVoiceBtn.title = t("aiVoiceBtnAria");
+    }
+
     const effortCopyMap = {
-      minimal: { label: t("effortMinimal"), tip: t("effortMinimalTip") },
-      low: { label: t("effortLow"), tip: t("effortLowTip") },
-      medium: { label: t("effortMedium"), tip: t("effortMediumTip") },
-      high: { label: t("effortHigh"), tip: t("effortHighTip") }
+      minimal: { label: t("effortMinimal"), sub: t("effortMinimalSub"), tip: t("effortMinimalTip") },
+      low: { label: t("effortLow"), sub: t("effortLowSub"), tip: t("effortLowTip") },
+      medium: { label: t("effortMedium"), sub: t("effortMediumSub"), tip: t("effortMediumTip") },
+      high: { label: t("effortHigh"), sub: t("effortHighSub"), tip: t("effortHighTip") }
     };
+    const activeEffortCopy = effortCopyMap[thinkingEffort] || effortCopyMap.minimal;
+    if (effortTriggerText) {
+      effortTriggerText.textContent = `${t("effortTriggerPrefix")}${activeEffortCopy.label}`;
+    }
+    if (effortTrigger) {
+      effortTrigger.title = `${t("effortAria")}：${activeEffortCopy.label} — ${activeEffortCopy.tip}`;
+    }
     effortButtons.forEach(btn => {
       const level = btn.dataset.effort;
       const copy = effortCopyMap[level];
       if (!copy) return;
-      btn.textContent = copy.label;
+      const nameEl = q(".account-effort-name", btn);
+      const subEl = q(".account-effort-sub", btn);
+      if (nameEl) nameEl.textContent = copy.label;
+      else btn.textContent = copy.label;
+      if (subEl) subEl.textContent = copy.sub;
       btn.title = copy.tip;
       const active = level === thinkingEffort;
       btn.setAttribute("aria-checked", String(active));
       btn.tabIndex = active ? 0 : -1;
     });
+    updateVoiceUi();
+    updateSendButtonState();
+    renderPendingAttachments();
   }
 
-  function setThinkingEffort(nextEffort, { focusButton = false } = {}) {
+  function setThinkingEffort(nextEffort, { focusButton = false, closeMenu = false } = {}) {
     if (!EFFORT_LEVELS.includes(nextEffort) || isSending) return;
     thinkingEffort = nextEffort;
     try {
       localStorage.setItem(EFFORT_STORAGE_KEY, thinkingEffort);
     } catch {}
+    const labelKeyMap = {
+      minimal: ["effortMinimal", "effortMinimalTip"],
+      low: ["effortLow", "effortLowTip"],
+      medium: ["effortMedium", "effortMediumTip"],
+      high: ["effortHigh", "effortHighTip"]
+    };
+    const [lblKey, tipKey] = labelKeyMap[thinkingEffort] || labelKeyMap.minimal;
+    if (effortTriggerText) {
+      effortTriggerText.textContent = `${t("effortTriggerPrefix")}${t(lblKey)}`;
+    }
+    if (effortTrigger) {
+      effortTrigger.title = `${t("effortAria")}：${t(lblKey)} — ${t(tipKey)}`;
+    }
     effortButtons.forEach(btn => {
       const active = btn.dataset.effort === thinkingEffort;
       btn.setAttribute("aria-checked", String(active));
       btn.tabIndex = active ? 0 : -1;
       if (active && focusButton) btn.focus({ preventScroll: true });
     });
+    if (closeMenu) {
+      closeComposerPopovers({ focusTrigger: "effort" });
+    }
+  }
+
+  // =========================================================================
+  // 9b. Composer Popovers, Photo/File Attachments & Voice Transcription
+  // =========================================================================
+  function closeComposerPopovers({ focusTrigger = null } = {}) {
+    if (attachMenu && !attachMenu.hidden) {
+      attachMenu.hidden = true;
+      attachBtn?.setAttribute("aria-expanded", "false");
+    }
+    if (effortBar && !effortBar.hidden) {
+      effortBar.hidden = true;
+      effortTrigger?.setAttribute("aria-expanded", "false");
+    }
+    if (focusTrigger === "attach") attachBtn?.focus({ preventScroll: true });
+    if (focusTrigger === "effort") effortTrigger?.focus({ preventScroll: true });
+  }
+
+  function toggleAttachMenu() {
+    if (!attachMenu || isSending) return;
+    const willOpen = attachMenu.hidden;
+    closeComposerPopovers();
+    if (willOpen) {
+      attachMenu.hidden = false;
+      attachBtn?.setAttribute("aria-expanded", "true");
+    }
+  }
+
+  function toggleEffortMenu() {
+    if (!effortBar || isSending) return;
+    const willOpen = effortBar.hidden;
+    closeComposerPopovers();
+    if (willOpen) {
+      effortBar.hidden = false;
+      effortTrigger?.setAttribute("aria-expanded", "true");
+      const activeBtn = effortButtons.find(b => b.dataset.effort === thinkingEffort) || effortButtons[0];
+      activeBtn?.focus({ preventScroll: true });
+    }
+  }
+
+  function formatFileSize(bytes) {
+    const num = Number(bytes) || 0;
+    if (num < 1024) return `${num} B`;
+    if (num < 1024 * 1024) return `${Math.max(1, Math.round(num / 1024))} KB`;
+    return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function getFileExtension(name) {
+    const clean = String(name || "").trim();
+    const dot = clean.lastIndexOf(".");
+    return dot > 0 && dot < clean.length - 1 ? clean.slice(dot + 1).toLowerCase() : "";
+  }
+
+  function getFileBadge(name, mimeType) {
+    const ext = getFileExtension(name);
+    if (ext && ext.length <= 5) return ext.toUpperCase();
+    const m = String(mimeType || "").toLowerCase();
+    if (m.includes("pdf")) return "PDF";
+    if (m.startsWith("audio/")) return "AUDIO";
+    if (m.startsWith("text/")) return "TXT";
+    return "FILE";
+  }
+
+  function readBlobAsDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("read_failed"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function extractBase64FromDataUrl(dataUrl) {
+    const idx = String(dataUrl || "").indexOf(",");
+    return idx >= 0 ? dataUrl.slice(idx + 1) : "";
+  }
+
+  function estimateBase64Bytes(b64) {
+    const len = String(b64 || "").length;
+    if (!len) return 0;
+    const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+    return Math.max(0, Math.floor((len * 3) / 4) - pad);
+  }
+
+  function loadImageFromBlob(blob) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("image_decode_failed"));
+      };
+      img.src = url;
+    });
+  }
+
+  function renderCanvasDataUrl(img, maxEdge, quality) {
+    const w = img.naturalWidth || img.width || 1;
+    const h = img.naturalHeight || img.height || 1;
+    const scale = Math.min(1, maxEdge / Math.max(w, h));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", quality);
+  }
+
+  async function processImageAttachment(file) {
+    const origMime = String(file.type || "image/jpeg").toLowerCase();
+    const safeMime =
+      origMime === "image/jpg"
+        ? "image/jpeg"
+        : ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(origMime)
+          ? origMime
+          : "image/jpeg";
+
+    let finalMime = safeMime;
+    let base64Data = "";
+    let previewUrl = "";
+
+    try {
+      const img = await loadImageFromBlob(file);
+      const maxDim = Math.max(img.naturalWidth || 0, img.naturalHeight || 0);
+      if (file.size <= 350 * 1024 && maxDim <= 1600 && safeMime !== "image/heic" && safeMime !== "image/heif") {
+        const rawDataUrl = await readBlobAsDataUrl(file);
+        base64Data = extractBase64FromDataUrl(rawDataUrl);
+        finalMime = safeMime;
+      } else {
+        const compressedUrl = renderCanvasDataUrl(img, 1600, 0.84);
+        if (compressedUrl) {
+          base64Data = extractBase64FromDataUrl(compressedUrl);
+          finalMime = "image/jpeg";
+        }
+      }
+      const thumbUrl = renderCanvasDataUrl(img, 320, 0.72);
+      if (thumbUrl && thumbUrl.length <= 44000) {
+        previewUrl = thumbUrl;
+      } else {
+        const smallerThumb = renderCanvasDataUrl(img, 200, 0.6);
+        if (smallerThumb && smallerThumb.length <= 44000) previewUrl = smallerThumb;
+      }
+    } catch {
+      const rawDataUrl = await readBlobAsDataUrl(file);
+      base64Data = extractBase64FromDataUrl(rawDataUrl);
+      if (rawDataUrl.length <= 44000 && /^data:image\/(?:jpeg|png|webp|gif);base64,/.test(rawDataUrl)) {
+        previewUrl = rawDataUrl;
+      }
+    }
+
+    const encodedBytes = estimateBase64Bytes(base64Data);
+    if (!base64Data || encodedBytes <= 0) {
+      throw new Error(t("errAttachmentRead"));
+    }
+    if (encodedBytes > MAX_ATTACHMENT_BYTES) {
+      throw new Error(t("errAttachmentTooLarge"));
+    }
+    if (!previewUrl) {
+      previewUrl = `data:${finalMime};base64,${base64Data}`;
+    }
+
+    return {
+      id: crypto.randomUUID(),
+      kind: "image",
+      name: String(file.name || "photo.jpg").slice(0, 120),
+      mimeType: finalMime,
+      size: encodedBytes,
+      data: base64Data,
+      preview: previewUrl
+    };
+  }
+
+  function isTextLikeFile(file) {
+    const mime = String(file.type || "").toLowerCase();
+    if (
+      mime.startsWith("text/") ||
+      mime === "application/json" ||
+      mime === "application/xml" ||
+      mime === "application/javascript" ||
+      mime === "application/x-javascript" ||
+      mime === "application/typescript"
+    ) {
+      return true;
+    }
+    return TEXT_FILE_EXTENSIONS.has(getFileExtension(file.name));
+  }
+
+  function normalizeClientAudioMime(file) {
+    const mime = String(file.type || "").split(";")[0].trim().toLowerCase();
+    if (mime.startsWith("audio/")) {
+      if (mime === "audio/x-m4a" || mime === "audio/m4a") return "audio/mp4";
+      if (mime === "audio/mp3") return "audio/mpeg";
+      if (mime === "audio/x-wav" || mime === "audio/wave") return "audio/wav";
+      return mime;
+    }
+    const ext = getFileExtension(file.name);
+    const extMap = {
+      mp3: "audio/mpeg",
+      wav: "audio/wav",
+      m4a: "audio/mp4",
+      ogg: "audio/ogg",
+      webm: "audio/webm",
+      aac: "audio/aac",
+      flac: "audio/flac"
+    };
+    return extMap[ext] || "";
+  }
+
+  async function processSingleAttachment(file) {
+    if (!file) throw new Error(t("errAttachmentRead"));
+    const mime = String(file.type || "").split(";")[0].trim().toLowerCase();
+    const ext = getFileExtension(file.name);
+
+    // 1. Photos
+    if (mime.startsWith("image/") || ["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) {
+      return processImageAttachment(file);
+    }
+
+    // 2. Plain text / code / markdown / CSV / JSON files
+    if (isTextLikeFile(file)) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(t("errAttachmentTooLarge"));
+      }
+      const rawText = await file.text();
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        throw new Error(t("errAttachmentRead"));
+      }
+      const clipped =
+        [...trimmed].length > MAX_TEXT_ATTACHMENT_CHARS
+          ? [...trimmed].slice(0, MAX_TEXT_ATTACHMENT_CHARS).join("")
+          : trimmed;
+      return {
+        id: crypto.randomUUID(),
+        kind: "text",
+        name: String(file.name || "file.txt").slice(0, 120),
+        mimeType: mime || "text/plain",
+        size: new TextEncoder().encode(clipped).byteLength,
+        text: clipped
+      };
+    }
+
+    // 3. PDF or Audio files
+    const isPdf = mime === "application/pdf" || ext === "pdf";
+    const audioMime = !isPdf && (mime.startsWith("audio/") || ALLOWED_AUDIO_EXTENSIONS.has(ext)) ? normalizeClientAudioMime(file) : "";
+    if (isPdf || audioMime) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(t("errAttachmentTooLarge"));
+      }
+      const dataUrl = await readBlobAsDataUrl(file);
+      const b64 = extractBase64FromDataUrl(dataUrl);
+      const bytes = estimateBase64Bytes(b64);
+      if (!b64 || bytes <= 0) {
+        throw new Error(t("errAttachmentRead"));
+      }
+      if (bytes > MAX_ATTACHMENT_BYTES) {
+        throw new Error(t("errAttachmentTooLarge"));
+      }
+      return {
+        id: crypto.randomUUID(),
+        kind: isPdf ? "file" : "audio",
+        name: String(file.name || (isPdf ? "document.pdf" : "audio.webm")).slice(0, 120),
+        mimeType: isPdf ? "application/pdf" : audioMime,
+        size: bytes,
+        data: b64
+      };
+    }
+
+    throw new Error(t("errUnsupportedFile"));
+  }
+
+  function getTotalAttachmentBytes(list) {
+    return (list || []).reduce((sum, item) => sum + (Number(item?.size) || 0), 0);
+  }
+
+  async function addAttachmentsFromFiles(fileList) {
+    if (isSending || !fileList || !fileList.length) return;
+    const files = Array.from(fileList);
+    let lastError = "";
+
+    for (const file of files) {
+      if (pendingAttachments.length >= MAX_ATTACHMENTS) {
+        lastError = t("errTooManyAttachments");
+        break;
+      }
+      try {
+        const processed = await processSingleAttachment(file);
+        if (getTotalAttachmentBytes(pendingAttachments) + processed.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+          lastError = t("errTotalAttachmentsTooLarge");
+          continue;
+        }
+        pendingAttachments.push(processed);
+      } catch (err) {
+        lastError = err?.message || t("errAttachmentRead");
+      }
+    }
+
+    modeAttachments[chatMode] = pendingAttachments.slice();
+    renderPendingAttachments();
+    updateSendButtonState();
+    if (chatStatus && lastError) {
+      chatStatus.textContent = lastError;
+    }
+  }
+
+  function removePendingAttachment(id) {
+    pendingAttachments = pendingAttachments.filter(item => item.id !== id);
+    modeAttachments[chatMode] = pendingAttachments.slice();
+    renderPendingAttachments();
+    updateSendButtonState();
+  }
+
+  function clearPendingAttachments() {
+    pendingAttachments = [];
+    modeAttachments[chatMode] = [];
+    renderPendingAttachments();
+    updateSendButtonState();
+  }
+
+  function renderPendingAttachments() {
+    if (!attachmentsBar) return;
+    attachmentsBar.replaceChildren();
+    if (!pendingAttachments.length) {
+      attachmentsBar.hidden = true;
+      return;
+    }
+    attachmentsBar.hidden = false;
+    const frag = document.createDocumentFragment();
+    for (const att of pendingAttachments) {
+      const chip = document.createElement("div");
+      chip.className = att.kind === "image" ? "account-att-chip account-att-chip--image" : "account-att-chip";
+      chip.title = `${att.name} (${formatFileSize(att.size)})`;
+
+      if (att.kind === "image" && att.preview) {
+        const img = document.createElement("img");
+        img.src = att.preview;
+        img.alt = att.name;
+        chip.append(img);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = "account-att-badge";
+        badge.textContent = getFileBadge(att.name, att.mimeType);
+        const info = document.createElement("span");
+        info.className = "account-att-info";
+        const nameEl = document.createElement("span");
+        nameEl.className = "account-att-name";
+        nameEl.textContent = att.name;
+        const sizeEl = document.createElement("span");
+        sizeEl.className = "account-att-size";
+        sizeEl.textContent = formatFileSize(att.size);
+        info.append(nameEl, sizeEl);
+        chip.append(badge, info);
+      }
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "account-att-remove";
+      rmBtn.textContent = "×";
+      rmBtn.setAttribute("aria-label", `${t("removeAttachmentAria")}: ${att.name}`);
+      rmBtn.disabled = isSending;
+      rmBtn.addEventListener("click", () => removePendingAttachment(att.id));
+      chip.append(rmBtn);
+      frag.append(chip);
+    }
+    attachmentsBar.append(frag);
+  }
+
+  function toStoredAttachmentMeta(list) {
+    return (list || []).map(att => {
+      const entry = {
+        name: att.name,
+        kind: att.kind,
+        mimeType: att.mimeType,
+        size: att.size
+      };
+      if (
+        att.kind === "image" &&
+        typeof att.preview === "string" &&
+        att.preview.length <= 46000 &&
+        /^data:image\/(?:jpeg|png|webp|gif);base64,/.test(att.preview)
+      ) {
+        entry.preview = att.preview;
+      }
+      return entry;
+    });
+  }
+
+  function toApiAttachmentPayload(list) {
+    return (list || []).map(att => {
+      if (att.kind === "text") {
+        return { kind: "text", name: att.name, mimeType: att.mimeType, text: att.text };
+      }
+      return { kind: att.kind, name: att.name, mimeType: att.mimeType, data: att.data };
+    });
+  }
+
+  function getSpeechLangCode() {
+    const map = { "zh-Hant": "zh-HK", "zh-Hans": "zh-CN", en: "en-US", ja: "ja-JP" };
+    return map[currentLanguage] || "zh-HK";
+  }
+
+  function formatVoiceDuration(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    const m = Math.floor(sec / 60);
+    const s = String(sec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function updateVoiceUi() {
+    const active = isLiveDictating || isAiRecording || isTranscribing;
+    if (voiceBanner) {
+      voiceBanner.hidden = !active;
+      voiceBanner.classList.toggle("is-transcribing", isTranscribing);
+    }
+    if (voiceText) {
+      if (isTranscribing) voiceText.textContent = t("voiceTranscribing");
+      else if (isAiRecording) voiceText.textContent = t("voiceRecording");
+      else if (isLiveDictating) voiceText.textContent = t("voiceListening");
+    }
+    if (voiceTimer) {
+      voiceTimer.textContent = isAiRecording && voiceStartedAt ? formatVoiceDuration(Date.now() - voiceStartedAt) : "";
+    }
+    if (voiceCancelBtn) {
+      voiceCancelBtn.hidden = isTranscribing;
+    }
+    if (voiceBtn) {
+      voiceBtn.setAttribute("aria-pressed", String(isLiveDictating));
+      voiceBtn.disabled = isSending || isAiRecording || isTranscribing;
+    }
+    if (aiVoiceBtn) {
+      aiVoiceBtn.setAttribute("aria-pressed", String(isAiRecording));
+      aiVoiceBtn.classList.toggle("is-transcribing", isTranscribing);
+      aiVoiceBtn.disabled = isSending || isLiveDictating || isTranscribing;
+    }
+  }
+
+  function appendTranscribedText(text) {
+    if (!promptInput) return;
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    const existing = promptInput.value.trim();
+    const joiner = existing ? (/[\s\n]$/.test(promptInput.value) ? "" : " ") : "";
+    promptInput.value = existing ? `${existing}${joiner}${clean}` : clean;
+    modeDrafts[chatMode] = promptInput.value;
+    resizePrompt();
+    updateSendButtonState();
+    if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) {
+      promptInput.focus({ preventScroll: true });
+    }
+  }
+
+  function releaseMediaResources() {
+    if (voiceTimerId) {
+      clearInterval(voiceTimerId);
+      voiceTimerId = null;
+    }
+    voiceStartedAt = 0;
+    if (mediaStream) {
+      mediaStream.getTracks().forEach(track => {
+        try {
+          track.stop();
+        } catch {}
+      });
+      mediaStream = null;
+    }
+  }
+
+  function stopAllVoice({ cancel = false } = {}) {
+    if (cancel) voiceCanceled = true;
+
+    if (speechRecognition) {
+      const rec = speechRecognition;
+      speechRecognition = null;
+      isLiveDictating = false;
+      try {
+        if (cancel) rec.abort();
+        else rec.stop();
+      } catch {}
+      if (cancel && promptInput) {
+        promptInput.value = speechBaseText;
+        modeDrafts[chatMode] = speechBaseText;
+        resizePrompt();
+      }
+    }
+
+    if (mediaRecorder) {
+      const mr = mediaRecorder;
+      isAiRecording = false;
+      try {
+        if (mr.state !== "inactive") mr.stop();
+      } catch {
+        mediaRecorder = null;
+        releaseMediaResources();
+      }
+    } else {
+      releaseMediaResources();
+    }
+
+    updateVoiceUi();
+    updateSendButtonState();
+  }
+
+  async function transcribeRecordedBlob(blob, mimeType) {
+    isTranscribing = true;
+    updateVoiceUi();
+    updateSendButtonState();
+    try {
+      if (!blob || blob.size === 0) {
+        if (chatStatus) chatStatus.textContent = t("voiceEmpty");
+        return;
+      }
+      if (blob.size > MAX_ATTACHMENT_BYTES) {
+        if (chatStatus) chatStatus.textContent = t("errAttachmentTooLarge");
+        return;
+      }
+      const dataUrl = await readBlobAsDataUrl(blob);
+      const b64 = extractBase64FromDataUrl(dataUrl);
+      if (!b64) throw new Error(t("errTranscribeFailed"));
+      const normalizedMime = String(mimeType || blob.type || "audio/webm").split(";")[0].trim().toLowerCase() || "audio/webm";
+      const res = await apiRequest("/api/transcribe", {
+        method: "POST",
+        body: JSON.stringify({
+          mimeType: normalizedMime,
+          data: b64,
+          language: currentLanguage
+        })
+      });
+      const transcript = String(res?.text || "").trim();
+      if (transcript) {
+        appendTranscribedText(transcript);
+        if (chatStatus) chatStatus.textContent = t("voiceDone");
+      } else if (chatStatus) {
+        chatStatus.textContent = t("voiceEmpty");
+      }
+    } catch (error) {
+      if (chatStatus) chatStatus.textContent = error?.message || t("errTranscribeFailed");
+    } finally {
+      isTranscribing = false;
+      updateVoiceUi();
+      updateSendButtonState();
+    }
+  }
+
+  async function startAiVoiceRecording() {
+    if (isSending || isTranscribing || isAiRecording) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      if (chatStatus) chatStatus.textContent = t("errVoiceUnsupported");
+      return;
+    }
+    stopAllVoice({ cancel: true });
+    voiceCanceled = false;
+    closeComposerPopovers();
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      if (chatStatus) chatStatus.textContent = t("errMicDenied");
+      return;
+    }
+
+    const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"];
+    let chosenMime = "";
+    if (typeof MediaRecorder.isTypeSupported === "function") {
+      chosenMime = candidates.find(m => MediaRecorder.isTypeSupported(m)) || "";
+    }
+
+    let recorder;
+    try {
+      recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach(tr => tr.stop());
+      if (chatStatus) chatStatus.textContent = t("errVoiceUnsupported");
+      return;
+    }
+
+    mediaStream = stream;
+    mediaRecorder = recorder;
+    mediaChunks = [];
+    mediaMimeType = recorder.mimeType || chosenMime || "audio/webm";
+    isAiRecording = true;
+    voiceStartedAt = Date.now();
+    updateVoiceUi();
+    updateSendButtonState();
+
+    voiceTimerId = setInterval(() => {
+      if (!isAiRecording) return;
+      if (voiceTimer) voiceTimer.textContent = formatVoiceDuration(Date.now() - voiceStartedAt);
+      if (Date.now() - voiceStartedAt >= MAX_VOICE_SECONDS * 1000) {
+        stopAllVoice({ cancel: false });
+      }
+    }, 500);
+
+    recorder.addEventListener("dataavailable", ev => {
+      if (ev.data && ev.data.size > 0) mediaChunks.push(ev.data);
+    });
+    recorder.addEventListener("stop", () => {
+      const wasCanceled = voiceCanceled;
+      const chunks = mediaChunks.slice();
+      const recordedMime = mediaMimeType || "audio/webm";
+      mediaRecorder = null;
+      mediaChunks = [];
+      isAiRecording = false;
+      releaseMediaResources();
+      updateVoiceUi();
+      if (!wasCanceled && chunks.length > 0 && currentUser) {
+        const blob = new Blob(chunks, { type: recordedMime });
+        transcribeRecordedBlob(blob, recordedMime);
+      } else {
+        updateSendButtonState();
+      }
+    });
+    recorder.addEventListener("error", () => {
+      voiceCanceled = true;
+      mediaRecorder = null;
+      mediaChunks = [];
+      isAiRecording = false;
+      releaseMediaResources();
+      updateVoiceUi();
+      updateSendButtonState();
+      if (chatStatus) chatStatus.textContent = t("errTranscribeFailed");
+    });
+
+    recorder.start(250);
+  }
+
+  function toggleAiVoiceRecording() {
+    if (isSending || isTranscribing) return;
+    if (isAiRecording) {
+      stopAllVoice({ cancel: false });
+    } else {
+      startAiVoiceRecording();
+    }
+  }
+
+  function toggleLiveDictation() {
+    if (isSending || isTranscribing) return;
+    if (isLiveDictating) {
+      stopAllVoice({ cancel: false });
+      return;
+    }
+    if (isAiRecording) {
+      stopAllVoice({ cancel: false });
+      return;
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      // Seamless fallback to Gemini AI audio recording when Web Speech API is unavailable
+      startAiVoiceRecording();
+      return;
+    }
+
+    closeComposerPopovers();
+    voiceCanceled = false;
+    speechBaseText = promptInput ? promptInput.value : "";
+
+    let rec;
+    try {
+      rec = new SpeechRec();
+    } catch {
+      startAiVoiceRecording();
+      return;
+    }
+
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = getSpeechLangCode();
+
+    let finalTranscript = "";
+    speechRecognition = rec;
+    isLiveDictating = true;
+    updateVoiceUi();
+    updateSendButtonState();
+
+    rec.onresult = event => {
+      if (speechRecognition !== rec || voiceCanceled) return;
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const piece = event.results[i]?.[0]?.transcript || "";
+        if (event.results[i].isFinal) finalTranscript += piece;
+        else interim += piece;
+      }
+      const combinedSpeech = `${finalTranscript}${interim}`.trim();
+      if (promptInput) {
+        const base = speechBaseText.trim();
+        promptInput.value = base && combinedSpeech ? `${base} ${combinedSpeech}` : combinedSpeech || speechBaseText;
+        modeDrafts[chatMode] = promptInput.value;
+        resizePrompt();
+        updateSendButtonState();
+      }
+    };
+
+    rec.onerror = event => {
+      if (speechRecognition !== rec) return;
+      const errCode = event?.error || "";
+      speechRecognition = null;
+      isLiveDictating = false;
+      updateVoiceUi();
+      updateSendButtonState();
+      if (errCode === "not-allowed" || errCode === "audio-capture") {
+        if (chatStatus) chatStatus.textContent = t("errMicDenied");
+      } else if (["service-not-allowed", "language-not-supported", "network"].includes(errCode)) {
+        // Auto-fallback to Gemini AI audio transcription when browser speech service fails
+        startAiVoiceRecording();
+      } else if (errCode !== "aborted" && errCode !== "no-speech") {
+        if (chatStatus) chatStatus.textContent = t("errTranscribeFailed");
+      }
+    };
+
+    rec.onend = () => {
+      if (speechRecognition !== rec) return;
+      speechRecognition = null;
+      isLiveDictating = false;
+      updateVoiceUi();
+      updateSendButtonState();
+      if (!voiceCanceled && finalTranscript.trim() && chatStatus) {
+        chatStatus.textContent = t("voiceDone");
+      }
+    };
+
+    try {
+      rec.start();
+    } catch {
+      speechRecognition = null;
+      isLiveDictating = false;
+      updateVoiceUi();
+      startAiVoiceRecording();
+    }
+  }
+
+  function updateSendButtonState() {
+    if (!sendBtn) return;
+    const canStop = Boolean(isSending && activeSend && !activeSend.saving);
+    if (canStop) {
+      sendBtn.classList.add("is-stopping");
+      sendBtn.classList.remove("is-ready");
+      sendBtn.disabled = false;
+      sendBtn.setAttribute("aria-label", t("stopAria"));
+      sendBtn.title = t("stopAria");
+      return;
+    }
+    sendBtn.classList.remove("is-stopping");
+    const hasInput = Boolean((promptInput?.value || "").trim() || pendingAttachments.length > 0);
+    sendBtn.classList.toggle("is-ready", hasInput && !isSending && !isTranscribing);
+    sendBtn.disabled = isSending || isTranscribing;
+    sendBtn.setAttribute("aria-label", t("sendAria"));
+    sendBtn.title = t("sendAria");
+  }
+
+  function stopActiveGeneration() {
+    if (!activeSend || activeSend.saving) return;
+    activeSend.userStopped = true;
+    activeSend.controller.abort();
   }
 
   function applyAllTranslations() {
@@ -2132,11 +3499,19 @@
 
   function setSendingState(sending) {
     isSending = sending;
+    if (sending) closeComposerPopovers();
     if (promptInput) promptInput.disabled = sending;
-    if (sendBtn) sendBtn.disabled = sending;
+    if (attachBtn) attachBtn.disabled = sending;
+    if (effortTrigger) effortTrigger.disabled = sending;
+    if (modeQuickBtn) modeQuickBtn.disabled = sending;
     effortButtons.forEach(btn => {
       btn.disabled = sending;
     });
+    qa(".account-att-remove", attachmentsBar || workspace).forEach(btn => {
+      btn.disabled = sending;
+    });
+    updateVoiceUi();
+    updateSendButtonState();
     if (newChatBtn) newChatBtn.disabled = false;
     qa("[data-chat-mode], .account-history-open", workspace).forEach(btn => {
       btn.disabled = false;
@@ -2161,10 +3536,39 @@
 
     if (!hasContent) return;
 
-    const renderUserBubble = (text, withEnter) => {
+    const renderUserBubble = (text, withEnter, attachments = null) => {
       const div = document.createElement("div");
       div.className = "account-user-message" + (withEnter ? " message-enter" : "");
-      div.textContent = text;
+      if (Array.isArray(attachments) && attachments.length > 0) {
+        const gallery = document.createElement("div");
+        gallery.className = "account-msg-attachments";
+        for (const att of attachments) {
+          if (att?.kind === "image" && typeof att.preview === "string" && att.preview.startsWith("data:image/")) {
+            const img = document.createElement("img");
+            img.className = "account-msg-photo";
+            img.src = att.preview;
+            img.alt = att.name || "photo";
+            gallery.append(img);
+          } else {
+            const pill = document.createElement("div");
+            pill.className = "account-msg-file-pill";
+            const badge = document.createElement("span");
+            badge.className = "account-att-badge";
+            badge.textContent = getFileBadge(att?.name, att?.mimeType);
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = att?.name || "file";
+            pill.append(badge, nameSpan);
+            gallery.append(pill);
+          }
+        }
+        div.append(gallery);
+      }
+      if (text) {
+        const textNode = document.createElement("div");
+        textNode.className = "account-msg-text";
+        textNode.textContent = text;
+        div.append(textNode);
+      }
       return div;
     };
 
@@ -2193,14 +3597,14 @@
       const withEnter = animate && isLast;
       const content = typeof msg?.content === "string" ? msg.content : String(msg?.content ?? "");
       if (msg?.role === "user") {
-        threadSection.append(renderUserBubble(content, withEnter));
+        threadSection.append(renderUserBubble(content, withEnter, msg?.attachments || null));
       } else {
         threadSection.append(renderAssistantBubble(renderMarkdownReply(content), withEnter));
       }
     });
 
     if (effectivePending) {
-      threadSection.append(renderUserBubble(effectivePending.prompt, animate));
+      threadSection.append(renderUserBubble(effectivePending.prompt, animate, effectivePending.attachments || null));
       if (showLoading) {
         let contentNode;
         if (isViewingActiveSend() && activeSend.streamText) {
@@ -2227,7 +3631,9 @@
         retryBtn.textContent = t("retryBtn");
         retryBtn.addEventListener("click", () => {
           const retryTurn = getCurrentPendingTurn();
-          if (retryTurn?.prompt) sendChatMessage(retryTurn.prompt, true);
+          if (retryTurn && (retryTurn.prompt || retryTurn.rawAttachments?.length)) {
+            sendChatMessage(retryTurn.prompt || "", true, retryTurn.rawAttachments || null);
+          }
         });
         body.append(retryBtn);
         threadSection.append(renderAssistantBubble(body, false));
@@ -2520,6 +3926,8 @@
   }
 
   function startNewConversation() {
+    stopAllVoice({ cancel: true });
+    closeComposerPopovers();
     activeConversation = null;
     pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;
     const viewingSend = isViewingActiveSend();
@@ -2537,13 +3945,18 @@
       promptInput.style.height = "auto";
       if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) promptInput.focus();
     }
+    clearPendingAttachments();
     closeDrawer(false);
   }
 
   function switchChatMode(nextMode) {
     if ((nextMode !== "chat" && nextMode !== "task") || nextMode === chatMode) return;
+    stopAllVoice({ cancel: true });
+    closeComposerPopovers();
     if (promptInput) modeDrafts[chatMode] = promptInput.value;
+    modeAttachments[chatMode] = pendingAttachments.slice();
     chatMode = nextMode;
+    pendingAttachments = (modeAttachments[chatMode] || []).slice();
     activeConversation = null;
     pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;
     if (searchInput) searchInput.value = "";
@@ -2558,9 +3971,15 @@
   }
 
   function resetSessionWorkspaceState() {
+    stopAllVoice({ cancel: true });
+    closeComposerPopovers();
     chatMode = "chat";
     modeDrafts.chat = "";
     modeDrafts.task = "";
+    modeAttachments.chat = [];
+    modeAttachments.task = [];
+    pendingAttachments = [];
+    renderPendingAttachments();
     if (promptInput) {
       promptInput.value = "";
       promptInput.style.height = "auto";
@@ -2570,6 +3989,7 @@
     clearAllFailedTurns();
     cachedConversations = [];
     deletingIds.clear();
+    updateSendButtonState();
   }
 
   function activateWorkspace(user) {
@@ -2613,8 +4033,12 @@
   // =========================================================================
   // 12. Chat Request Packing & Sending
   // =========================================================================
-  function buildChatPayloadMessages(promptText, mode, baseMessages = null) {
-    const packed = [{ role: "user", content: promptText }];
+  function buildChatPayloadMessages(promptText, mode, baseMessages = null, latestAttachments = []) {
+    const latestTurn = { role: "user", content: promptText };
+    if (Array.isArray(latestAttachments) && latestAttachments.length > 0) {
+      latestTurn.attachments = toApiAttachmentPayload(latestAttachments);
+    }
+    const packed = [latestTurn];
     const encoder = new TextEncoder();
     const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();
 
@@ -2624,19 +4048,22 @@
       const assistantMsg = history[i];
       const userMsg = history[i - 1];
       if (assistantMsg?.role === "assistant" && userMsg?.role === "user") {
-        const userText = typeof userMsg.content === "string" ? userMsg.content.trim() : "";
+        let userText = typeof userMsg.content === "string" ? userMsg.content.trim() : "";
+        if (!userText && Array.isArray(userMsg.attachments) && userMsg.attachments.length > 0) {
+          userText = userMsg.attachments.map(a => `[${a?.name || "attachment"}]`).join(" ");
+        }
         const assistantText = typeof assistantMsg.content === "string" ? assistantMsg.content.trim() : "";
         if (!userText || !assistantText || [...userText].length > MAX_USER_CHARS || [...assistantText].length > 32000) {
           break;
         }
-        const candidate = [
+        const candidateTextOnly = [
           { role: "user", content: userText },
           { role: "assistant", content: assistantText },
-          ...packed
+          ...packed.map((m, idx) => (idx === packed.length - 1 ? { role: m.role, content: m.content } : m))
         ];
-        const size = encoder.encode(JSON.stringify({ mode, messages: candidate })).byteLength;
+        const size = encoder.encode(JSON.stringify({ mode, messages: candidateTextOnly })).byteLength;
         if (size > MAX_CHAT_PAYLOAD_BYTES) break;
-        packed.unshift(candidate[0], candidate[1]);
+        packed.unshift({ role: "user", content: userText }, { role: "assistant", content: assistantText });
         i -= 1;
       }
     }
@@ -2646,7 +4073,7 @@
   function resizePrompt() {
     if (!promptInput) return;
     promptInput.style.height = "auto";
-    promptInput.style.height = Math.min(promptInput.scrollHeight, 110) + "px";
+    promptInput.style.height = Math.min(promptInput.scrollHeight, 150) + "px";
   }
 
   function renderStreamingReplyNode(text) {
@@ -2753,15 +4180,25 @@
     return { reply: fullReply, model, truncated };
   }
 
-  async function sendChatMessage(rawText, isRetry = false) {
-    if (isSending || !currentUser || !promptInput) return;
+  async function sendChatMessage(rawText, isRetry = false, retryAttachments = null) {
+    if (isSending || isTranscribing || !currentUser || !promptInput) return;
+    if (isLiveDictating || isAiRecording) {
+      stopAllVoice({ cancel: false });
+      if (isAiRecording) return;
+    }
     const text = String(rawText || "").trim();
-    if (!text) return;
+    const turnAttachments = isRetry
+      ? Array.isArray(retryAttachments)
+        ? retryAttachments.slice()
+        : []
+      : pendingAttachments.slice();
+    if (!text && turnAttachments.length === 0) return;
     if ([...text].length > MAX_USER_CHARS) {
       if (chatStatus) chatStatus.textContent = t("errPromptTooLong");
       return;
     }
 
+    const storedAttachments = toStoredAttachmentMeta(turnAttachments);
     const requestMode = chatMode;
     const isNewConv = !activeConversation;
     const baseConversation = activeConversation
@@ -2778,10 +4215,13 @@
     const sendJob = {
       controller,
       saving: false,
+      userStopped: false,
       mode: requestMode,
       convId: targetConvId,
       isNew: isNewConv,
       prompt: text,
+      rawAttachments: turnAttachments,
+      storedAttachments,
       streamText: ""
     };
     activeSend = sendJob;
@@ -2816,48 +4256,18 @@
       }
     };
 
-    if (!isRetry) {
-      promptInput.value = "";
-      promptInput.style.height = "auto";
-      modeDrafts[requestMode] = "";
-    }
-
-    pendingTurn = null;
-    failedTurns.delete(pendingKey);
-    setSendingState(true);
-    if (chatStatus) {
-      chatStatus.textContent = requestMode === "task" ? t("waitingTask") : t("waitingChat");
-    }
-    renderThread({ loading: true, animate: true });
-
-    try {
-      const payloadMessages = buildChatPayloadMessages(text, requestMode, baseConversation?.messages || []);
-      const answer = await sendChatStream(
-        { mode: requestMode, thinkingEffort, messages: payloadMessages },
-        controller.signal,
-        partialText => {
-          if (activeSend !== sendJob || !currentUser) return;
-          sendJob.streamText = partialText;
-          if (!streamRenderRaf && isViewingActiveSend()) {
-            streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
-          }
-        }
-      );
-
-      cancelPendingStreamRender();
-      if (activeSend !== sendJob || !currentUser) return;
-      if (typeof answer.reply !== "string" || !answer.reply.trim()) {
-        throw new Error(t("errGeneric"));
-      }
-
-      const streamedVisibly = Boolean(sendJob.streamText);
+    const persistTurn = async (replyText, { stopped = false, streamedVisibly = false } = {}) => {
       const now = Date.now();
       const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];
+      const userEntry = { role: "user", content: text, at: now };
+      if (storedAttachments.length > 0) userEntry.attachments = storedAttachments;
       const updatedMessages = existingMessages.concat([
-        { role: "user", content: text, at: now },
-        { role: "assistant", content: answer.reply.trim(), at: Date.now() }
+        userEntry,
+        { role: "assistant", content: replyText.trim(), at: Date.now() }
       ]);
 
+      const defaultTitle =
+        text || (storedAttachments[0]?.name ? `📎 ${storedAttachments[0].name}` : t("historyFallback"));
       const savedConversation = baseConversation
         ? {
             ...baseConversation,
@@ -2867,7 +4277,7 @@
         : {
             id: targetConvId,
             mode: requestMode,
-            title: text.slice(0, 120),
+            title: defaultTitle.slice(0, 120),
             messages: updatedMessages,
             createdAt: now,
             updatedAt: Date.now()
@@ -2875,6 +4285,7 @@
 
       const wasViewing = isViewingActiveSend();
       sendJob.saving = true;
+      updateSendButtonState();
 
       if (requestMode === chatMode) {
         cachedConversations = [
@@ -2895,12 +4306,11 @@
         renderHistoryList();
       }
 
-      // Keep activeSend alive through D1 persistence so Delete / Signout cannot race with save
       try {
         await apiRequest("/api/conversations", {
           method: "POST",
           body: JSON.stringify(savedConversation),
-          signal: controller.signal
+          signal: stopped ? undefined : controller.signal
         });
         if (activeSend !== sendJob || !currentUser) return;
         if (requestMode === chatMode) {
@@ -2910,22 +4320,101 @@
           ];
           renderHistoryList();
         }
-        if (chatStatus) chatStatus.textContent = t("idleStatus");
+        if (chatStatus) chatStatus.textContent = stopped ? t("stoppedStatus") : t("idleStatus");
       } catch (saveErr) {
         if (saveErr?.name === "AbortError" || !currentUser) return;
-        // Keep AI reply visible even if cloud save transiently fails
         if (chatStatus) chatStatus.textContent = t("errSaveWarning");
       }
+    };
+
+    if (!isRetry) {
+      promptInput.value = "";
+      promptInput.style.height = "auto";
+      modeDrafts[requestMode] = "";
+      pendingAttachments = [];
+      modeAttachments[requestMode] = [];
+      renderPendingAttachments();
+    }
+
+    pendingTurn = null;
+    failedTurns.delete(pendingKey);
+    setSendingState(true);
+    if (chatStatus) {
+      chatStatus.textContent = requestMode === "task" ? t("waitingTask") : t("waitingChat");
+    }
+    renderThread({ loading: true, animate: true });
+
+    try {
+      const payloadMessages = buildChatPayloadMessages(
+        text,
+        requestMode,
+        baseConversation?.messages || [],
+        turnAttachments
+      );
+      const answer = await sendChatStream(
+        { mode: requestMode, thinkingEffort, messages: payloadMessages },
+        controller.signal,
+        partialText => {
+          if (activeSend !== sendJob || !currentUser) return;
+          sendJob.streamText = partialText;
+          if (!streamRenderRaf && isViewingActiveSend()) {
+            streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
+          }
+        }
+      );
+
+      cancelPendingStreamRender();
+      if (activeSend !== sendJob || !currentUser) return;
+      if (typeof answer.reply !== "string" || !answer.reply.trim()) {
+        throw new Error(t("errGeneric"));
+      }
+
+      await persistTurn(answer.reply, {
+        stopped: false,
+        streamedVisibly: Boolean(sendJob.streamText)
+      });
     } catch (error) {
       cancelPendingStreamRender();
       if (activeSend !== sendJob || !currentUser) return;
+
+      if (sendJob.userStopped) {
+        const partial = String(sendJob.streamText || "").trim();
+        if (partial) {
+          await persistTurn(partial, { stopped: true, streamedVisibly: true });
+        } else {
+          if (isViewingActiveSend()) {
+            pendingTurn = null;
+            activeSend = null;
+            if (!promptInput.value.trim() && text) {
+              promptInput.value = text;
+              modeDrafts[requestMode] = text;
+              resizePrompt();
+            }
+            if (!pendingAttachments.length && turnAttachments.length) {
+              pendingAttachments = turnAttachments.slice();
+              modeAttachments[requestMode] = pendingAttachments.slice();
+              renderPendingAttachments();
+            }
+            renderThread({ animate: false });
+          }
+          if (chatStatus) chatStatus.textContent = t("stoppedStatus");
+        }
+        return;
+      }
+
       const errorText =
         navigator.onLine === false
           ? t("errOffline")
           : error?.name === "AbortError"
             ? t("errGeneric")
             : error?.message || t("errGeneric");
-      const failedEntry = { prompt: text, failed: true, errorText };
+      const failedEntry = {
+        prompt: text,
+        attachments: storedAttachments,
+        rawAttachments: turnAttachments,
+        failed: true,
+        errorText
+      };
       failedTurns.set(pendingKey, failedEntry);
       if (isViewingActiveSend()) {
         pendingTurn = failedEntry;
@@ -2984,8 +4473,26 @@
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.defaultPrevented) {
       if (securityDialog.open || resetDialog.open || deleteDialog.open) return;
+      if ((attachMenu && !attachMenu.hidden) || (effortBar && !effortBar.hidden)) {
+        const focusWhich = attachMenu && !attachMenu.hidden ? "attach" : "effort";
+        closeComposerPopovers({ focusTrigger: focusWhich });
+        return;
+      }
       if (!overlay.hidden) closeAuthOverlay();
       else if (workspace.classList.contains("sidebar-open")) closeDrawer(true);
+    }
+  });
+
+  document.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (attachMenu && !attachMenu.hidden && !target.closest("#account-attach-menu") && !target.closest("#account-attach-btn")) {
+      attachMenu.hidden = true;
+      attachBtn?.setAttribute("aria-expanded", "false");
+    }
+    if (effortBar && !effortBar.hidden && !target.closest("#account-effort-bar") && !target.closest("#account-effort-trigger")) {
+      effortBar.hidden = true;
+      effortTrigger?.setAttribute("aria-expanded", "false");
     }
   });
 
@@ -3273,8 +4780,100 @@
     btn.addEventListener("click", () => switchChatMode(btn.dataset.chatMode));
   });
 
+  modeQuickBtn?.addEventListener("click", () => {
+    if (isSending) return;
+    switchChatMode(chatMode === "task" ? "chat" : "task");
+  });
+
+  attachBtn?.addEventListener("click", event => {
+    event.stopPropagation();
+    toggleAttachMenu();
+  });
+
+  addPhotoBtn?.addEventListener("click", () => {
+    closeComposerPopovers();
+    if (!isSending && photoInput) {
+      photoInput.value = "";
+      photoInput.click();
+    }
+  });
+
+  addFileBtn?.addEventListener("click", () => {
+    closeComposerPopovers();
+    if (!isSending && fileInput) {
+      fileInput.value = "";
+      fileInput.click();
+    }
+  });
+
+  photoInput?.addEventListener("change", () => {
+    if (photoInput.files?.length) addAttachmentsFromFiles(photoInput.files);
+    photoInput.value = "";
+  });
+
+  fileInput?.addEventListener("change", () => {
+    if (fileInput.files?.length) addAttachmentsFromFiles(fileInput.files);
+    fileInput.value = "";
+  });
+
+  // Paste images / files directly into composer
+  promptInput?.addEventListener("paste", event => {
+    const items = event.clipboardData?.items;
+    if (!items || isSending) return;
+    const files = [];
+    for (const item of items) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      event.preventDefault();
+      addAttachmentsFromFiles(files);
+    }
+  });
+
+  // Drag-and-drop photos & files onto composer shell
+  if (composerShell) {
+    composerShell.addEventListener("dragenter", event => {
+      if (isSending || !event.dataTransfer?.types?.includes("Files")) return;
+      event.preventDefault();
+      dragDepth += 1;
+      composerShell.classList.add("is-dragover");
+      if (dropHint) dropHint.hidden = false;
+    });
+    composerShell.addEventListener("dragover", event => {
+      if (isSending || !event.dataTransfer?.types?.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    });
+    composerShell.addEventListener("dragleave", event => {
+      if (!composerShell.classList.contains("is-dragover")) return;
+      event.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        composerShell.classList.remove("is-dragover");
+        if (dropHint) dropHint.hidden = true;
+      }
+    });
+    composerShell.addEventListener("drop", event => {
+      event.preventDefault();
+      dragDepth = 0;
+      composerShell.classList.remove("is-dragover");
+      if (dropHint) dropHint.hidden = true;
+      if (!isSending && event.dataTransfer?.files?.length) {
+        addAttachmentsFromFiles(event.dataTransfer.files);
+      }
+    });
+  }
+
+  effortTrigger?.addEventListener("click", event => {
+    event.stopPropagation();
+    toggleEffortMenu();
+  });
+
   effortButtons.forEach((btn, idx) => {
-    btn.addEventListener("click", () => setThinkingEffort(btn.dataset.effort));
+    btn.addEventListener("click", () => setThinkingEffort(btn.dataset.effort, { closeMenu: true }));
     btn.addEventListener("keydown", event => {
       if (event.key === "ArrowRight" || event.key === "ArrowDown") {
         event.preventDefault();
@@ -3284,8 +4883,22 @@
         event.preventDefault();
         const prevBtn = effortButtons[(idx - 1 + effortButtons.length) % effortButtons.length];
         if (prevBtn) setThinkingEffort(prevBtn.dataset.effort, { focusButton: true });
+      } else if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        setThinkingEffort(btn.dataset.effort, { closeMenu: true });
       }
     });
+  });
+
+  voiceBtn?.addEventListener("click", toggleLiveDictation);
+  aiVoiceBtn?.addEventListener("click", toggleAiVoiceRecording);
+  voiceCancelBtn?.addEventListener("click", () => stopAllVoice({ cancel: true }));
+
+  sendBtn?.addEventListener("click", event => {
+    if (isSending && activeSend && !activeSend.saving) {
+      event.preventDefault();
+      stopActiveGeneration();
+    }
   });
 
   newChatBtn?.addEventListener("click", startNewConversation);
@@ -3298,6 +4911,8 @@
     if (signoutBtn.disabled) return;
     signoutBtn.disabled = true;
     try {
+      stopAllVoice({ cancel: true });
+      closeComposerPopovers();
       if (activeSend) {
         activeSend.controller.abort();
         activeSend = null;
@@ -3317,6 +4932,10 @@
   // Composer submit & Safari/CJK IME-safe Enter handling
   chatForm?.addEventListener("submit", event => {
     event.preventDefault();
+    if (isSending && activeSend && !activeSend.saving) {
+      stopActiveGeneration();
+      return;
+    }
     sendChatMessage(promptInput ? promptInput.value : "");
   });
 
@@ -3328,7 +4947,10 @@
     isImeComposing = false;
     lastCompositionEndAt = Date.now();
   });
-  promptInput?.addEventListener("input", resizePrompt);
+  promptInput?.addEventListener("input", () => {
+    resizePrompt();
+    updateSendButtonState();
+  });
   promptInput?.addEventListener("keydown", event => {
     if (
       event.key !== "Enter" ||

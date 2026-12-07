@@ -1,6 +1,6 @@
 import { PAGE_CSP, SECURITY_HEADERS, failResponse, htmlResponse } from "./http.js";
 import { getSessionUser } from "./db.js";
-import { handleChatRequest } from "./chat.js";
+import { handleChatRequest, handleTranscribeRequest } from "./chat.js";
 import { handleApiRequest } from "./api.js";
 import { renderAdminPage } from "./pages.js";
 
@@ -170,9 +170,12 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
       });
     }
 
-    // 4. AI Chat endpoint
+    // 4. AI Chat & Voice Transcription endpoints
     if (pathname === "/api/chat") {
       return handleChatRequest(request, env, fetchImpl, ctx);
+    }
+    if (pathname === "/api/transcribe") {
+      return handleTranscribeRequest(request, env, fetchImpl, ctx);
     }
 
     // 5. Cloud Auth, Conversations & Admin JSON API

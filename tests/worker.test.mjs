@@ -1736,6 +1736,214 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.ok(PUBLIC_APP_JS.includes("thinkingEffort"));
 });
 
+test("Multimodal chat attachments, /api/transcribe voice transcription, and D1 attachment metadata", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "MediaTester", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const tinyPngB64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII=";
+  const tinyPdfB64 = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF").toString("base64");
+  const tinyAudioB64 = Buffer.from("RIFFxxxxWAVEfmt ").toString("base64");
+
+  // 1) Photo-only message (empty text content allowed when attachments present) + text file + PDF
+  let capturedPayload = null;
+  const multimodalRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: {
+        mode: "chat",
+        thinkingEffort: "minimal",
+        messages: [
+          {
+            role: "user",
+            content: "",
+            attachments: [
+              { kind: "image", name: "snap.png", mimeType: "image/png", data: tinyPngB64 },
+              { kind: "text", name: "notes.md", mimeType: "text/markdown", text: "# Todo\nShip ChatDOG" },
+              { kind: "file", name: "doc.pdf", mimeType: "application/pdf", data: tinyPdfB64 }
+            ]
+          }
+        ]
+      }
+    }),
+    env,
+    async (_url, init) => {
+      capturedPayload = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "收到圖片同檔案！" }] } }]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(multimodalRes.status, 200);
+  const multiJson = await multimodalRes.json();
+  assert.equal(multiJson.reply, "收到圖片同檔案！");
+  const sentParts = capturedPayload.contents[0].parts;
+  assert.ok(sentParts.some(p => p.inlineData?.mimeType === "image/png" && p.inlineData?.data === tinyPngB64));
+  assert.ok(sentParts.some(p => p.inlineData?.mimeType === "application/pdf" && p.inlineData?.data === tinyPdfB64));
+  assert.ok(sentParts.some(p => typeof p.text === "string" && p.text.includes("[附帶檔案：notes.md") && p.text.includes("Ship ChatDOG")));
+
+  // 2) Reject unsupported binary MIME, >5 attachments, and assistant attachments
+  const badMimeRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: {
+        mode: "chat",
+        messages: [
+          {
+            role: "user",
+            content: "check",
+            attachments: [{ kind: "file", name: "bad.exe", mimeType: "application/x-msdownload", data: tinyPdfB64 }]
+          }
+        ]
+      }
+    }),
+    env,
+    async () => new Response("unexpected", { status: 500 })
+  );
+  assert.equal(badMimeRes.status, 400);
+  assert.equal((await badMimeRes.json()).error.code, "unsupported_attachment_type");
+
+  const tooManyRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: {
+        mode: "chat",
+        messages: [
+          {
+            role: "user",
+            content: "many",
+            attachments: Array.from({ length: 6 }, (_, i) => ({
+              kind: "text",
+              name: `f${i}.txt`,
+              mimeType: "text/plain",
+              text: "ok"
+            }))
+          }
+        ]
+      }
+    }),
+    env,
+    async () => new Response("unexpected", { status: 500 })
+  );
+  assert.equal(tooManyRes.status, 400);
+  assert.equal((await tooManyRes.json()).error.code, "invalid_attachment");
+
+  // 3) /api/transcribe enforces auth, validates audio MIME/base64, normalizes codecs, and returns transcript
+  const unauthTranscribe = await handleFetch(
+    makeReq("/api/transcribe", {
+      method: "POST",
+      body: { mimeType: "audio/webm", data: tinyAudioB64 }
+    }),
+    env
+  );
+  assert.equal(unauthTranscribe.status, 401);
+
+  const badAudioType = await handleFetch(
+    makeReq("/api/transcribe", {
+      method: "POST",
+      cookie,
+      body: { mimeType: "image/png", data: tinyAudioB64 }
+    }),
+    env
+  );
+  assert.equal(badAudioType.status, 400);
+  assert.equal((await badAudioType.json()).error.code, "unsupported_audio_type");
+
+  let transcribeSentBody = null;
+  const transcribeOk = await handleFetch(
+    makeReq("/api/transcribe", {
+      method: "POST",
+      cookie,
+      body: { mimeType: "audio/webm;codecs=opus", data: tinyAudioB64, language: "zh-Hant" }
+    }),
+    env,
+    async (_url, init) => {
+      transcribeSentBody = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "你好世界" }] } }]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(transcribeOk.status, 200);
+  const transcribeJson = await transcribeOk.json();
+  assert.equal(transcribeJson.ok, true);
+  assert.equal(transcribeJson.text, "你好世界");
+  assert.equal(transcribeSentBody.contents[0].parts[1].inlineData.mimeType, "audio/webm");
+
+  // 4) Conversations API persists sanitized attachment metadata & strips unsafe preview URIs
+  const convId = "conv-media-test-1";
+  const saveConvRes = await handleFetch(
+    makeReq("/api/conversations", {
+      method: "POST",
+      cookie,
+      body: {
+        id: convId,
+        mode: "chat",
+        messages: [
+          {
+            role: "user",
+            content: "",
+            at: Date.now(),
+            attachments: [
+              {
+                name: "snap.png",
+                kind: "image",
+                mimeType: "image/png",
+                size: 120,
+                preview: `data:image/png;base64,${tinyPngB64}`
+              },
+              {
+                name: "evil.txt",
+                kind: "text",
+                mimeType: "text/plain",
+                size: 20,
+                preview: "javascript:alert(1)"
+              }
+            ]
+          },
+          { role: "assistant", content: "已收到圖片！", at: Date.now() }
+        ]
+      }
+    }),
+    env
+  );
+  assert.equal(saveConvRes.status, 200);
+
+  const listRes = await handleFetch(makeReq("/api/conversations?mode=chat", { cookie }), env);
+  assert.equal(listRes.status, 200);
+  const savedConv = (await listRes.json()).conversations.find(c => c.id === convId);
+  assert.ok(savedConv);
+  assert.equal(savedConv.title, "📎 snap.png");
+  assert.equal(savedConv.messages[0].attachments.length, 2);
+  assert.equal(savedConv.messages[0].attachments[0].preview, `data:image/png;base64,${tinyPngB64}`);
+  assert.equal(savedConv.messages[0].attachments[1].preview, undefined);
+
+  // 5) Frontend assets contain redesigned composer controls & /api/transcribe hook
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-composer-shell"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-attach-btn"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-add-photo"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-add-file"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-effort-trigger"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-voice-btn"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-ai-voice-btn"'));
+  assert.ok(PUBLIC_APP_JS.includes("/api/transcribe"));
+});
+
+
 
 
 

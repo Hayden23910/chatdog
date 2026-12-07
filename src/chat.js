@@ -34,13 +34,177 @@ const EFFORT_TIMEOUTS_MS = {
   medium: { connect: 16000, buffered: 22000 },
   high: { connect: 26000, buffered: 34000 }
 };
-export const MAX_CHAT_BODY_BYTES = 64 * 1024;
+export const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024;
+export const MAX_TRANSCRIBE_BODY_BYTES = 6 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_MESSAGE = 5;
+export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+export const MAX_TOTAL_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+export const MAX_ATTACHMENT_TEXT_CHARS = 40000;
 export const MAX_MESSAGES = 20;
 export const MAX_USER_MESSAGE_CHARS = 800;
 export const MAX_ASSISTANT_MESSAGE_CHARS = 32000;
 const MAX_OUTPUT_TOKENS = 8192;
 const MAX_CONTINUATIONS = 2;
 const ANNOUNCEMENT_EASTER_EGG_REPLY = "喂!我聽唔到announcement 啊!";
+const MULTIMODAL_TIMEOUT_BONUS_MS = 6000;
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif"
+]);
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/ogg",
+  "audio/aac",
+  "audio/flac"
+]);
+const ALLOWED_BINARY_MIME_TYPES = new Set([
+  ...ALLOWED_IMAGE_MIME_TYPES,
+  ...ALLOWED_AUDIO_MIME_TYPES,
+  "application/pdf"
+]);
+
+function normalizeAttachmentMimeType(raw) {
+  if (typeof raw !== "string") return "";
+  const base = raw.split(";")[0].trim().toLowerCase();
+  if (base === "image/jpg") return "image/jpeg";
+  if (base === "audio/m4a" || base === "audio/x-m4a") return "audio/mp4";
+  if (base === "audio/mp3") return "audio/mpeg";
+  if (base === "audio/x-wav" || base === "audio/wave") return "audio/wav";
+  return base;
+}
+
+function sanitizeAttachmentFileName(raw) {
+  const cleaned = String(raw || "")
+    .replace(/[\r\n\t\x00-\x1f\x7f]/g, " ")
+    .trim()
+    .slice(0, 120);
+  return cleaned || "attachment";
+}
+
+function parseStrictBase64(raw) {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/\s+/g, "");
+  if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+    return null;
+  }
+  const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0;
+  const bytes = Math.floor((cleaned.length * 3) / 4) - padding;
+  if (bytes <= 0) return null;
+  return { cleaned, bytes };
+}
+
+function buildGeminiAttachmentParts(attachments, totalState) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return { ok: true, parts: [] };
+  if (attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return {
+      ok: false,
+      response: failResponse("invalid_attachment", `每次最多只可附帶 ${MAX_ATTACHMENTS_PER_MESSAGE} 個圖片或檔案。`, 400)
+    };
+  }
+
+  const parts = [];
+  for (const att of attachments) {
+    if (!att || typeof att !== "object" || Array.isArray(att)) {
+      return {
+        ok: false,
+        response: failResponse("invalid_attachment", "附件格式無效，請重新上傳。", 400)
+      };
+    }
+
+    const name = sanitizeAttachmentFileName(att.name);
+    const kind = typeof att.kind === "string" ? att.kind.trim().toLowerCase() : "";
+
+    if (kind === "text" || (typeof att.text === "string" && !att.data)) {
+      if (typeof att.text !== "string") {
+        return {
+          ok: false,
+          response: failResponse("invalid_attachment", `檔案「${name}」文字內容無效。`, 400)
+        };
+      }
+      const textContent = att.text.trim();
+      if (!textContent) {
+        return {
+          ok: false,
+          response: failResponse("invalid_attachment", `檔案「${name}」係空檔案。`, 400)
+        };
+      }
+      if ([...textContent].length > MAX_ATTACHMENT_TEXT_CHARS) {
+        return {
+          ok: false,
+          response: failResponse(
+            "attachment_too_large",
+            `文字檔案「${name}」內容太長（上限 ${MAX_ATTACHMENT_TEXT_CHARS} 字）。`,
+            413
+          )
+        };
+      }
+      const textBytes = new TextEncoder().encode(textContent).byteLength;
+      if (textBytes > MAX_ATTACHMENT_BYTES || totalState.bytes + textBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+        return {
+          ok: false,
+          response: failResponse("attachment_too_large", "附帶檔案總容量太大，請減少檔案或壓縮後再試。", 413)
+        };
+      }
+      totalState.bytes += textBytes;
+      const mimeLabel = normalizeAttachmentMimeType(att.mimeType) || "text/plain";
+      parts.push({ text: `[附帶檔案：${name} (${mimeLabel})]\n${textContent}` });
+      continue;
+    }
+
+    const mimeType = normalizeAttachmentMimeType(att.mimeType);
+    if (!ALLOWED_BINARY_MIME_TYPES.has(mimeType)) {
+      return {
+        ok: false,
+        response: failResponse(
+          "unsupported_attachment_type",
+          `暫不支援「${name}」呢種檔案格式，請使用圖片、PDF、音訊或常見純文字／程式碼檔案。`,
+          400
+        )
+      };
+    }
+
+    const parsedB64 = parseStrictBase64(att.data);
+    if (!parsedB64) {
+      return {
+        ok: false,
+        response: failResponse("invalid_attachment", `檔案「${name}」編碼資料無效。`, 400)
+      };
+    }
+    if (parsedB64.bytes > MAX_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        response: failResponse("attachment_too_large", `單一檔案「${name}」唔可以大過 4 MB。`, 413)
+      };
+    }
+    if (totalState.bytes + parsedB64.bytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        response: failResponse("attachment_too_large", "附帶圖片與檔案總大小唔可以超過 8 MB。", 413)
+      };
+    }
+    totalState.bytes += parsedB64.bytes;
+
+    if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
+      parts.push({ text: `[附帶檔案：${name} (${mimeType})]` });
+    }
+    parts.push({
+      inlineData: {
+        mimeType,
+        data: parsedB64.cleaned
+      }
+    });
+  }
+
+  return { ok: true, parts };
+}
 
 const SYSTEM_INSTRUCTIONS = {
   chat: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）直接重點回答，精簡清晰、唔好長篇大論；遇到唔確定嘅資料要坦白講。",
@@ -71,8 +235,13 @@ function buildGenerationConfig(model, thinkingEffort = "low") {
   return config;
 }
 
-function getEffortTimeouts(thinkingEffort) {
-  return EFFORT_TIMEOUTS_MS[thinkingEffort] || EFFORT_TIMEOUTS_MS.low;
+function getEffortTimeouts(thinkingEffort, hasAttachments = false) {
+  const base = EFFORT_TIMEOUTS_MS[thinkingEffort] || EFFORT_TIMEOUTS_MS.low;
+  if (!hasAttachments) return base;
+  return {
+    connect: base.connect + MULTIMODAL_TIMEOUT_BONUS_MS,
+    buffered: base.buffered + MULTIMODAL_TIMEOUT_BONUS_MS
+  };
 }
 
 function createSseHeaders() {
@@ -191,12 +360,13 @@ async function requestCompleteReply(
   apiKey,
   fetchImpl = fetch,
   deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS,
-  thinkingEffort = "low"
+  thinkingEffort = "low",
+  hasAttachments = false
 ) {
   let contents = originalContents;
   let reply = "";
   let lastResult = null;
-  const { buffered: bufferedTimeoutMs } = getEffortTimeouts(thinkingEffort);
+  const { buffered: bufferedTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
 
   for (let continuation = 0; continuation <= MAX_CONTINUATIONS; continuation += 1) {
     const payload = JSON.stringify({
@@ -264,14 +434,15 @@ async function openGeminiSseStream(
   apiKey,
   fetchImpl = fetch,
   deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS,
-  thinkingEffort = "low"
+  thinkingEffort = "low",
+  hasAttachments = false
 ) {
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: systemInstruction }] },
     contents,
     generationConfig: buildGenerationConfig(model, thinkingEffort)
   });
-  const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort);
+  const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
 
   let lastFailure = null;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
@@ -456,11 +627,20 @@ function classifyUpstreamFailure(result) {
   return null;
 }
 
-async function handleStreamingChat(request, env, mode, thinkingEffort, geminiMessages, fetchImpl, deadlineAt) {
+async function handleStreamingChat(
+  request,
+  env,
+  mode,
+  thinkingEffort,
+  geminiMessages,
+  fetchImpl,
+  deadlineAt,
+  hasAttachments = false
+) {
   const encoder = new TextEncoder();
   const modelsToTry = getModelsForRequest(mode, thinkingEffort);
   const systemInstruction = SYSTEM_INSTRUCTIONS[mode];
-  const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort);
+  const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
   let lastFailure = null;
   let sawRateLimit = false;
 
@@ -472,7 +652,8 @@ async function handleStreamingChat(request, env, mode, thinkingEffort, geminiMes
       env.GEMINI_API_KEY,
       fetchImpl,
       deadlineAt,
-      thinkingEffort
+      thinkingEffort,
+      hasAttachments
     );
 
     if (!opened?.ok) {
@@ -785,13 +966,31 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   const geminiMessages = [];
+  const attachmentTotals = { bytes: 0 };
+  let hasAttachments = false;
+
   for (const message of body.messages) {
     if (!message || !["user", "assistant"].includes(message.role) || typeof message.content !== "string") {
       return failResponse("invalid_message", "對話內容格式無效。", 400);
     }
     const content = message.content.trim();
-    if (!content) {
-      return failResponse("invalid_message_length", "每則訊息必須有文字。", 400);
+    const rawAttachments = message.attachments;
+    if (rawAttachments !== undefined && rawAttachments !== null) {
+      if (message.role !== "user" || !Array.isArray(rawAttachments)) {
+        return failResponse("invalid_attachment", "只有用戶訊息可以附帶圖片或檔案。", 400);
+      }
+    }
+    const builtAttachments = buildGeminiAttachmentParts(rawAttachments, attachmentTotals);
+    if (!builtAttachments.ok) {
+      return builtAttachments.response;
+    }
+    const attParts = builtAttachments.parts;
+    if (attParts.length > 0) {
+      hasAttachments = true;
+    }
+
+    if (!content && attParts.length === 0) {
+      return failResponse("invalid_message_length", "每則訊息必須有文字或附件。", 400);
     }
     const charLength = [...content].length;
     if (message.role === "user" && charLength > MAX_USER_MESSAGE_CHARS) {
@@ -804,9 +1003,20 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     if (message.role === "assistant" && charLength > MAX_ASSISTANT_MESSAGE_CHARS) {
       return failResponse("invalid_message_length", "對話上下文過長，請開啟新對話再試。", 400);
     }
+
+    const parts = [];
+    if (content) {
+      parts.push({ text: content });
+    } else if (attParts.length > 0) {
+      parts.push({ text: "請閱讀並分析附帶嘅圖片或檔案內容，直接回答重點。" });
+    }
+    if (attParts.length > 0) {
+      parts.push(...attParts);
+    }
+
     geminiMessages.push({
       role: message.role === "assistant" ? "model" : "user",
-      parts: [{ text: content }]
+      parts
     });
   }
 
@@ -830,8 +1040,9 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   const wantsStream =
     body.stream === true || (request.headers.get("Accept") || "").toLowerCase().includes("text/event-stream");
 
-  const latestUserMessage = geminiMessages[geminiMessages.length - 1].parts[0].text;
-  if (/聽唔聽到\s*(?:個|呢個)?\s*announcement/i.test(latestUserMessage)) {
+  const latestUserMessage =
+    geminiMessages[geminiMessages.length - 1].parts.find(part => typeof part?.text === "string")?.text || "";
+  if (!hasAttachments && /聽唔聽到\s*(?:個|呢個)?\s*announcement/i.test(latestUserMessage)) {
     if (wantsStream) {
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
@@ -852,7 +1063,16 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
 
   const deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS;
   if (wantsStream) {
-    return handleStreamingChat(request, env, body.mode, thinkingEffort, geminiMessages, fetchImpl, deadlineAt);
+    return handleStreamingChat(
+      request,
+      env,
+      body.mode,
+      thinkingEffort,
+      geminiMessages,
+      fetchImpl,
+      deadlineAt,
+      hasAttachments
+    );
   }
 
   let lastFailure = null;
@@ -866,7 +1086,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       env.GEMINI_API_KEY,
       fetchImpl,
       deadlineAt,
-      thinkingEffort
+      thinkingEffort,
+      hasAttachments
     );
 
     if (result?.completeReply) {
@@ -933,4 +1154,154 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return failResponse("incomplete_reply", "AI 回覆未能完整生成，請稍後再試。", 502);
   }
   return failResponse("upstream_error", "Gemini 服務暫時出錯，請稍後再試。", 502);
+}
+
+const TRANSCRIBE_LANGUAGE_HINTS = {
+  "zh-Hant": "香港廣東話、繁體中文或中英夾雜",
+  "zh-Hans": "简体中文、普通话或中英夹杂",
+  en: "English (or mixed language as spoken)",
+  ja: "日本語（または話された言語そのまま）"
+};
+
+export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...SECURITY_HEADERS,
+        Allow: "POST, OPTIONS",
+        "Cache-Control": "no-store"
+      }
+    });
+  }
+  if (request.method !== "POST") {
+    return failResponse("method_not_allowed", "只接受 POST 請求。", 405, { Allow: "POST" });
+  }
+  if (!isSameOriginRequest(request, { requireOrigin: true })) {
+    return failResponse("forbidden_origin", "只接受來自 ChatDOG 網站嘅請求。", 403);
+  }
+
+  let sessionUser = null;
+  if (env?.ALLOW_UNAUTHENTICATED_CHAT !== "true") {
+    if (!env?.DB) {
+      return failResponse("storage_unavailable", "Cloudflare 帳戶資料庫尚未連接。", 503);
+    }
+    sessionUser = await getSessionUser(request, env);
+    if (!sessionUser) {
+      return failResponse("not_signed_in", "請先登入後再使用語音轉文字。", 401);
+    }
+  }
+
+  const rateKey = sessionUser ? `user:${sessionUser.id}` : `ip:${getClientIp(request)}`;
+  const rate = checkRateLimit("transcribe", rateKey, 20, 60 * 1000);
+  if (!rate.allowed) {
+    return failResponse(
+      "rate_limited",
+      "語音轉文字請求太頻繁，請稍候幾秒再試。",
+      429,
+      { "Retry-After": String(rate.retryAfterSeconds) }
+    );
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(request, MAX_TRANSCRIBE_BODY_BYTES);
+  } catch (error) {
+    if (error instanceof AppError) {
+      return failResponse(error.code, error.message, error.status);
+    }
+    return failResponse("invalid_json", "請求格式無效，請重新送出。", 400);
+  }
+
+  const mimeType = normalizeAttachmentMimeType(body.mimeType);
+  if (!ALLOWED_AUDIO_MIME_TYPES.has(mimeType)) {
+    return failResponse("unsupported_audio_type", "暫不支援呢種錄音格式。", 400);
+  }
+  const parsedAudio = parseStrictBase64(body.data);
+  if (!parsedAudio) {
+    return failResponse("invalid_audio", "錄音資料無效，請重新錄製。", 400);
+  }
+  if (parsedAudio.bytes > MAX_ATTACHMENT_BYTES) {
+    return failResponse("audio_too_large", "錄音檔案太大（上限 4 MB），請縮短錄音時間再試。", 413);
+  }
+
+  if (!env?.GEMINI_API_KEY) {
+    return failResponse("service_not_configured", "AI 語音服務尚未設定好，請稍後再試。", 503);
+  }
+
+  const langHint =
+    TRANSCRIBE_LANGUAGE_HINTS[typeof body.language === "string" ? body.language : ""] ||
+    TRANSCRIBE_LANGUAGE_HINTS["zh-Hant"];
+
+  const promptText =
+    `請將附帶語音準確轉寫成文字（用戶偏好語言參考：${langHint}）。` +
+    "請完全保留說話者實際講出嘅語言同中英夾雜用字，加上自然標點；只輸出純轉寫文字，唔好加任何解釋、標題、引號或程式碼框。如果錄音入面冇清晰人聲，請直接輸出空白。";
+
+  const deadlineAt = Date.now() + 30000;
+  let lastFailure = null;
+  let sawRateLimit = false;
+
+  for (const model of CHAT_MODELS) {
+    const config = buildGenerationConfig(model, "minimal");
+    config.temperature = 0.1;
+    config.maxOutputTokens = 2048;
+
+    const payload = JSON.stringify({
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: promptText },
+            {
+              inlineData: {
+                mimeType,
+                data: parsedAudio.cleaned
+              }
+            }
+          ]
+        }
+      ],
+      generationConfig: config
+    });
+
+    const result = await requestModel(model, payload, env.GEMINI_API_KEY, fetchImpl, deadlineAt, 16000);
+    if (result?.response?.ok) {
+      const blockReason = result.data?.promptFeedback?.blockReason;
+      const candidate = result.data?.candidates?.[0];
+      if (blockReason || BLOCKED_REASONS.has(candidate?.finishReason)) {
+        return failResponse("content_filtered", "語音內容未能轉寫，請再試一次。", 400);
+      }
+      const text = getVisibleCandidateParts(candidate)
+        .map(part => part.text)
+        .join("")
+        .trim();
+      return jsonResponse({ ok: true, text, model });
+    }
+
+    const upstreamStatus = result?.response?.status;
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "transcribe_upstream_attempt_failed",
+        model,
+        colo: request.cf?.colo || null,
+        status: upstreamStatus || null,
+        upstreamErrorStatus: result?.upstreamError?.status || null,
+        upstreamErrorMessage: result?.upstreamError?.message || null,
+        errorName: result?.error?.name || null
+      })
+    );
+    const immediate = classifyUpstreamFailure(result);
+    if (immediate) return immediate;
+    if (upstreamStatus === 429) sawRateLimit = true;
+    lastFailure = result || { model };
+  }
+
+  if (lastFailure?.response?.status === 429 || sawRateLimit) {
+    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
+  }
+  if (lastFailure?.error?.name === "AbortError" || lastFailure?.response?.status === 504) {
+    return failResponse("upstream_timeout", "語音轉文字等候太耐，請再試一次。", 504);
+  }
+  return failResponse("upstream_error", "語音轉文字暫時失敗，請再試一次。", 502);
 }

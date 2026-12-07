@@ -409,20 +409,55 @@ export async function handleApiRequest(request, env, ctx = null) {
         return failResponse("invalid_conversation", "對話記錄格式無效。", 400);
       }
 
+      const sanitizeStoredAttachments = rawList => {
+        if (!Array.isArray(rawList) || rawList.length === 0) return [];
+        const safe = [];
+        for (const raw of rawList.slice(0, 5)) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+          const name = String(raw.name || "attachment")
+            .replace(/[\r\n\t\x00-\x1f\x7f]/g, " ")
+            .trim()
+            .slice(0, 120);
+          if (!name) continue;
+          const kind = ["image", "file", "text", "audio"].includes(raw.kind) ? raw.kind : "file";
+          const mimeType = String(raw.mimeType || "")
+            .trim()
+            .slice(0, 80);
+          const size = Number.isFinite(Number(raw.size)) && Number(raw.size) >= 0 ? Math.min(Math.floor(Number(raw.size)), 50 * 1024 * 1024) : 0;
+          const entry = { name, kind, mimeType, size };
+          if (
+            typeof raw.preview === "string" &&
+            raw.preview.length <= 48000 &&
+            /^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw.preview)
+          ) {
+            entry.preview = raw.preview;
+          }
+          safe.push(entry);
+        }
+        return safe;
+      };
+
       const now = Date.now();
       const maxFutureMs = now + 5 * 60 * 1000;
-      const messages = body.messages.map(item => ({
-        role: item?.role,
-        content: typeof item?.content === "string" ? item.content.trim() : item?.content,
-        at: Math.min(toSafeMillis(item?.at, now), maxFutureMs)
-      }));
+      const messages = body.messages.map(item => {
+        const cleaned = {
+          role: item?.role,
+          content: typeof item?.content === "string" ? item.content.trim() : item?.content,
+          at: Math.min(toSafeMillis(item?.at, now), maxFutureMs)
+        };
+        if (item?.role === "user" && Array.isArray(item?.attachments) && item.attachments.length > 0) {
+          const safeAtts = sanitizeStoredAttachments(item.attachments);
+          if (safeAtts.length > 0) cleaned.attachments = safeAtts;
+        }
+        return cleaned;
+      });
 
       if (
         messages.some(
           item =>
             !["user", "assistant"].includes(item.role) ||
             typeof item.content !== "string" ||
-            !item.content ||
+            (!item.content && !(item.role === "user" && Array.isArray(item.attachments) && item.attachments.length > 0)) ||
             item.content.length > 50000
         )
       ) {
@@ -434,7 +469,10 @@ export async function handleApiRequest(request, env, ctx = null) {
         return failResponse("conversation_too_large", "呢段對話太長，暫時無法儲存。", 413);
       }
 
-      const firstUser = messages.find(item => item.role === "user")?.content || "對話記錄";
+      const firstUserMsg = messages.find(item => item.role === "user");
+      const firstUser =
+        firstUserMsg?.content ||
+        (firstUserMsg?.attachments?.[0]?.name ? `📎 ${firstUserMsg.attachments[0].name}` : "對話記錄");
       if ("id" in body && body.id !== undefined && body.id !== null && typeof body.id !== "string") {
         return failResponse("invalid_conversation", "對話 ID 無效。", 400);
       }
