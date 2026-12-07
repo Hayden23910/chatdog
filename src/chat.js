@@ -39,6 +39,26 @@ const BLOCKED_REASONS = new Set([
   "SPII"
 ]);
 
+async function readUpstreamError(response) {
+  const rawText = (await response.text().catch(() => "")).slice(0, 4096);
+  let status = null;
+  let message = null;
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (typeof parsed?.error?.status === "string") {
+        status = parsed.error.status;
+      }
+      if (typeof parsed?.error?.message === "string") {
+        message = parsed.error.message.trim().slice(0, 240);
+      }
+    } catch {
+      message = rawText.trim().slice(0, 240);
+    }
+  }
+  return { status, message };
+}
+
 async function requestModel(model, payload, apiKey, fetchImpl = fetch, deadlineAt = Date.now() + TOTAL_CHAT_BUDGET_MS) {
   let lastFailure = null;
 
@@ -71,8 +91,8 @@ async function requestModel(model, payload, apiKey, fetchImpl = fetch, deadlineA
         return { model, response, data };
       }
 
-      response.body?.cancel?.().catch(() => {});
-      lastFailure = { model, response, data: null };
+      const upstreamError = await readUpstreamError(response);
+      lastFailure = { model, response, data: null, upstreamError };
       if (![503, 504].includes(response.status) || attempt === RETRY_DELAYS_MS.length) {
         break;
       }
@@ -303,12 +323,17 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     }
 
     const upstreamStatus = result?.response?.status;
+    const upstreamErrorStatus = result?.upstreamError?.status || null;
+    const upstreamErrorMessage = result?.upstreamError?.message || null;
     console.error(
       JSON.stringify({
         level: "error",
         event: "chat_upstream_attempt_failed",
         model,
+        colo: request.cf?.colo || null,
         status: upstreamStatus || null,
+        upstreamErrorStatus,
+        upstreamErrorMessage,
         errorName: result?.error?.name || null,
         emptyReply: Boolean(result?.emptyReply),
         incompleteReply: Boolean(result?.incompleteReply)
@@ -322,6 +347,23 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       );
     }
     if (upstreamStatus === 400) {
+      if (upstreamErrorStatus === "API_KEY_INVALID" || /api key/i.test(upstreamErrorMessage || "")) {
+        return failResponse(
+          "api_key_rejected",
+          "Gemini API key 無效或未有權限，請檢查 Cloudflare Secret 設定。",
+          502
+        );
+      }
+      if (
+        upstreamErrorStatus === "FAILED_PRECONDITION" ||
+        /location is not supported/i.test(upstreamErrorMessage || "")
+      ) {
+        return failResponse(
+          "region_unsupported",
+          "目前伺服器節點地區暫不支援 Gemini API，請稍後再試或檢查 Cloudflare Placement 設定。",
+          503
+        );
+      }
       return failResponse(
         "gemini_bad_request",
         "Gemini 暫時無法處理呢個請求，請換個方式再試。",

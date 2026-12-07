@@ -4,6 +4,9 @@
   "main": "./src/worker.js",
   "compatibility_date": "2026-12-05",
   "compatibility_flags": ["nodejs_compat"],
+  "placement": {
+    "region": "gcp:asia-southeast1"
+  },
   "observability": {
     "enabled": true,
     "logs": {

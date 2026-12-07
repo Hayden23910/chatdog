@@ -1344,3 +1344,90 @@ test("Batch import prevents long-prefix ID collisions, rejects 17-byte salt, and
   assert.equal(coAdminRow?.role, "admin");
 });
 
+test("Chat classifies Gemini 400 location restriction, invalid API key, and bad request distinctly", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "GeoTester", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  // 1) Region blocked (e.g. HKG node -> 400 FAILED_PRECONDITION) fast-fails with 503 region_unsupported
+  let regionAttempts = 0;
+  const regionBlockedFetch = async () => {
+    regionAttempts += 1;
+    return new Response(
+      JSON.stringify({
+        error: {
+          code: 400,
+          message: "User location is not supported for the API use.",
+          status: "FAILED_PRECONDITION"
+        }
+      }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
+    );
+  };
+  const regionRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env,
+    regionBlockedFetch
+  );
+  assert.equal(regionRes.status, 503);
+  assert.equal((await regionRes.json()).error.code, "region_unsupported");
+  assert.equal(regionAttempts, 1);
+
+  // 2) Invalid API key returned as HTTP 400 -> 502 api_key_rejected
+  const badKeyFetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: 400,
+          message: "API key not valid. Please pass a valid API key.",
+          status: "INVALID_ARGUMENT"
+        }
+      }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
+    );
+  const badKeyRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env,
+    badKeyFetch
+  );
+  assert.equal(badKeyRes.status, 502);
+  assert.equal((await badKeyRes.json()).error.code, "api_key_rejected");
+
+  // 3) Genuine malformed prompt / INVALID_ARGUMENT -> 400 gemini_bad_request
+  const badPromptFetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: 400,
+          message: "Invalid contents payload",
+          status: "INVALID_ARGUMENT"
+        }
+      }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
+    );
+  const badPromptRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env,
+    badPromptFetch
+  );
+  assert.equal(badPromptRes.status, 400);
+  assert.equal((await badPromptRes.json()).error.code, "gemini_bad_request");
+});
+
+
