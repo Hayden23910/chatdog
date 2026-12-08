@@ -39,7 +39,7 @@
 如果你暫時想直接喺瀏覽器更新現有線上 Worker（保留線上既有的 `DB`、`ASSETS` 同 Secrets）：
 1. 打開 `dist/quick-edit-worker.js`（每次改完 `src/` 或 `public/app.js` 只要行 `npm run build` 就會自動重新產生）。
 2. 全選複製貼上到 Cloudflare Dashboard → Workers & Pages → `chatdog` → **Edit code** → 取代 `worker.js` 並按 **Deploy**。
-3. 打開 `https://chatdog.6jvwnt4vjn.workers.dev/api/app/` 即可即時生效（Worker 會自動剝離舊靜態檔嘅衝突本機腳本，並注入全新無 Bug 嘅 `app.js`）。
+3. 打開 `https://chatdog.bigvincent.workers.dev/api/app/` 即可即時生效（Worker 會自動剝離舊靜態檔嘅衝突本機腳本，並注入全新無 Bug 嘅 `app.js`）。
 
 ### 方式 B：Wrangler CLI 完整部署（推薦，統一 `/`、`/api/app/` 及 `/admin`）
 1. 確認 `wrangler.jsonc` 入面嘅 D1 `database_id` 同 Cloudflare Dashboard → Workers & Pages → `chatdog` → Settings → Bindings 相符。

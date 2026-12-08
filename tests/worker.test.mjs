@@ -128,7 +128,7 @@ function makeEnv(overrides = {}) {
   };
 }
 
-const ORIGIN = "https://chatdog.6jvwnt4vjn.workers.dev";
+const ORIGIN = "https://chatdog.bigvincent.workers.dev";
 
 function makeReq(pathName, { method = "GET", body = undefined, cookie = "", origin = ORIGIN, fetchSite = "same-origin", ip = "203.0.113.10" } = {}) {
   const headers = new Headers();
@@ -3046,6 +3046,9 @@ test("v2.1.0 Architecture & Frontend: PWA manifest/SW, single-source CSS parity,
   assert.ok(PUBLIC_APP_JS.includes(JSON.stringify(WORKSPACE_CSS)));
 
   // 4) Tier 1-3 & minor bug fix markers in built frontend artifacts
+  assert.ok(PUBLIC_INDEX_HTML.includes('rel="canonical" href="https://chatdog.bigvincent.workers.dev/"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('property="og:url" content="https://chatdog.bigvincent.workers.dev/"'));
+  assert.equal(PUBLIC_INDEX_HTML.includes("6jvwnt4vjn"), false);
   assert.ok(PUBLIC_INDEX_HTML.includes('rel="manifest" href="/manifest.webmanifest"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-websearch-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-settings-btn"'));
