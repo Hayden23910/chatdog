@@ -356,6 +356,8 @@
       ".account-workspace[data-mode=\"task\"] .account-composer{background:rgba(9,24,31,.8);border-color:rgba(52,211,153,.14)}" +
       ".account-user-message{background:rgba(28,33,52,.78);border-color:rgba(129,140,248,.24);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}" +
       ".account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(12,35,44,.78);border-color:rgba(52,211,153,.24)}" +
+      ".account-assistant-message{padding:11px 14px;border-radius:18px;background:rgba(5,9,20,.46);border:1px solid rgba(148,163,184,.11);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-shadow:0 1px 10px rgba(0,0,0,.65)}" +
+      ".account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(3,14,19,.48);border-color:rgba(52,211,153,.14)}" +
       ".account-home-mode{letter-spacing:.14em;text-shadow:0 0 18px rgba(129,140,248,.4)}" +
       ".account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}" +
       ".account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}" +
@@ -402,7 +404,7 @@
       "@keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}" +
       ".account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}" +
       ".account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}" +
-      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}.account-home p{color:#4b5870;text-shadow:none}.account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}.scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}.scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}.scifi-hud-bar{background:rgba(0,0,0,.08)}}";
+      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}.account-home p{color:#4b5870;text-shadow:none}.account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-assistant-message{background:rgba(255,255,255,.72);border-color:rgba(99,102,241,.14);text-shadow:none}.account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(248,254,252,.76);border-color:rgba(13,148,136,.16)}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}.scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}.scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}.scifi-hud-bar{background:rgba(0,0,0,.08)}}";
     document.head.append(style);
   }
 
@@ -4981,23 +4983,33 @@
     const ctx = canvas?.getContext?.("2d", { alpha: true });
     if (!canvas || !ctx) return { sync() {} };
 
-    // Real-time GPU WebGL2/WebGL1 GLSL Dual-World Procedural Shader Engine
-    // World 0 (Chat): Celestial Quantum Singularity & Domain-Warped Volumetric Nebula
-    // World 1 (Task): True 3D Ray-Plane Tactical Matrix & Analytical SDF Hex Forcefield
+    // RTX-Class 4-Pass Real-Time GPU WebGL2/WebGL1 Raytracing & Multi-Pass HDR Bloom Engine
+    // Pass 1 (Scene HDR):
+    //   - World 0 (Chat): General-Relativistic Schwarzschild Geodesic Black Hole (Gargantua)
+    //     with 3D volumetric Keplerian Doppler accretion disk & lensed deep-space cosmos
+    //   - World 1 (Task): True 3D SDF Raymarched Quantum Dyson Citadel + PBR Specular/AO +
+    //     Volumetric God-Rays + 1-Bounce Raytraced Wet-Obsidian Mirror Floor Reflections
+    // Pass 2 (Half-Res): HDR Emissive Extraction + Wide Anamorphic Horizontal Cinema Lens Flare
+    // Pass 3 (Half-Res): Vertical Volumetric Gaussian Bloom
+    // Pass 4 (Full-Res): Optical Chromatic Aberration + Bloom/Anamorphic Composite + ACES Filmic Grading
     const glEngine = (() => {
       if (!glCanvas) return { active: false, resize() {}, render() {} };
       const VERT_SRC = `
+precision highp float;
 attribute vec2 aPos;
+varying vec2 vUv;
 void main() {
+  vUv = aPos * 0.5 + 0.5;
   gl_Position = vec4(aPos, 0.0, 1.0);
 }
 `;
-      const FRAG_SRC = `
+      const SCENE_FRAG = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
+varying vec2 vUv;
 
 uniform vec2 uRes;
 uniform float uTime;
@@ -5059,203 +5071,514 @@ vec4 hexCoords(vec2 uv) {
   return vec4(d, 0.5 - d, id.x, id.y);
 }
 
-vec3 starLayer(vec2 uv, float scale, float t, float energy) {
-  vec2 gv = fract(uv * scale) - 0.5;
-  vec2 id = floor(uv * scale);
-  vec2 rnd = hash22(id);
-  vec2 pos = (rnd - 0.5) * 0.72;
-  vec2 d = gv - pos;
-  float dist = length(d);
-  float size = mix(0.006, 0.024, pow(rnd.x, 3.6));
-  float tw = 0.58 + 0.42 * sin(t * (1.2 + rnd.y * 2.6 + energy * 1.4) + rnd.x * 62.83);
-  float core = smoothstep(size, 0.0, dist);
-  float halo = exp(-dist * (24.0 / max(0.008, size * 45.0))) * 0.42;
-  float crossRay = 0.0;
-  if (rnd.x > 0.82) {
-    float rx = exp(-abs(d.y) * 140.0) * exp(-abs(d.x) * 18.0);
-    float ry = exp(-abs(d.x) * 140.0) * exp(-abs(d.y) * 18.0);
-    crossRay = (rx + ry) * 0.42 * tw;
+vec3 starField3D(vec3 dir, float t, float energy) {
+  vec2 sp = vec2(atan(dir.z, dir.x) * 0.9549297, asin(clamp(dir.y, -1.0, 1.0)) * 1.2732395);
+  vec3 outStars = vec3(0.0);
+  for (int layer = 0; layer < 2; layer++) {
+    float sc = layer == 0 ? 11.0 : 22.0;
+    vec2 uv = sp * sc + vec2(float(layer) * 19.7 + t * 0.008, float(layer) * 7.3);
+    vec2 gv = fract(uv) - 0.5;
+    vec2 id = floor(uv);
+    vec2 rnd = hash22(id);
+    vec2 d = gv - (rnd - 0.5) * 0.72;
+    float dist = length(d);
+    float sz = mix(0.007, 0.026, pow(max(0.0, rnd.x), 3.4));
+    float tw = 0.62 + 0.38 * sin(t * (1.4 + rnd.y * 2.6 + energy * 1.3) + rnd.x * 62.83);
+    float pt = smoothstep(sz, 0.0, dist) + exp(-dist * (24.0 / max(0.01, sz * 42.0))) * 0.36;
+    float spike = 0.0;
+    if (rnd.x > 0.84) {
+      spike = (exp(-abs(d.y) * 130.0) * exp(-abs(d.x) * 18.0) + exp(-abs(d.x) * 130.0) * exp(-abs(d.y) * 18.0)) * 0.45 * tw;
+    }
+    vec3 tint = mix(vec3(0.68, 0.84, 1.0), vec3(0.86, 0.72, 1.0), rnd.y);
+    tint = mix(tint, vec3(1.0, 0.92, 0.70), step(0.90, rnd.x));
+    outStars += tint * (pt + spike) * tw * (layer == 0 ? 0.92 : 0.58);
   }
-  vec3 tint = mix(vec3(0.72, 0.86, 1.0), vec3(0.84, 0.72, 1.0), rnd.y);
-  tint = mix(tint, vec3(0.95, 0.98, 0.74), step(0.92, rnd.x));
-  return tint * (core + halo + crossRay) * tw;
+  return outStars;
 }
 
-vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
-  vec2 ptr = uPointer * vec2(0.11, -0.08);
-  vec2 center = vec2(0.0, 0.03) + ptr * 0.7;
-  vec2 cp = p - center;
-  float rc = length(cp);
+// =========================================================================
+// WORLD 0 (CHAT): GARGANTUA — GENERAL-RELATIVISTIC GEODESIC BLACK HOLE
+// =========================================================================
+vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
+  vec2 ptr = uPointer * vec2(1.0, -1.0);
+  vec2 rp = rot2(-0.15 + ptr.x * 0.07) * p;
+  float jitter = hash21(gl_FragCoord.xy + fract(t * 7.13));
 
-  // 1. Cascaded 2-level domain-warped volumetric cosmic nebula (deep-space HDR contrast)
-  vec2 np = p * 1.48 - ptr * 1.15;
-  float ts = t * (0.062 + energy * 0.058);
-  vec2 q = vec2(
-    fbm(np + vec2(0.0, ts)),
-    fbm(np + vec2(5.2, 1.3 - ts * 0.82))
-  );
-  vec2 r = vec2(
-    fbm(np + 2.18 * q + vec2(1.7 + ts * 0.68, 9.2)),
-    fbm(np + 2.18 * q + vec2(8.3, 2.8 + ts * 0.54))
-  );
-  float neb = fbm(np + 1.96 * r);
-  float nebDense = pow(smoothstep(0.28, 0.90, neb), 1.85);
-  float violDense = pow(smoothstep(0.38, 0.92, length(q) * 0.78), 1.9);
-  float ridge = pow(clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0), 4.2);
+  // IMAX-framed 3D relativistic camera showing complete Gargantua + Einstein arches + deep space
+  float orbitYaw = ptr.x * 0.34 + sin(t * 0.07) * 0.05;
+  vec3 camPos = vec3(0.0, 1.38 + ptr.y * 0.68 + sin(t * 0.12) * 0.08, -9.15);
+  camPos.xz = rot2(orbitYaw) * camPos.xz;
+  vec3 target = vec3(0.0, -0.06, 0.0);
+  vec3 fwd = normalize(target - camPos);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+  vec3 up = cross(fwd, right);
+  vec3 vel = normalize(fwd * 1.56 + right * rp.x + up * rp.y);
+  vec3 pos = camPos;
 
-  vec3 col = vec3(0.007, 0.010, 0.030);
-  col += vec3(0.07, 0.16, 0.54) * nebDense * 0.64;
-  col += vec3(0.46, 0.14, 0.88) * violDense * 0.66;
-  col += vec3(0.08, 0.78, 1.00) * ridge * (0.64 + energy * 0.38);
-  col += vec3(0.88, 0.24, 0.64) * pow(smoothstep(0.56, 0.94, r.x), 2.0) * 0.36;
+  float rs = 0.78;
+  vec3 accum = vec3(0.0);
+  float trans = 1.0;
+  float minR = 100.0;
+  float captured = 0.0;
 
-  // 2. Relativistic tilted accretion plasma torus & gravitational Einstein lens
-  vec2 dp = rot2(-0.20 + ptr.x * 0.25) * cp;
-  dp.y *= 2.12;
-  float rd = length(dp);
-  float ang = atan(dp.y, dp.x);
-  float swirl = fbm(vec2(
-    rd * 8.4 - t * (0.26 + energy * 0.34),
-    ang * 1.91 + 2.6 / (rd + 0.36) - t * (0.20 + energy * 0.26)
-  ));
-  float doppler = 0.72 + 0.40 * cos(ang + 0.55);
-  float diskBand = exp(-pow((rd - 0.37) * 6.8, 2.0)) * (0.48 + 0.96 * swirl);
-  float outerVeil = exp(-pow((rd - 0.52) * 4.2, 2.0)) * (0.32 + 0.68 * swirl) * 0.36;
-  float photonRing = exp(-abs(rd - 0.275) * 54.0) * (0.64 + 0.36 * sin(ang * 3.0 - t * (1.25 + energy * 1.4)));
-  float lensHalo = exp(-abs(rc - 0.27) * 26.0) * smoothstep(0.04, 0.38, abs(cp.y)) * (0.40 + 0.60 * swirl);
-  float eyeCalm = smoothstep(0.06, 0.24, rc);
+  // Exact Schwarzschild Null Geodesic Integration with Exact Analytical Equatorial Disk Intersection
+  for (int i = 0; i < 64; i++) {
+    vec3 prevPos = pos;
+    float r2 = dot(pos, pos);
+    float r = sqrt(max(0.0001, r2));
+    minR = min(minR, r);
 
-  vec3 plasmaCol = mix(vec3(0.50, 0.20, 0.98), vec3(0.14, 0.84, 1.0), clamp(swirl * 1.18, 0.0, 1.0)) * doppler;
-  col = mix(col * 0.42, col, eyeCalm);
-  col += plasmaCol * (diskBand * 0.76 + outerVeil + lensHalo * 0.44) * (0.88 + energy * 0.40);
-  col += vec3(0.80, 0.94, 1.0) * photonRing * (0.62 + energy * 0.36);
+    if (r < rs * 1.02) {
+      captured = 1.0;
+      break;
+    }
+    if (r > 18.0 && dot(pos, vel) > 0.0) {
+      break;
+    }
 
-  // 3. Sweeping upper volumetric aurora borealis curtains
-  float aWave = sin(p.x * 3.4 + t * 0.32 + fbm(vec2(p.x * 1.7, t * 0.14)) * 2.8);
-  float curtain = exp(-abs(p.y - 0.29 - aWave * 0.085) * 9.6) * smoothstep(-0.08, 0.48, p.y);
-  vec3 auroraCol = mix(vec3(0.08, 0.76, 0.96), vec3(0.60, 0.26, 0.98), 0.5 + 0.5 * sin(p.x * 2.3 - t * 0.24));
-  col += auroraCol * curtain * (0.26 + energy * 0.18);
+    vec3 h = cross(pos, vel);
+    float h2 = dot(h, h);
+    float invR5 = 1.0 / max(0.0002, r2 * r2 * r);
+    vec3 accel = -1.5 * rs * h2 * pos * invR5;
 
-  // 4. Lower atmospheric horizon glow (kept restrained under footer)
-  float horizonGlow = exp(-pow((uv01.y + 0.08) * 3.6, 2.0)) * exp(-pow((uv01.x - 0.5) * 1.7, 2.0));
-  col += vec3(0.12, 0.22, 0.64) * horizonGlow * 0.28;
+    float stepSz = clamp(r * 0.076, 0.042, 0.42);
+    if (i == 0) stepSz *= (0.5 + 0.5 * jitter);
+    vel = normalize(vel + accel * stepSz);
+    pos += vel * stepSz;
 
-  // 5. 3-Layer parallax anti-aliased starfield (crisp jewel stars against deep void)
-  vec3 stars = vec3(0.0);
-  stars += starLayer(p + ptr * 0.32 + vec2(t * 0.004, t * 0.0018), 8.5, t, energy) * 0.84;
-  stars += starLayer(p + ptr * 0.58 + vec2(-t * 0.006, t * 0.0026), 15.0, t, energy) * 0.66;
-  stars += starLayer(p + ptr * 0.92 + vec2(t * 0.009, -t * 0.003), 23.0, t, energy) * 0.48;
-  col += stars * (0.45 + 0.55 * eyeCalm);
+    // Exact Analytical Plane-Crossing at y = 0 (ZERO raymarch slicing or concentric stair-step banding!)
+    if (prevPos.y * pos.y <= 0.0) {
+      float denom = abs(prevPos.y - pos.y);
+      float frac = denom > 0.00001 ? abs(prevPos.y) / denom : 0.5;
+      vec3 hp = mix(prevPos, pos, frac);
+      float hr = length(hp.xz);
+      if (hr > 1.32 && hr < 5.25) {
+        float phi = atan(hp.z, hp.x);
+        float kepler = t * (0.46 + energy * 0.58) / pow(max(0.45, hr * 0.42), 1.15);
+        float spiral = phi + 5.6 / max(0.65, hr) - kepler;
+        // Seamless circular coordinates eliminate +-PI discontinuity seam
+        vec2 swirlUv = vec2(cos(spiral), sin(spiral)) * (1.15 + hr * 0.52);
+        float n1 = fbm(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07));
+        float n2 = fbm(swirlUv * 2.4 + vec2(n1 * 1.75, hr * 2.1 + t * 0.13));
+        float rings = 0.56 + 0.44 * sin(hr * 11.2 - t * 0.72 + n1 * 4.4);
+        float filaments = pow(clamp(0.24 + 0.96 * n1 * (0.50 + 0.75 * n2), 0.0, 1.45), 1.5);
+
+        float rFade = smoothstep(1.32, 1.66, hr) * smoothstep(5.25, 2.05, hr);
+        float innerBlaze = exp(-pow((hr - 1.54) * 4.2, 2.0)) * 0.90;
+
+        // Relativistic Doppler Beaming (approaching left limb = incandescent amber-gold-cyan; receding = sapphire-violet)
+        vec3 tang = normalize(vec3(-hp.z, 0.0, hp.x));
+        float doppler = clamp(1.0 + 0.64 * dot(tang, -vel), 0.34, 1.82);
+        float temp = smoothstep(4.95, 1.38, hr);
+
+        vec3 hotCore = vec3(1.24, 0.96, 0.74);
+        vec3 midBand = mix(vec3(0.20, 0.68, 1.08), vec3(1.12, 0.64, 0.28), clamp(doppler * 0.58, 0.0, 1.0));
+        vec3 outerEdge = vec3(0.42, 0.16, 0.86);
+        vec3 diskCol = mix(outerEdge, midBand, smoothstep(0.05, 0.68, temp));
+        diskCol = mix(diskCol, hotCore, pow(max(0.0, temp), 2.5));
+        diskCol *= pow(doppler, 1.52) * 0.58;
+
+        float opacity = clamp(rFade * (0.30 + 0.70 * filaments * rings) + innerBlaze * 0.48, 0.0, 0.92);
+        accum += trans * diskCol * (opacity * 1.48 + innerBlaze * 0.78) * (1.0 + energy * 0.45);
+        trans *= (1.0 - opacity * 0.74);
+        if (trans < 0.015) break;
+      }
+    }
+  }
+
+  // Razor-sharp Einstein Photon Sphere Ring hugging the critical orbit r = 1.5 * rs
+  float photonRing = exp(-abs(minR - rs * 1.48) * 26.0) * (1.0 - captured * 0.35);
+  float softHalo = exp(-abs(minR - rs * 1.52) * 7.5) * 0.18 * (1.0 - captured * 0.65);
+  vec3 photonCol = mix(vec3(0.32, 0.78, 1.18), vec3(1.18, 0.84, 0.48), 0.5 + 0.5 * cos(atan(rp.y, rp.x) + 0.35));
+  accum += photonCol * (photonRing * 0.92 + softHalo) * (0.92 + energy * 0.42);
+
+  // Gravitationally lensed 3D spherical deep-space nebula & starfield for escaped rays
+  vec3 bg = vec3(0.005, 0.007, 0.020);
+  if (captured < 0.5 && trans > 0.01) {
+    vec2 skyP = vec2(atan(vel.z, vel.x) * 1.15, asin(clamp(vel.y, -1.0, 1.0)) * 1.65);
+    float ts = t * 0.028;
+    vec2 q = vec2(fbm(skyP + vec2(0.0, ts)), fbm(skyP + vec2(4.2, 1.7 - ts)));
+    float neb = fbm(skyP + 1.85 * q);
+    float band = exp(-pow((vel.y + vel.x * 0.28) * 3.4, 2.0));
+    float nebSharp = pow(smoothstep(0.34, 0.90, neb), 2.1);
+    float ridge = pow(clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0), 4.5);
+
+    bg += vec3(0.06, 0.14, 0.48) * nebSharp * (0.42 + 0.58 * band);
+    bg += vec3(0.42, 0.12, 0.84) * pow(smoothstep(0.42, 0.92, length(q) * 0.78), 2.0) * 0.44;
+    bg += vec3(0.08, 0.72, 0.98) * ridge * band * 0.46;
+    bg += starField3D(vel, t, energy) * 0.92;
+  }
+
+  vec3 col = accum + bg * trans;
 
   if (light > 0.001) {
-    vec3 lCol = vec3(0.955, 0.968, 0.996);
-    lCol = mix(lCol, vec3(0.84, 0.89, 0.99), smoothstep(0.24, 0.85, neb) * 0.55);
-    lCol = mix(lCol, vec3(0.89, 0.84, 0.99), smoothstep(0.34, 0.88, length(q) * 0.75) * 0.42);
-    lCol = mix(lCol, vec3(0.76, 0.92, 0.99), ridge * 0.42);
-    lCol -= vec3(0.24, 0.16, 0.05) * (diskBand * 0.22 + photonRing * 0.28 + lensHalo * 0.15) * (0.8 + energy * 0.3);
-    lCol -= vec3(0.20, 0.14, 0.06) * curtain * 0.16;
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 lCol = vec3(0.952, 0.968, 0.996);
+    vec3 coolInk = mix(vec3(0.24, 0.34, 0.78), vec3(0.06, 0.56, 0.76), clamp(luma * 0.85, 0.0, 1.0));
+    lCol = mix(lCol, coolInk, clamp(luma * 0.42, 0.0, 0.52));
+    lCol = mix(lCol, vec3(0.84, 0.88, 0.96), captured * 0.42);
     col = mix(col, clamp(lCol, 0.0, 1.0), light);
   }
   return col;
+}
+
+// =========================================================================
+// WORLD 1 (TASK): NEXUS CITADEL — 3D SDF RAYMARCHED CORRIDOR + MIRROR FLOOR
+// =========================================================================
+float sdBox(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float sdTorus(vec3 p, vec2 t) {
+  vec2 q = vec2(length(p.xz) - t.x, p.y);
+  return length(q) - t.y;
+}
+
+float sdOctahedron(vec3 p, float s) {
+  p = abs(p);
+  return (p.x + p.y + p.z - s) * 0.57735027;
+}
+
+// Returns vec3(minDist, matId, glowProx)
+// matId: 1.0=MirrorFloor, 2.0=TitaniumMonolith, 3.0=NeonStrip, 4.0=DysonRing, 5.0=QuantumCore
+vec3 mapCitadel(vec3 q, float flyZ, float t, float energy) {
+  float dFloor = q.y + 1.16;
+  vec3 res = vec3(dFloor, 1.0, 10.0);
+
+  // Domain-repeated 3D Brutalist Obsidian-Titanium Monolith Corridor
+  vec3 rep = q;
+  rep.z = mod(q.z + 1.6, 3.2) - 1.6;
+  vec3 sym = vec3(abs(rep.x), rep.y, rep.z);
+
+  // Sculpted side monolith pylons (chamfered)
+  vec3 pylonP = sym - vec3(2.68, 0.15, 0.0);
+  pylonP.xy = rot2(-0.14) * pylonP.xy;
+  float dPylon = sdBox(pylonP, vec3(0.56, 2.25, 0.34)) - 0.05;
+
+  // Recessed glowing cyan-emerald vertical laser conduits along monolith inner faces
+  vec3 stripP = sym - vec3(2.08, 0.08, 0.0);
+  stripP.xy = rot2(-0.14) * stripP.xy;
+  float dStrip = sdBox(stripP, vec3(0.032, 1.85, 0.055));
+
+  // Overhead sculpted titanium gantry arch beams
+  float dGantry = sdBox(vec3(sym.x - 1.32, rep.y - 1.82, rep.z), vec3(1.52, 0.16, 0.24)) - 0.035;
+  float dCeilBeam = sdBox(vec3(sym.x - 0.75, rep.y - 1.64, rep.z), vec3(0.58, 0.024, 0.045));
+
+  float dArch = min(dPylon, dGantry);
+  if (dArch < res.x) res = vec3(dArch, 2.0, res.z);
+  float dNeon = min(dStrip, dCeilBeam);
+  if (dNeon < res.x) res = vec3(dNeon, 3.0, res.z);
+
+  // Suspended 3D Quantum Dyson Reactor floating down the vanishing corridor
+  vec3 coreCenter = vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4);
+  vec3 rp = q - coreCenter;
+  float rotSpd = 0.55 + energy * 0.85;
+
+  // Outer counter-rotating 3D titanium-cyan gyro torus
+  vec3 r1 = rp;
+  r1.xz = rot2(t * 0.42 * rotSpd) * r1.xz;
+  r1.xy = rot2(0.52 + t * 0.28 * rotSpd) * r1.xy;
+  float dRing1 = sdTorus(r1, vec2(1.46, 0.058));
+
+  // Inner counter-rotating 3D glowing emerald plasma torus
+  vec3 r2 = rp;
+  r2.yz = rot2(-t * 0.68 * rotSpd) * r2.yz;
+  r2.xz = rot2(0.85 - t * 0.36 * rotSpd) * r2.xz;
+  float dRing2 = sdTorus(r2, vec2(1.02, 0.042));
+
+  // Faceted 3D Quantum Octahedral Energy Core
+  vec3 r3 = rp;
+  r3.xz = rot2(t * 1.15 * rotSpd) * r3.xz;
+  r3.xy = rot2(t * 0.72 * rotSpd) * r3.xy;
+  float dCore = sdOctahedron(r3, 0.40 + energy * 0.05);
+
+  if (dRing1 < res.x) res = vec3(dRing1, 4.0, res.z);
+  if (dRing2 < res.x) res = vec3(dRing2, 3.0, res.z);
+  if (dCore < res.x) res = vec3(dCore, 5.0, res.z);
+
+  res.z = min(dCore, min(dRing2, dNeon));
+  return res;
+}
+
+vec3 calcCitadelNormal(vec3 p, float flyZ, float t, float energy) {
+  const vec2 e = vec2(0.004, -0.004);
+  return normalize(
+    e.xyy * mapCitadel(p + e.xyy, flyZ, t, energy).x +
+    e.yyx * mapCitadel(p + e.yyx, flyZ, t, energy).x +
+    e.yxy * mapCitadel(p + e.yxy, flyZ, t, energy).x +
+    e.xxx * mapCitadel(p + e.xxx, flyZ, t, energy).x
+  );
+}
+
+vec3 shadeSolidCitadel(vec3 hit, vec3 rd, float matId, float flyZ, float t, float energy) {
+  vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4);
+  if (matId > 4.5) {
+    // Blazing HDR Quantum Core
+    return vec3(0.85, 1.65, 1.38) * (1.15 + energy * 0.55);
+  }
+  if (matId > 2.5 && matId < 3.5) {
+    // Neon Laser Conduits & Inner Plasma Ring
+    float pulse = 0.78 + 0.22 * sin(hit.z * 1.4 - t * (3.2 + energy * 2.5));
+    return mix(vec3(0.08, 1.25, 1.38), vec3(0.24, 1.42, 0.88), pulse) * (1.05 + energy * 0.45);
+  }
+
+  vec3 n = calcCitadelNormal(hit, flyZ, t, energy);
+  vec3 toL = lightPos - hit;
+  float lDist = length(toL);
+  vec3 lDir = toL / max(0.001, lDist);
+  float atten = 1.0 / (1.0 + lDist * lDist * 0.032);
+
+  // Fast 2-tap SDF Ambient Occlusion for crisp dark crevice shadows
+  float ao1 = clamp(mapCitadel(hit + n * 0.16, flyZ, t, energy).x / 0.16, 0.0, 1.0);
+  float ao2 = clamp(mapCitadel(hit + n * 0.42, flyZ, t, energy).x / 0.42, 0.0, 1.0);
+  float ao = 0.28 + 0.72 * (ao1 * 0.65 + ao2 * 0.35);
+
+  float diff = max(dot(n, lDir), 0.0);
+  vec3 halfV = normalize(lDir - rd);
+  float spec = pow(max(dot(n, halfV), 0.0), matId > 3.5 ? 64.0 : 32.0);
+  float fres = pow(1.0 - max(dot(n, -rd), 0.0), 4.0);
+
+  vec3 baseMetal = matId > 3.5 ? vec3(0.11, 0.22, 0.28) : vec3(0.025, 0.052, 0.072);
+  vec3 col = baseMetal * (0.32 + diff * 1.95 * atten) * ao;
+  col += vec3(0.24, 1.05, 0.94) * spec * atten * (matId > 3.5 ? 3.2 : 1.65);
+  col += vec3(0.10, 0.92, 1.02) * fres * (matId > 3.5 ? 1.65 : 0.68) * ao;
+  if (matId > 3.5) {
+    float seg = pow(0.5 + 0.5 * sin(atan(hit.y - lightPos.y, hit.x) * 12.0 + t * 1.8), 8.0);
+    col += vec3(0.75, 0.96, 0.42) * seg * 0.48 * fres;
+  }
+
+  // Fine holographic circuit panel grooves along titanium monoliths
+  if (matId < 2.5) {
+    float rib = exp(-abs(fract(hit.y * 2.2) - 0.5) * 28.0);
+    col += vec3(0.04, 0.68, 0.78) * rib * 0.18 * atten;
+  }
+  return col;
+}
+
+vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
+  float d = 0.05;
+  float hitMat = 0.0;
+  vec3 hitP = ro;
+  vec3 vol = vec3(0.0);
+  for (int i = 0; i < 20; i++) {
+    hitP = ro + rd * d;
+    vec3 h = mapCitadel(hitP, flyZ, t, energy);
+    vol += vec3(0.04, 0.84, 0.82) * (0.0085 / (0.09 + h.z * h.z));
+    if (h.x < 0.018) {
+      hitMat = h.y;
+      break;
+    }
+    d += clamp(h.x, 0.06, 1.4);
+    if (d > 18.0) break;
+  }
+  vec3 reflBg = vec3(0.008, 0.032, 0.048);
+  if (hitMat > 0.5) {
+    vec3 c;
+    if (hitMat > 4.5) {
+      c = vec3(0.85, 1.65, 1.38) * (1.15 + energy * 0.55);
+    } else if (hitMat > 2.5 && hitMat < 3.5) {
+      float pulse = 0.78 + 0.22 * sin(hitP.z * 1.4 - t * (3.2 + energy * 2.5));
+      c = mix(vec3(0.08, 1.25, 1.38), vec3(0.24, 1.42, 0.88), pulse) * (1.05 + energy * 0.45);
+    } else {
+      vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4);
+      float lDist = length(lightPos - hitP);
+      float atten = 1.0 / (1.0 + lDist * lDist * 0.035);
+      c = (hitMat > 3.5 ? vec3(0.14, 0.46, 0.52) : vec3(0.05, 0.16, 0.22)) * (0.45 + 1.6 * atten);
+    }
+    float fog = exp(-d * 0.078);
+    return mix(reflBg, c, fog) + vol * 0.58;
+  }
+  return reflBg + vol * 0.72;
 }
 
 vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
-  vec2 ptr = uPointer * vec2(0.14, -0.09);
-  float horizonY = -0.02 + ptr.y * 0.55;
-  vec3 rd = normalize(vec3(p.x + ptr.x * 0.85, p.y - horizonY, 1.16));
-  float flyZ = t * (1.28 + energy * 1.45);
+  vec2 ptr = uPointer * vec2(1.0, -1.0);
+  float flyZ = t * (1.55 + energy * 1.85);
+  vec3 ro = vec3(ptr.x * 0.75, 0.14 + ptr.y * 0.34 + sin(t * 0.55) * 0.035, flyZ);
+  vec2 cp = rot2(ptr.x * 0.07) * p;
+  vec3 rd = normalize(vec3(cp.x + ptr.x * 0.16, cp.y - 0.02 + ptr.y * 0.12, 1.32));
 
-  // Base deep abyssal cyber-teal atmosphere
-  vec3 col = mix(vec3(0.008, 0.024, 0.038), vec3(0.016, 0.062, 0.088), exp(-abs(p.y - horizonY) * 2.6));
-
-  // 1. Volumetric horizon plasma aurora & angular light shafts
-  float hTurbulence = fbm(vec2(p.x * 2.5 + t * 0.12, p.y * 2.2 - t * 0.09));
-  float hSlit = exp(-abs(p.y - horizonY) * 22.0) * (0.65 + 0.55 * hTurbulence);
-  float shaftAng = atan(p.y - horizonY, p.x + ptr.x * 0.35);
-  float shafts = pow(0.5 + 0.5 * sin(shaftAng * 12.0 + t * 0.45), 6.0) * exp(-length(p - vec2(0.0, horizonY)) * 2.2);
-  col += vec3(0.04, 0.72, 0.82) * hSlit * (0.36 + energy * 0.24);
-  col += vec3(0.06, 0.82, 0.58) * shafts * (0.20 + energy * 0.20);
-
-  // 2. True 3D Ray-Plane Perspective Cyber-Floor (rd.y < 0)
-  float floorVis = 0.0;
-  float gridTotal = 0.0;
-  float sonarTotal = 0.0;
-  if (rd.y < -0.012) {
-    float dist = 0.74 / max(0.012, -rd.y);
-    vec2 gPos = vec2(rd.x * dist, dist + flyZ);
-    float fog = exp(-dist * 0.088) * smoothstep(0.012, 0.13, -rd.y);
-
-    // Analytic distance-adaptive grid AA (major 1.0 + minor 0.25)
-    float aa = clamp(dist * 0.0072, 0.006, 0.18);
-    vec2 gMaj = abs(fract(gPos - 0.5) - 0.5);
-    float lineMaj = max(smoothstep(0.028 + aa, 0.004, gMaj.x), smoothstep(0.028 + aa, 0.004, gMaj.y));
-    vec2 gMin = abs(fract(gPos * 4.0 - 0.5) - 0.5);
-    float lineMin = max(smoothstep(0.042 + aa * 2.6, 0.008, gMin.x), smoothstep(0.042 + aa * 2.6, 0.008, gMin.y)) * 0.26;
-
-    // Glowing intersection nodes
-    float nodeD = length(fract(gPos + 0.5) - 0.5);
-    float nodes = smoothstep(0.068 + aa, 0.012, nodeD) * (0.55 + 0.45 * sin(gPos.x * 2.0 + gPos.y * 1.4 - t * 3.0));
-
-    // Radial expanding quantum sonar wave across 3D floor
-    float floorR = length(vec2(rd.x * dist, dist - 2.4));
-    float sonar = pow(0.5 + 0.5 * sin(floorR * 2.35 - t * (3.5 + energy * 3.0)), 11.0);
-
-    vec3 gridCol = mix(vec3(0.05, 0.78, 0.88), vec3(0.08, 0.88, 0.58), 0.5 + 0.5 * sin(gPos.y * 0.35 - t));
-    gridCol = mix(gridCol, vec3(0.85, 0.96, 0.42), sonar * 0.65);
-
-    float bottomCalm = 0.52 + 0.48 * smoothstep(0.0, 0.16, uv01.y);
-    col += gridCol * (lineMaj * 0.74 + lineMin) * fog * bottomCalm;
-    col += vec3(0.68, 0.98, 0.86) * nodes * fog * 0.64 * bottomCalm;
-    col += vec3(0.14, 0.92, 0.78) * sonar * fog * (0.26 + energy * 0.24) * bottomCalm;
-
-    floorVis = fog;
-    gridTotal = (lineMaj + lineMin * 0.5 + nodes * 0.6) * fog;
-    sonarTotal = sonar * fog;
+  // Primary 3D SDF Sphere-Tracing + Volumetric God-Ray Fog Scattering
+  float d = 0.0;
+  float matId = 0.0;
+  vec3 hit = ro;
+  vec3 volGlow = vec3(0.0);
+  for (int i = 0; i < 48; i++) {
+    hit = ro + rd * d;
+    vec3 h = mapCitadel(hit, flyZ, t, energy);
+    float coreDist = length(hit - vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4));
+    volGlow += vec3(0.05, 0.86, 0.92) * (0.011 / (0.14 + coreDist * coreDist * 0.42));
+    volGlow += vec3(0.06, 0.92, 0.64) * (0.0042 / (0.07 + h.z * h.z));
+    if (h.x < 0.008) {
+      matId = h.y;
+      break;
+    }
+    d += clamp(h.x, 0.035, 1.25);
+    if (d > 24.0) break;
   }
 
-  // 3. Overhead 3D Orbital Telemetry Canopy (rd.y > 0)
-  float ceilGrid = 0.0;
-  if (rd.y > 0.025) {
-    float distTop = 1.05 / max(0.025, rd.y);
-    vec2 cPos = vec2(rd.x * distTop, distTop + flyZ * 0.65);
-    float fogTop = exp(-distTop * 0.115) * smoothstep(0.025, 0.16, rd.y);
-    float aaT = clamp(distTop * 0.0085, 0.008, 0.22);
-    vec2 cg = abs(fract(cPos * 0.75 - 0.5) - 0.5);
-    float lineTop = max(smoothstep(0.024 + aaT, 0.004, cg.x), smoothstep(0.024 + aaT, 0.004, cg.y));
-    col += vec3(0.06, 0.68, 0.78) * lineTop * fogTop * 0.34;
-    ceilGrid = lineTop * fogTop;
+  vec3 fogCol = mix(vec3(0.006, 0.022, 0.034), vec3(0.018, 0.088, 0.112), exp(-abs(p.y + 0.02) * 3.8));
+  vec3 col = fogCol;
+
+  if (matId > 0.5) {
+    float fog = exp(-d * 0.064);
+    if (matId < 1.5) {
+      // TRUE 1-BOUNCE RAYTRACED WET-OBSIDIAN MIRROR FLOOR WITH SDF HEX INLAYS & SONAR
+      vec4 hc = hexCoords(hit.xz * 1.05);
+      float cellHash = hash21(hc.zw);
+      float hexSeam = smoothstep(0.048, 0.008, hc.y);
+
+      // Subtle micro-ripple normal perturbation for authentic liquid-obsidian reflections
+      float rip1 = sin(hit.x * 5.2 + hit.z * 4.1 - t * 1.4) * 0.012;
+      float rip2 = cos(hit.x * 3.8 - hit.z * 5.6 + t * 1.1) * 0.012;
+      vec3 floorN = normalize(vec3(rip1 + (cellHash - 0.5) * 0.018, 1.0, rip2));
+
+      // Physically-based Schlick Fresnel + REAL 2nd-Bounce Reflection Raymarch!
+      float fres = 0.16 + 0.84 * pow(1.0 - max(dot(floorN, -rd), 0.0), 3.6);
+      vec3 reflDir = reflect(rd, floorN);
+      vec3 reflCol = traceReflection(hit + floorN * 0.02, reflDir, flyZ, t, energy);
+
+      // Expanding Quantum Sonar Ring racing down the reflective corridor
+      float sonarR = length(hit.xz - vec2(0.0, flyZ + 5.2));
+      float sonar = pow(0.5 + 0.5 * sin(sonarR * 2.1 - t * (3.6 + energy * 2.8)), 10.0);
+
+      // Crisp perspective cyber grid overlay etched into wet obsidian
+      vec2 gMaj = abs(fract(hit.xz * 0.5 - 0.5) - 0.5);
+      float aa = clamp(d * 0.0065, 0.006, 0.16);
+      float lineG = max(smoothstep(0.024 + aa, 0.004, gMaj.x), smoothstep(0.024 + aa, 0.004, gMaj.y));
+
+      vec3 floorBase = vec3(0.008, 0.022, 0.032);
+      vec3 inlayCol = mix(vec3(0.04, 0.78, 0.88), vec3(0.10, 0.90, 0.58), cellHash);
+      inlayCol = mix(inlayCol, vec3(0.86, 0.96, 0.42), sonar * 0.7);
+
+      float bottomCalm = 0.56 + 0.44 * smoothstep(0.0, 0.16, uv01.y);
+      vec3 floorLit = floorBase + reflCol * fres * 1.18;
+      floorLit += inlayCol * (hexSeam * (0.28 + sonar * 0.78) + lineG * 0.34) * bottomCalm;
+      floorLit += vec3(0.12, 0.92, 0.78) * sonar * 0.22 * bottomCalm;
+      col = mix(fogCol, floorLit, fog);
+    } else {
+      vec3 solidLit = shadeSolidCitadel(hit, rd, matId, flyZ, t, energy);
+      col = mix(fogCol, solidLit, fog);
+    }
   }
 
-  // 4. Exact Analytical SDF Hexagonal Energy Forcefield Dome
-  vec2 hexP = (p - ptr * 0.45) * 7.6;
-  vec4 hc = hexCoords(hexP);
-  float cellRand = hash21(hc.zw);
-  float hexR = length(hc.zw) * 0.135;
-  float waveFront = pow(0.5 + 0.5 * sin(hexR * 6.4 - t * (2.0 + energy * 2.2) + cellRand * 1.6), 5.0);
-  float diagSweep = exp(-abs(fract((hc.z * 0.055 - hc.w * 0.038) - t * (0.14 + energy * 0.12)) - 0.5) * 14.0);
-  float hexEdge = smoothstep(0.044, 0.007, hc.y);
-  float hexFill = smoothstep(0.016, 0.12, hc.y);
-  float perimMask = 0.24 + 0.76 * smoothstep(0.14, 0.64, length(p));
-  float hexEnergy = (0.16 + waveFront * 0.68 + diagSweep * 0.72) * perimMask;
+  // Add volumetric god-ray plasma scattering from the 3D Quantum Dyson Reactor
+  col += volGlow * (0.58 + energy * 0.28);
 
-  vec3 hexCol = mix(vec3(0.05, 0.76, 0.86), vec3(0.10, 0.88, 0.58), cellRand);
-  hexCol = mix(hexCol, vec3(0.85, 0.95, 0.42), diagSweep * 0.55);
-  col += hexCol * hexEdge * hexEnergy * (0.44 + energy * 0.24);
-  col += hexCol * hexFill * (waveFront * 0.08 + diagSweep * 0.10) * perimMask;
-
-  // 5. Subtle upper cyber-sky star particles
-  float upperMask = smoothstep(horizonY - 0.05, horizonY + 0.32, p.y);
-  col += starLayer(p + ptr * 0.35 + vec2(0.0, t * 0.005), 14.0, t, energy) * vec3(0.45, 1.0, 0.88) * upperMask * 0.28;
+  // Subtle peripheral hexagonal forcefield HUD sheen (framing outer edges, zero center clutter)
+  vec4 pHex = hexCoords((p - ptr * 0.05) * 8.2);
+  float pEdge = smoothstep(0.042, 0.007, pHex.y);
+  float perim = smoothstep(0.36, 0.88, length(p));
+  float pSweep = exp(-abs(fract((pHex.z * 0.05 - pHex.w * 0.04) - t * 0.15) - 0.5) * 14.0);
+  col += mix(vec3(0.05, 0.76, 0.88), vec3(0.84, 0.96, 0.42), pSweep * 0.6) * pEdge * perim * (0.14 + pSweep * 0.36);
 
   if (light > 0.001) {
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
     vec3 lCol = vec3(0.952, 0.986, 0.976);
-    lCol = mix(lCol, vec3(0.84, 0.96, 0.93), hSlit * 0.55 + floorVis * 0.22);
-    lCol -= vec3(0.42, 0.16, 0.12) * gridTotal * 0.36;
-    lCol -= vec3(0.32, 0.14, 0.12) * ceilGrid * 0.22;
-    lCol -= vec3(0.34, 0.13, 0.11) * (hexEdge * hexEnergy * 0.26 + sonarTotal * 0.22);
+    vec3 tealInk = mix(vec3(0.10, 0.46, 0.54), vec3(0.06, 0.62, 0.48), clamp(luma * 0.75, 0.0, 1.0));
+    lCol = mix(lCol, tealInk, clamp(luma * 0.40, 0.0, 0.48));
     col = mix(col, clamp(lCol, 0.0, 1.0), light);
   }
   return col;
+}
+
+void main() {
+  vec2 uv01 = gl_FragCoord.xy / max(uRes, vec2(1.0));
+  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / max(min(uRes.x, uRes.y), 1.0);
+
+  float wr = length(p);
+  vec2 wp = p;
+  if (uWarp > 0.001) {
+    float pinch = uWarp * 0.20 * exp(-wr * 2.0);
+    wp = rot2(uWarp * 0.18 * exp(-wr * 1.7)) * (p * (1.0 - pinch));
+  }
+
+  vec3 col = vec3(0.0);
+  if (uMode < 0.001) {
+    col = renderChatWorld(wp, uTime, uEnergy, uLight);
+  } else if (uMode > 0.999) {
+    col = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
+  } else {
+    vec3 cChat = renderChatWorld(wp, uTime, uEnergy, uLight);
+    vec3 cTask = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
+    col = mix(cChat, cTask, smoothstep(0.0, 1.0, uMode));
+  }
+
+  if (uWarp > 0.001) {
+    float ringPos = (1.0 - uWarp) * 0.92;
+    float wave = exp(-abs(wr - ringPos) * 18.0) * uWarp;
+    vec3 prism = mix(vec3(0.42, 0.58, 1.35), vec3(0.16, 1.28, 0.96), uMode);
+    col += prism * wave * (uLight > 0.5 ? 0.25 : 0.95);
+  }
+
+  // Encode wide-range HDR color into RGBA8 + dedicated alpha emissive bloom mask
+  float peak = max(col.r, max(col.g, col.b));
+  float hdrMask = clamp((peak - 0.62) * 0.90, 0.0, 1.0) * mix(1.0, 0.25, uLight);
+  vec3 encoded = col / (1.0 + col * 0.42);
+  gl_FragColor = vec4(clamp(encoded, 0.0, 1.0), hdrMask);
+}
+`;
+      const BLOOM_H_FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+vec3 sampleBright(vec2 uv) {
+  vec4 s = texture2D(uTex, clamp(uv, vec2(0.001), vec2(0.999)));
+  return s.rgb * smoothstep(0.04, 0.92, s.a);
+}
+void main() {
+  // Wide Gaussian + signature Anamorphic Horizontal Cinema Lens Flare wings
+  vec3 acc = sampleBright(vUv) * 0.20;
+  acc += (sampleBright(vUv + vec2(uTexel.x * 1.5, 0.0)) + sampleBright(vUv - vec2(uTexel.x * 1.5, 0.0))) * 0.16;
+  acc += (sampleBright(vUv + vec2(uTexel.x * 3.5, 0.0)) + sampleBright(vUv - vec2(uTexel.x * 3.5, 0.0))) * 0.12;
+  acc += (sampleBright(vUv + vec2(uTexel.x * 6.5, 0.0)) + sampleBright(vUv - vec2(uTexel.x * 6.5, 0.0))) * 0.075;
+  acc += (sampleBright(vUv + vec2(uTexel.x * 11.0, 0.0)) + sampleBright(vUv - vec2(uTexel.x * 11.0, 0.0))) * 0.045;
+  gl_FragColor = vec4(acc, 1.0);
+}
+`;
+      const BLOOM_V_FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+void main() {
+  vec2 lo = vec2(0.001);
+  vec2 hi = vec2(0.999);
+  vec3 acc = texture2D(uTex, vUv).rgb * 0.24;
+  acc += (texture2D(uTex, clamp(vUv + vec2(0.0, uTexel.y * 1.5), lo, hi)).rgb + texture2D(uTex, clamp(vUv - vec2(0.0, uTexel.y * 1.5), lo, hi)).rgb) * 0.18;
+  acc += (texture2D(uTex, clamp(vUv + vec2(0.0, uTexel.y * 3.5), lo, hi)).rgb + texture2D(uTex, clamp(vUv - vec2(0.0, uTexel.y * 3.5), lo, hi)).rgb) * 0.12;
+  acc += (texture2D(uTex, clamp(vUv + vec2(0.0, uTexel.y * 6.0), lo, hi)).rgb + texture2D(uTex, clamp(vUv - vec2(0.0, uTexel.y * 6.0), lo, hi)).rgb) * 0.08;
+  gl_FragColor = vec4(acc, 1.0);
+}
+`;
+      const COMPOSITE_FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 vUv;
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform sampler2D uFlare;
+uniform float uTime;
+uniform float uWarp;
+uniform float uLight;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
 }
 
 vec3 acesTone(vec3 x) {
@@ -5267,106 +5590,219 @@ vec3 acesTone(vec3 x) {
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
+vec3 unpackHdr(vec3 c) {
+  float m = max(c.r, max(c.g, c.b));
+  return c / max(0.14, 1.0 - m * 0.42);
+}
+
 void main() {
-  vec2 uv01 = gl_FragCoord.xy / max(uRes, vec2(1.0));
-  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / max(min(uRes.x, uRes.y), 1.0);
+  // Subtle optical corner chromatic aberration (amplified dynamically during mode warp)
+  vec2 delta = vUv - 0.5;
+  float r2 = dot(delta, delta);
+  float ca = (0.0016 + uWarp * 0.015) * r2;
+  vec2 dir = delta * ca;
 
-  // Synchronized GPU Hyper-Warp gravitational lens & prism shockwave during mode transition
-  float wr = length(p);
-  vec2 wp = p;
-  if (uWarp > 0.001) {
-    float pinch = uWarp * 0.18 * exp(-wr * 2.1);
-    wp = rot2(uWarp * 0.16 * exp(-wr * 1.8)) * (p * (1.0 - pinch));
-  }
+  float sr = texture2D(uScene, clamp(vUv + dir, vec2(0.001), vec2(0.999))).r;
+  float sg = texture2D(uScene, vUv).g;
+  float sb = texture2D(uScene, clamp(vUv - dir, vec2(0.001), vec2(0.999))).b;
+  vec3 scene = unpackHdr(vec3(sr, sg, sb));
 
-  vec3 col = vec3(0.0);
-  if (uMode < 0.001) {
-    col = renderChatWorld(wp, uv01, uTime, uEnergy, uLight);
-  } else if (uMode > 0.999) {
-    col = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
-  } else {
-    vec3 cChat = renderChatWorld(wp, uv01, uTime, uEnergy, uLight);
-    vec3 cTask = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
-    col = mix(cChat, cTask, smoothstep(0.0, 1.0, uMode));
-  }
+  vec3 bloom = texture2D(uBloom, vUv).rgb;
+  vec3 flare = texture2D(uFlare, vUv).rgb;
 
-  if (uWarp > 0.001) {
-    float ringPos = (1.0 - uWarp) * 0.92;
-    float wave = exp(-abs(wr - ringPos) * 20.0) * uWarp;
-    vec3 prism = mix(vec3(0.45, 0.55, 1.0), vec3(0.18, 0.96, 0.78), uMode);
-    col += prism * wave * (uLight > 0.5 ? 0.25 : 0.78);
-  }
+  // Combine volumetric bloom + crisp anamorphic horizontal lens streak
+  float bloomGain = mix(1.0, 0.18, uLight);
+  vec3 col = scene + bloom * (0.95 * bloomGain) + flare * (0.34 * bloomGain);
 
   if (uLight < 0.99) {
-    vec3 mapped = acesTone(col * 1.12);
-    col = mix(mapped, col, uLight);
+    // Cinema ACES Filmic Tone Mapping + subtle optical edge vignette
+    vec3 mapped = acesTone(col * 1.06);
+    float vig = 1.0 - smoothstep(0.28, 0.92, r2) * 0.24;
+    col = mix(mapped * vig, col, uLight);
   }
 
-  // Subtle spatial-temporal dithering to eliminate 8-bit dark gradient banding
   float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7)) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
 }
 `;
       let gl = null;
-      let program = null;
+      let progScene = null;
+      let progBloomH = null;
+      let progBloomV = null;
+      let progComp = null;
       let buf = null;
-      let uniforms = null;
+      let uScene = null;
+      let uBloomH = null;
+      let uBloomV = null;
+      let uComp = null;
+      let fboScene = null;
+      let fboBloomA = null;
+      let fboBloomB = null;
       let active = false;
       let glW = 0;
       let glH = 0;
+      let sceneW = 0;
+      let sceneH = 0;
+      let bloomW = 0;
+      let bloomH = 0;
+      let lastCssW = 0;
+      let lastCssH = 0;
+      let renderScale = 1.0;
+      let avgFrameMs = 16.6;
 
-      function compile(type, src) {
+      let lastGlErr = "";
+      function compile(type, src, label) {
         const sh = gl.createShader(type);
-        if (!sh) return null;
+        if (!sh) {
+          lastGlErr = `${label}:createShader`;
+          return null;
+        }
         gl.shaderSource(sh, src);
         gl.compileShader(sh);
         if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          lastGlErr = `${label}:${String(gl.getShaderInfoLog(sh) || "compile").slice(0, 140)}`;
           gl.deleteShader(sh);
           return null;
         }
         return sh;
       }
 
+      function link(vsSrc, fsSrc, label) {
+        const vs = compile(gl.VERTEX_SHADER, vsSrc, `${label}-vs`);
+        const fs = compile(gl.FRAGMENT_SHADER, fsSrc, `${label}-fs`);
+        if (!vs || !fs) return null;
+        const p = gl.createProgram();
+        gl.attachShader(p, vs);
+        gl.attachShader(p, fs);
+        gl.bindAttribLocation(p, 0, "aPos");
+        gl.linkProgram(p);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+          lastGlErr = `${label}-link:${String(gl.getProgramInfoLog(p) || "link").slice(0, 140)}`;
+          gl.deleteProgram(p);
+          return null;
+        }
+        return p;
+      }
+
+      function destroyFbo(f) {
+        if (!gl || !f) return;
+        try {
+          if (f.fb) gl.deleteFramebuffer(f.fb);
+          if (f.tex) gl.deleteTexture(f.tex);
+        } catch {}
+      }
+
+      function createFbo(w, h) {
+        const tex = gl.createTexture();
+        const fb = gl.createFramebuffer();
+        if (!tex || !fb) return null;
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        if (!ok) {
+          gl.deleteFramebuffer(fb);
+          gl.deleteTexture(tex);
+          return null;
+        }
+        return { fb, tex, w, h };
+      }
+
+      function rebuildFbos() {
+        if (!gl || !glW || !glH) return false;
+        const capLong = 1440;
+        const longEdge = Math.max(glW, glH);
+        const baseScale = longEdge > capLong ? capLong / longEdge : 1.0;
+        const nextSW = Math.max(160, Math.round(glW * baseScale * renderScale));
+        const nextSH = Math.max(120, Math.round(glH * baseScale * renderScale));
+        const nextBW = Math.max(80, Math.round(nextSW * 0.5));
+        const nextBH = Math.max(60, Math.round(nextSH * 0.5));
+        if (fboScene && nextSW === sceneW && nextSH === sceneH && nextBW === bloomW && nextBH === bloomH) return true;
+        destroyFbo(fboScene);
+        destroyFbo(fboBloomA);
+        destroyFbo(fboBloomB);
+        fboScene = createFbo(nextSW, nextSH);
+        fboBloomA = createFbo(nextBW, nextBH);
+        fboBloomB = createFbo(nextBW, nextBH);
+        if (!fboScene || !fboBloomA || !fboBloomB) {
+          destroyFbo(fboScene);
+          destroyFbo(fboBloomA);
+          destroyFbo(fboBloomB);
+          fboScene = fboBloomA = fboBloomB = null;
+          return false;
+        }
+        sceneW = nextSW;
+        sceneH = nextSH;
+        bloomW = nextBW;
+        bloomH = nextBH;
+        return true;
+      }
+
       function initContext() {
         try {
           const opts = { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: false };
           gl = glCanvas.getContext("webgl2", opts) || glCanvas.getContext("webgl", opts) || glCanvas.getContext("experimental-webgl", opts);
-          if (!gl) return false;
-          const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
-          const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
-          if (!vs || !fs) return false;
-          program = gl.createProgram();
-          gl.attachShader(program, vs);
-          gl.attachShader(program, fs);
-          gl.linkProgram(program);
-          gl.deleteShader(vs);
-          gl.deleteShader(fs);
-          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-            gl.deleteProgram(program);
-            program = null;
+          if (!gl) {
+            bgRoot.dataset.glDiag = "no-context";
             return false;
           }
+          progScene = link(VERT_SRC, SCENE_FRAG, "scene");
+          progBloomH = link(VERT_SRC, BLOOM_H_FRAG, "bloomH");
+          progBloomV = link(VERT_SRC, BLOOM_V_FRAG, "bloomV");
+          progComp = link(VERT_SRC, COMPOSITE_FRAG, "comp");
+          if (!progScene || !progBloomH || !progBloomV || !progComp) {
+            bgRoot.dataset.glDiag = lastGlErr || "link-failed";
+            return false;
+          }
+
           buf = gl.createBuffer();
           gl.bindBuffer(gl.ARRAY_BUFFER, buf);
           gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-          const loc = gl.getAttribLocation(program, "aPos");
-          gl.enableVertexAttribArray(loc);
-          gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-          uniforms = {
-            uRes: gl.getUniformLocation(program, "uRes"),
-            uTime: gl.getUniformLocation(program, "uTime"),
-            uMode: gl.getUniformLocation(program, "uMode"),
-            uEnergy: gl.getUniformLocation(program, "uEnergy"),
-            uWarp: gl.getUniformLocation(program, "uWarp"),
-            uLight: gl.getUniformLocation(program, "uLight"),
-            uPointer: gl.getUniformLocation(program, "uPointer")
+          gl.enableVertexAttribArray(0);
+          gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+          uScene = {
+            uRes: gl.getUniformLocation(progScene, "uRes"),
+            uTime: gl.getUniformLocation(progScene, "uTime"),
+            uMode: gl.getUniformLocation(progScene, "uMode"),
+            uEnergy: gl.getUniformLocation(progScene, "uEnergy"),
+            uWarp: gl.getUniformLocation(progScene, "uWarp"),
+            uLight: gl.getUniformLocation(progScene, "uLight"),
+            uPointer: gl.getUniformLocation(progScene, "uPointer")
           };
-          gl.useProgram(program);
+          uBloomH = {
+            uTex: gl.getUniformLocation(progBloomH, "uTex"),
+            uTexel: gl.getUniformLocation(progBloomH, "uTexel")
+          };
+          uBloomV = {
+            uTex: gl.getUniformLocation(progBloomV, "uTex"),
+            uTexel: gl.getUniformLocation(progBloomV, "uTexel")
+          };
+          uComp = {
+            uScene: gl.getUniformLocation(progComp, "uScene"),
+            uBloom: gl.getUniformLocation(progComp, "uBloom"),
+            uFlare: gl.getUniformLocation(progComp, "uFlare"),
+            uTime: gl.getUniformLocation(progComp, "uTime"),
+            uWarp: gl.getUniformLocation(progComp, "uWarp"),
+            uLight: gl.getUniformLocation(progComp, "uLight")
+          };
+
           active = true;
+          bgRoot.dataset.glDiag = "rtx-4pass";
           bgRoot.classList.add("has-webgl");
           return true;
-        } catch {
+        } catch (err) {
           active = false;
+          bgRoot.dataset.glDiag = `ex:${String(err?.message || err).slice(0, 100)}`;
           bgRoot.classList.remove("has-webgl");
           return false;
         }
@@ -5377,40 +5813,106 @@ void main() {
       glCanvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
         active = false;
+        fboScene = fboBloomA = fboBloomB = null;
         bgRoot.classList.remove("has-webgl");
       });
       glCanvas.addEventListener("webglcontextrestored", () => {
-        if (initContext() && width && height) {
+        if (initContext() && lastCssW && lastCssH) {
           glW = 0;
           glH = 0;
-          resize(width, height);
+          resize(lastCssW, lastCssH);
         }
       });
 
       function resize(cssW, cssH) {
+        lastCssW = cssW;
+        lastCssH = cssH;
         if (!active || !gl) return;
         const maxDpr = cssW > 1800 ? 1.25 : 1.5;
         const scale = Math.min(window.devicePixelRatio || 1, maxDpr);
         const nextW = Math.max(1, Math.round(cssW * scale));
         const nextH = Math.max(1, Math.round(cssH * scale));
-        if (nextW === glW && nextH === glH) return;
+        if (nextW === glW && nextH === glH && fboScene) return;
         glW = nextW;
         glH = nextH;
         glCanvas.width = glW;
         glCanvas.height = glH;
-        gl.viewport(0, 0, glW, glH);
+        if (!rebuildFbos()) {
+          active = false;
+          bgRoot.classList.remove("has-webgl");
+        }
       }
 
-      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY) {
-        if (!active || !gl || !program || !uniforms || !glW || !glH) return;
-        gl.useProgram(program);
-        gl.uniform2f(uniforms.uRes, glW, glH);
-        gl.uniform1f(uniforms.uTime, t);
-        gl.uniform1f(uniforms.uMode, modeVal);
-        gl.uniform1f(uniforms.uEnergy, energyVal);
-        gl.uniform1f(uniforms.uWarp, warpVal);
-        gl.uniform1f(uniforms.uLight, lightVal);
-        gl.uniform2f(uniforms.uPointer, ptrX, ptrY);
+      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec) {
+        if (!active || !gl || !fboScene || !fboBloomA || !fboBloomB) return;
+
+        // Adaptive dynamic resolution governor (keeps 60fps on phones/laptops, crisp 1.0x on fast GPUs)
+        if (dtSec > 0) {
+          avgFrameMs = avgFrameMs * 0.92 + Math.min(80, dtSec * 1000) * 0.08;
+          if (avgFrameMs > 28 && renderScale > 0.62) {
+            renderScale = Math.max(0.62, renderScale - 0.08);
+            avgFrameMs = 18;
+            rebuildFbos();
+          } else if (avgFrameMs < 14 && renderScale < 1.0) {
+            renderScale = Math.min(1.0, renderScale + 0.06);
+            avgFrameMs = 17;
+            rebuildFbos();
+          }
+        }
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+        // Pass 1: 3D Raytraced / Raymarched HDR Scene -> fboScene
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fboScene.fb);
+        gl.viewport(0, 0, sceneW, sceneH);
+        gl.useProgram(progScene);
+        gl.uniform2f(uScene.uRes, sceneW, sceneH);
+        gl.uniform1f(uScene.uTime, t);
+        gl.uniform1f(uScene.uMode, modeVal);
+        gl.uniform1f(uScene.uEnergy, energyVal);
+        gl.uniform1f(uScene.uWarp, warpVal);
+        gl.uniform1f(uScene.uLight, lightVal);
+        gl.uniform2f(uScene.uPointer, ptrX, ptrY);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // Pass 2: HDR Bright Extract + Wide Anamorphic Horizontal Lens Streak -> fboBloomA
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fboBloomA.fb);
+        gl.viewport(0, 0, bloomW, bloomH);
+        gl.useProgram(progBloomH);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fboScene.tex);
+        gl.uniform1i(uBloomH.uTex, 0);
+        gl.uniform2f(uBloomH.uTexel, 1 / bloomW, 1 / bloomH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // Pass 3: Vertical Volumetric Gaussian Bloom -> fboBloomB
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fboBloomB.fb);
+        gl.viewport(0, 0, bloomW, bloomH);
+        gl.useProgram(progBloomV);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fboBloomA.tex);
+        gl.uniform1i(uBloomV.uTex, 0);
+        gl.uniform2f(uBloomV.uTexel, 1 / bloomW, 1 / bloomH);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+        // Pass 4: Final Full-Res Composite (Chromatic Aberration + Bloom + Anamorphic Flare + ACES)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, glW, glH);
+        gl.useProgram(progComp);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fboScene.tex);
+        gl.uniform1i(uComp.uScene, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, fboBloomB.tex);
+        gl.uniform1i(uComp.uBloom, 1);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, fboBloomA.tex);
+        gl.uniform1i(uComp.uFlare, 2);
+        gl.uniform1f(uComp.uTime, t);
+        gl.uniform1f(uComp.uWarp, warpVal);
+        gl.uniform1f(uComp.uLight, lightVal);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
@@ -5543,13 +6045,13 @@ void main() {
     function drawChatCosmos(alpha, isLight, dt) {
       if (alpha <= 0.01) return;
       ctx.save();
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = alpha * (glEngine.active ? 0.42 : 1);
       const parX = px * 26;
       const parY = py * 20;
 
-      // 1. Multi-depth twinkling starfield (full in 2D fallback; crisp accent stars over WebGL)
-      const starStride = glEngine.active ? 2 : 1;
-      for (let i = 0; i < stars.length; i += starStride) {
+      // 1. Multi-depth twinkling starfield (full in 2D fallback; skipped when RTX 3D lensed starfield active)
+      if (!glEngine.active) {
+      for (let i = 0; i < stars.length; i += 1) {
         const s = stars[i];
         const sx = ((s.x * width + parX * s.z) % width + width) % width;
         const sy = ((s.y * height + parY * s.z) % height + height) % height;
@@ -5574,6 +6076,7 @@ void main() {
           ctx.lineTo(sx, sy + arm);
           ctx.stroke();
         }
+      }
       }
 
       // 2. Quantum Neural Constellation nodes + glowing filaments
@@ -5702,7 +6205,8 @@ void main() {
         ctx.fill();
       }
 
-      // 3. Precision 3D-Projected Sacred-Geometry Astrolabe & Orbiting Quantum Satellites
+      // 3. Precision 3D-Projected Sacred-Geometry Astrolabe (2D fallback; keep 3D Gargantua unobstructed when WebGL active)
+      if (!glEngine.active) {
       const cx = width * 0.5 + parX * 0.38;
       const cy = height * 0.47 + parY * 0.35;
       const astroR = Math.min(width, height) * 0.36;
@@ -5797,6 +6301,7 @@ void main() {
         ctx.arc(cx, cy, rad, 0, Math.PI * 2);
         ctx.stroke();
       }
+      }
 
       // 4. Periodic interstellar shooting comet
       if (dt > 0 && !comet && elapsed >= nextCometAt) {
@@ -5851,8 +6356,9 @@ void main() {
       const coreR = Math.min(width, height) * 0.33;
       const rotBoost = 1 + energyBoost * 1.45;
 
-      // 1. Tactical holographic radar / lidar reticle core
+      // 1. Tactical holographic radar / lidar reticle core (subtle outer framing when 3D Dyson Reactor active)
       ctx.save();
+      if (glEngine.active) ctx.globalAlpha = alpha * 0.36;
       ctx.translate(cx, cy);
 
       // Sweeping lidar wedge
@@ -6424,7 +6930,7 @@ void main() {
         warpIntensity = Math.sin(Math.min(1, tp / 0.72) * Math.PI) * (tp < 0.72 ? 1 : 0);
       }
       if (glEngine.active) {
-        glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py);
+        glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py, dt);
       }
 
       ctx.clearRect(0, 0, width, height);
