@@ -348,16 +348,16 @@
       ".account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 60% at 50% 46%,rgba(2,10,14,.48) 0%,rgba(2,10,14,.18) 58%,transparent 100%),linear-gradient(to top,rgba(2,9,13,.66) 0%,transparent 18%)}" +
       ".account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}" +
       ".account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}" +
-      ".account-composer-shell{background:rgba(11,14,24,.76);backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);border-color:rgba(129,140,248,.22);box-shadow:0 18px 46px rgba(0,0,0,.56),0 0 28px rgba(79,70,229,.12)}" +
+      ".account-composer-shell{background:rgba(8,11,20,.86);backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);border-color:rgba(129,140,248,.22);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(79,70,229,.12)}" +
       ".account-composer-shell:focus-within{border-color:rgba(129,140,248,.46);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 34px rgba(99,102,241,.2)}" +
-      ".account-composer{background:rgba(18,22,34,.78);border-color:rgba(255,255,255,.11)}" +
-      ".account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(6,18,24,.78);border-color:rgba(52,211,153,.24);box-shadow:0 18px 46px rgba(0,0,0,.56),0 0 28px rgba(16,185,129,.12)}" +
+      ".account-composer{background:rgba(14,18,30,.86);border-color:rgba(255,255,255,.11)}" +
+      ".account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(4,14,19,.86);border-color:rgba(52,211,153,.24);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(16,185,129,.12)}" +
       ".account-workspace[data-mode=\"task\"] .account-composer-shell:focus-within{border-color:rgba(52,211,153,.52);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 36px rgba(6,182,212,.22)}" +
-      ".account-workspace[data-mode=\"task\"] .account-composer{background:rgba(9,24,31,.8);border-color:rgba(52,211,153,.14)}" +
-      ".account-user-message{background:rgba(28,33,52,.78);border-color:rgba(129,140,248,.24);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}" +
-      ".account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(12,35,44,.78);border-color:rgba(52,211,153,.24)}" +
-      ".account-assistant-message{padding:11px 14px;border-radius:18px;background:rgba(5,9,20,.46);border:1px solid rgba(148,163,184,.11);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-shadow:0 1px 10px rgba(0,0,0,.65)}" +
-      ".account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(3,14,19,.48);border-color:rgba(52,211,153,.14)}" +
+      ".account-workspace[data-mode=\"task\"] .account-composer{background:rgba(7,19,26,.88);border-color:rgba(52,211,153,.14)}" +
+      ".account-user-message{background:rgba(24,31,56,.88);border-color:rgba(129,140,248,.32);color:#f3f6fc;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 24px rgba(0,0,0,.32)}" +
+      ".account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(10,34,42,.88);border-color:rgba(52,211,153,.32);color:#ecfdf5}" +
+      ".account-assistant-message{padding:13px 16px;border-radius:18px;background:rgba(7,10,20,.78);border:1px solid rgba(148,163,184,.16);color:#eef2f8;backdrop-filter:blur(18px) saturate(125%);-webkit-backdrop-filter:blur(18px) saturate(125%);box-shadow:0 12px 32px rgba(0,0,0,.36);text-shadow:none}" +
+      ".account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(4,14,19,.80);border-color:rgba(52,211,153,.18);color:#ecf6f3}" +
       ".account-home-mode{letter-spacing:.14em;text-shadow:0 0 18px rgba(129,140,248,.4)}" +
       ".account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}" +
       ".account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}" +
@@ -404,7 +404,7 @@
       "@keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}" +
       ".account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}" +
       ".account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}" +
-      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}.account-home p{color:#4b5870;text-shadow:none}.account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-assistant-message{background:rgba(255,255,255,.72);border-color:rgba(99,102,241,.14);text-shadow:none}.account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(248,254,252,.76);border-color:rgba(13,148,136,.16)}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}.scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}.scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}.scifi-hud-bar{background:rgba(0,0,0,.08)}}";
+      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}.account-home p{color:#4b5870;text-shadow:none}.account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.92);border-color:rgba(99,102,241,.24);color:#182036;box-shadow:0 6px 18px rgba(30,41,82,.06)}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.92);border-color:rgba(13,148,136,.26);color:#11302b}.account-assistant-message{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.16);color:#182032;box-shadow:0 8px 24px rgba(15,23,42,.06);text-shadow:none}.account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(249,254,252,.90);border-color:rgba(13,148,136,.18);color:#142c27}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}.scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}.scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}.scifi-hud-bar{background:rgba(0,0,0,.08)}}";
     document.head.append(style);
   }
 
@@ -5166,47 +5166,47 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
         float rFade = smoothstep(1.32, 1.66, hr) * smoothstep(5.25, 2.05, hr);
         float innerBlaze = exp(-pow((hr - 1.54) * 4.2, 2.0)) * 0.90;
 
-        // Relativistic Doppler Beaming (approaching left limb = incandescent amber-gold-cyan; receding = sapphire-violet)
+        // Low-glare cinema OLED Doppler palette (velvet sapphire, burnished amber-copper, deep amethyst)
         vec3 tang = normalize(vec3(-hp.z, 0.0, hp.x));
-        float doppler = clamp(1.0 + 0.64 * dot(tang, -vel), 0.34, 1.82);
+        float doppler = clamp(1.0 + 0.58 * dot(tang, -vel), 0.36, 1.72);
         float temp = smoothstep(4.95, 1.38, hr);
 
-        vec3 hotCore = vec3(1.24, 0.96, 0.74);
-        vec3 midBand = mix(vec3(0.20, 0.68, 1.08), vec3(1.12, 0.64, 0.28), clamp(doppler * 0.58, 0.0, 1.0));
-        vec3 outerEdge = vec3(0.42, 0.16, 0.86);
+        vec3 hotCore = vec3(0.92, 0.72, 0.56);
+        vec3 midBand = mix(vec3(0.14, 0.44, 0.88), vec3(0.84, 0.46, 0.22), clamp(doppler * 0.56, 0.0, 1.0));
+        vec3 outerEdge = vec3(0.32, 0.12, 0.68);
         vec3 diskCol = mix(outerEdge, midBand, smoothstep(0.05, 0.68, temp));
-        diskCol = mix(diskCol, hotCore, pow(max(0.0, temp), 2.5));
-        diskCol *= pow(doppler, 1.52) * 0.58;
+        diskCol = mix(diskCol, hotCore, pow(max(0.0, temp), 2.6));
+        diskCol *= pow(doppler, 1.38) * 0.44;
 
-        float opacity = clamp(rFade * (0.30 + 0.70 * filaments * rings) + innerBlaze * 0.48, 0.0, 0.92);
-        accum += trans * diskCol * (opacity * 1.48 + innerBlaze * 0.78) * (1.0 + energy * 0.45);
+        float opacity = clamp(rFade * (0.28 + 0.72 * filaments * rings) + innerBlaze * 0.42, 0.0, 0.90);
+        accum += trans * diskCol * (opacity * 1.18 + innerBlaze * 0.56) * (1.0 + energy * 0.35);
         trans *= (1.0 - opacity * 0.74);
         if (trans < 0.015) break;
       }
     }
   }
 
-  // Razor-sharp Einstein Photon Sphere Ring hugging the critical orbit r = 1.5 * rs
+  // Crisp, non-blinding Einstein Photon Sphere Ring hugging the critical orbit r = 1.5 * rs
   float photonRing = exp(-abs(minR - rs * 1.48) * 26.0) * (1.0 - captured * 0.35);
-  float softHalo = exp(-abs(minR - rs * 1.52) * 7.5) * 0.18 * (1.0 - captured * 0.65);
-  vec3 photonCol = mix(vec3(0.32, 0.78, 1.18), vec3(1.18, 0.84, 0.48), 0.5 + 0.5 * cos(atan(rp.y, rp.x) + 0.35));
-  accum += photonCol * (photonRing * 0.92 + softHalo) * (0.92 + energy * 0.42);
+  float softHalo = exp(-abs(minR - rs * 1.52) * 7.5) * 0.13 * (1.0 - captured * 0.65);
+  vec3 photonCol = mix(vec3(0.24, 0.58, 0.98), vec3(0.92, 0.66, 0.38), 0.5 + 0.5 * cos(atan(rp.y, rp.x) + 0.35));
+  accum += photonCol * (photonRing * 0.72 + softHalo) * (0.90 + energy * 0.35);
 
   // Gravitationally lensed 3D spherical deep-space nebula & starfield for escaped rays
-  vec3 bg = vec3(0.005, 0.007, 0.020);
+  vec3 bg = vec3(0.004, 0.006, 0.016);
   if (captured < 0.5 && trans > 0.01) {
     vec2 skyP = vec2(atan(vel.z, vel.x) * 1.15, asin(clamp(vel.y, -1.0, 1.0)) * 1.65);
     float ts = t * 0.028;
     vec2 q = vec2(fbm(skyP + vec2(0.0, ts)), fbm(skyP + vec2(4.2, 1.7 - ts)));
     float neb = fbm(skyP + 1.85 * q);
     float band = exp(-pow((vel.y + vel.x * 0.28) * 3.4, 2.0));
-    float nebSharp = pow(smoothstep(0.34, 0.90, neb), 2.1);
-    float ridge = pow(clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0), 4.5);
+    float nebSharp = pow(smoothstep(0.36, 0.90, neb), 2.2);
+    float ridge = pow(clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0), 4.8);
 
-    bg += vec3(0.06, 0.14, 0.48) * nebSharp * (0.42 + 0.58 * band);
-    bg += vec3(0.42, 0.12, 0.84) * pow(smoothstep(0.42, 0.92, length(q) * 0.78), 2.0) * 0.44;
-    bg += vec3(0.08, 0.72, 0.98) * ridge * band * 0.46;
-    bg += starField3D(vel, t, energy) * 0.92;
+    bg += vec3(0.05, 0.11, 0.38) * nebSharp * (0.38 + 0.52 * band);
+    bg += vec3(0.34, 0.10, 0.70) * pow(smoothstep(0.44, 0.92, length(q) * 0.78), 2.1) * 0.36;
+    bg += vec3(0.06, 0.54, 0.78) * ridge * band * 0.32;
+    bg += starField3D(vel, t, energy) * 0.78;
   }
 
   vec3 col = accum + bg * trans;
@@ -5314,13 +5314,13 @@ vec3 calcCitadelNormal(vec3 p, float flyZ, float t, float energy) {
 vec3 shadeSolidCitadel(vec3 hit, vec3 rd, float matId, float flyZ, float t, float energy) {
   vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4);
   if (matId > 4.5) {
-    // Blazing HDR Quantum Core
-    return vec3(0.85, 1.65, 1.38) * (1.15 + energy * 0.55);
+    // Low-glare emerald-cyan Quantum Core
+    return vec3(0.54, 1.12, 0.94) * (1.05 + energy * 0.42);
   }
   if (matId > 2.5 && matId < 3.5) {
-    // Neon Laser Conduits & Inner Plasma Ring
+    // Crisp jewel-like Neon Laser Conduits & Inner Plasma Ring
     float pulse = 0.78 + 0.22 * sin(hit.z * 1.4 - t * (3.2 + energy * 2.5));
-    return mix(vec3(0.08, 1.25, 1.38), vec3(0.24, 1.42, 0.88), pulse) * (1.05 + energy * 0.45);
+    return mix(vec3(0.05, 0.86, 0.96), vec3(0.16, 1.02, 0.66), pulse) * (0.92 + energy * 0.36);
   }
 
   vec3 n = calcCitadelNormal(hit, flyZ, t, energy);
@@ -5418,7 +5418,7 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
     if (d > 24.0) break;
   }
 
-  vec3 fogCol = mix(vec3(0.006, 0.022, 0.034), vec3(0.018, 0.088, 0.112), exp(-abs(p.y + 0.02) * 3.8));
+  vec3 fogCol = mix(vec3(0.004, 0.014, 0.022), vec3(0.010, 0.048, 0.064), exp(-abs(p.y + 0.02) * 3.8));
   vec3 col = fogCol;
 
   if (matId > 0.5) {
@@ -5463,8 +5463,8 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
     }
   }
 
-  // Add volumetric god-ray plasma scattering from the 3D Quantum Dyson Reactor
-  col += volGlow * (0.58 + energy * 0.28);
+  // Add restrained volumetric god-ray plasma scattering (crisp 3D depth without milky glare)
+  col += volGlow * (0.34 + energy * 0.20);
 
   // Subtle peripheral hexagonal forcefield HUD sheen (framing outer edges, zero center clutter)
   vec4 pHex = hexCoords((p - ptr * 0.05) * 8.2);
@@ -5574,6 +5574,7 @@ uniform sampler2D uFlare;
 uniform float uTime;
 uniform float uWarp;
 uniform float uLight;
+uniform float uReading;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -5610,15 +5611,21 @@ void main() {
   vec3 bloom = texture2D(uBloom, vUv).rgb;
   vec3 flare = texture2D(uFlare, vUv).rgb;
 
-  // Combine volumetric bloom + crisp anamorphic horizontal lens streak
-  float bloomGain = mix(1.0, 0.18, uLight);
-  vec3 col = scene + bloom * (0.95 * bloomGain) + flare * (0.34 * bloomGain);
+  // Combine volumetric bloom + crisp anamorphic horizontal lens streak (softened automatically in active reading mode)
+  float bloomGain = mix(0.82, 0.16, uLight) * (1.0 - uReading * 0.44);
+  vec3 col = scene + bloom * (0.86 * bloomGain) + flare * (0.28 * bloomGain);
 
+  // Dynamic Reading Focus: smoothly quiets central reading corridor while keeping outer 3D RTX cinema vibrant
+  float readCorridor = exp(-pow(delta.x * 2.55, 2.0)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
   if (uLight < 0.99) {
-    // Cinema ACES Filmic Tone Mapping + subtle optical edge vignette
-    vec3 mapped = acesTone(col * 1.06);
-    float vig = 1.0 - smoothstep(0.28, 0.92, r2) * 0.24;
+    float expScale = mix(0.96, 0.80, uReading) * mix(1.0, 1.0 - 0.50 * readCorridor, uReading);
+    vec3 mapped = acesTone(col * expScale);
+    float vig = 1.0 - smoothstep(0.28, 0.92, r2) * 0.22;
     col = mix(mapped * vig, col, uLight);
+  }
+  if (uLight > 0.01) {
+    vec3 calmPearl = vec3(0.968, 0.978, 0.994);
+    col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.55), uLight);
   }
 
   float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7)) - 0.5) / 255.0;
@@ -5793,7 +5800,8 @@ void main() {
             uFlare: gl.getUniformLocation(progComp, "uFlare"),
             uTime: gl.getUniformLocation(progComp, "uTime"),
             uWarp: gl.getUniformLocation(progComp, "uWarp"),
-            uLight: gl.getUniformLocation(progComp, "uLight")
+            uLight: gl.getUniformLocation(progComp, "uLight"),
+            uReading: gl.getUniformLocation(progComp, "uReading")
           };
 
           active = true;
@@ -5843,7 +5851,7 @@ void main() {
         }
       }
 
-      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec) {
+      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal) {
         if (!active || !gl || !fboScene || !fboBloomA || !fboBloomB) return;
 
         // Adaptive dynamic resolution governor (keeps 60fps on phones/laptops, crisp 1.0x on fast GPUs)
@@ -5913,6 +5921,7 @@ void main() {
         gl.uniform1f(uComp.uTime, t);
         gl.uniform1f(uComp.uWarp, warpVal);
         gl.uniform1f(uComp.uLight, lightVal);
+        gl.uniform1f(uComp.uReading, readingVal);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
@@ -5934,8 +5943,9 @@ void main() {
     let rafId = 0;
     let lastTs = 0;
     let elapsed = 0;
-    let modeMix = chatMode === "task" ? 1 : 0; // 0 = Chat (Neural Cosmos), 1 = Task (Cyber Command)
+    let modeMix = chatMode === "task" ? 1 : 0; // 0 = Chat (Gargantua), 1 = Task (Nexus Citadel)
     let energyBoost = 0;
+    let readingFocus = 0;
     let targetPx = 0;
     let targetPy = 0;
     let px = 0;
@@ -6910,17 +6920,21 @@ void main() {
       if (!width || !height) return;
       const targetMix = chatMode === "task" ? 1 : 0;
       const targetEnergy = isSending ? 1 : 0;
+      const targetReading = threadSection && !threadSection.hidden ? 1 : 0;
       if (dt > 0) {
         elapsed += dt;
         const smooth = Math.min(1, dt * 5.2);
         modeMix += (targetMix - modeMix) * smooth;
         if (Math.abs(targetMix - modeMix) < 0.002) modeMix = targetMix;
         energyBoost += (targetEnergy - energyBoost) * Math.min(1, dt * 3.5);
+        readingFocus += (targetReading - readingFocus) * Math.min(1, dt * 4.2);
+        if (Math.abs(targetReading - readingFocus) < 0.002) readingFocus = targetReading;
         px += (targetPx - px) * Math.min(1, dt * 3.8);
         py += (targetPy - py) * Math.min(1, dt * 3.8);
       } else {
         modeMix = targetMix;
         energyBoost = targetEnergy;
+        readingFocus = targetReading;
       }
 
       const isLight = lightMq.matches;
@@ -6930,7 +6944,7 @@ void main() {
         warpIntensity = Math.sin(Math.min(1, tp / 0.72) * Math.PI) * (tp < 0.72 ? 1 : 0);
       }
       if (glEngine.active) {
-        glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py, dt);
+        glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py, dt, readingFocus);
       }
 
       ctx.clearRect(0, 0, width, height);

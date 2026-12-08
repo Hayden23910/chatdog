@@ -2334,6 +2334,7 @@ test("Authenticated workspace bootstrap eliminates landing-page flash on /admin 
   assert.ok(PUBLIC_APP_JS.includes("mapCitadel"));
   assert.ok(PUBLIC_APP_JS.includes("BLOOM_H_FRAG"));
   assert.ok(PUBLIC_APP_JS.includes("COMPOSITE_FRAG"));
+  assert.ok(PUBLIC_APP_JS.includes("uReading"));
   assert.ok(PUBLIC_APP_JS.includes("hexCoords"));
   assert.ok(PUBLIC_APP_JS.includes("webglcontextlost"));
   assert.ok(PUBLIC_APP_JS.includes("chatdog-boot-user"));
