@@ -313,7 +313,8 @@
       ".scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}" +
       ".account-workspace:not([data-mode=\"task\"]) .scifi-chat-layer,.account-workspace[data-mode=\"chat\"] .scifi-chat-layer{opacity:1;transform:scale(1)}" +
       ".account-workspace[data-mode=\"task\"] .scifi-task-layer{opacity:1;transform:scale(1)}" +
-      ".scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}" +
+      ".scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}" +
+      ".account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid{display:none}" +
       ".scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.62;will-change:transform}" +
       ".scifi-nebula--a{width:min(68vw,740px);height:min(58vh,520px);top:-14%;left:-8%;background:radial-gradient(circle at 42% 45%,rgba(79,70,229,.52) 0%,rgba(56,189,248,.26) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}" +
       ".scifi-nebula--b{width:min(64vw,700px);height:min(58vh,540px);top:8%;right:-12%;background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.46) 0%,rgba(236,72,153,.2) 45%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}" +
@@ -343,8 +344,10 @@
       ".scifi-transition-sweep{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(56,189,248,.16) 47%,rgba(192,132,252,.22) 50%,rgba(52,211,153,.16) 53%,transparent 70%);transform:translateX(-110%)}" +
       ".scifi-transition-sweep.is-sweeping{animation:chatdog-phase-sweep .72s cubic-bezier(.22,1,.36,1) forwards}" +
       "@keyframes chatdog-phase-sweep{0%{opacity:0;transform:translateX(-105%)}22%{opacity:1}100%{opacity:0;transform:translateX(105%)}}" +
-      ".scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(4,7,15,.44) 0%,rgba(4,7,15,.16) 62%,transparent 100%)}" +
-      ".account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(2,10,14,.46) 0%,rgba(2,10,14,.18) 62%,transparent 100%)}" +
+      ".scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 62% 60% at 50% 46%,rgba(2,5,14,.46) 0%,rgba(2,5,14,.16) 58%,transparent 100%),linear-gradient(to top,rgba(2,5,14,.62) 0%,transparent 18%)}" +
+      ".account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 60% at 50% 46%,rgba(2,10,14,.48) 0%,rgba(2,10,14,.18) 58%,transparent 100%),linear-gradient(to top,rgba(2,9,13,.66) 0%,transparent 18%)}" +
+      ".account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}" +
+      ".account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}" +
       ".account-composer-shell{background:rgba(11,14,24,.76);backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);border-color:rgba(129,140,248,.22);box-shadow:0 18px 46px rgba(0,0,0,.56),0 0 28px rgba(79,70,229,.12)}" +
       ".account-composer-shell:focus-within{border-color:rgba(129,140,248,.46);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 34px rgba(99,102,241,.2)}" +
       ".account-composer{background:rgba(18,22,34,.78);border-color:rgba(255,255,255,.11)}" +
@@ -399,7 +402,7 @@
       "@keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}" +
       ".account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}" +
       ".account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}" +
-      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 68% 72% at 50% 48%,rgba(248,250,253,.52) 0%,rgba(248,250,253,.14) 64%,transparent 100%)}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}.scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}.scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}.scifi-hud-bar{background:rgba(0,0,0,.08)}}";
+      "@media(prefers-color-scheme:light){.account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}.account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}.scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}.scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}.scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}.scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}.scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}.scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}.scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}.scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}.scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}.scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}.scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}.scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}.scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}.scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}.account-home p{color:#4b5870;text-shadow:none}.account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}.account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}.account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}.account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}.account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}.account-user-message{background:rgba(234,240,252,.86);border-color:rgba(99,102,241,.22);color:#1d2540}.account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.88);border-color:rgba(13,148,136,.24);color:#133530}.account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}.account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}.scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}.scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}.scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}.scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}.scifi-hud-bar{background:rgba(0,0,0,.08)}}";
     document.head.append(style);
   }
 
@@ -4923,6 +4926,9 @@
       glow.className = "scifi-horizon-glow scifi-horizon-glow--task";
       taskLayer.append(aurora, grid, brackets, beam, glow);
 
+      const glCv = document.createElement("canvas");
+      glCv.className = "scifi-gl-canvas";
+      glCv.id = "account-scifi-gl-canvas";
       const cv = document.createElement("canvas");
       cv.className = "scifi-canvas";
       cv.id = "account-scifi-canvas";
@@ -4932,10 +4938,17 @@
       const vig = document.createElement("div");
       vig.className = "scifi-readability-vignette";
 
-      bgRoot.append(chatLayer, taskLayer, cv, sw, vig);
+      bgRoot.append(glCv, chatLayer, taskLayer, cv, sw, vig);
       mainEl.prepend(bgRoot);
     }
 
+    let glCanvas = q("#account-scifi-gl-canvas", bgRoot);
+    if (!glCanvas) {
+      glCanvas = document.createElement("canvas");
+      glCanvas.className = "scifi-gl-canvas";
+      glCanvas.id = "account-scifi-gl-canvas";
+      bgRoot.prepend(glCanvas);
+    }
     const canvas = q("#account-scifi-canvas", bgRoot);
     const sweepEl = q("#account-scifi-sweep", bgRoot);
     let hudEl = q("#account-scifi-hud", mainEl);
@@ -4967,6 +4980,448 @@
     const hudTitleEl = q("#account-scifi-hud-title", hudEl);
     const ctx = canvas?.getContext?.("2d", { alpha: true });
     if (!canvas || !ctx) return { sync() {} };
+
+    // Real-time GPU WebGL2/WebGL1 GLSL Dual-World Procedural Shader Engine
+    // World 0 (Chat): Celestial Quantum Singularity & Domain-Warped Volumetric Nebula
+    // World 1 (Task): True 3D Ray-Plane Tactical Matrix & Analytical SDF Hex Forcefield
+    const glEngine = (() => {
+      if (!glCanvas) return { active: false, resize() {}, render() {} };
+      const VERT_SRC = `
+attribute vec2 aPos;
+void main() {
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`;
+      const FRAG_SRC = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 uRes;
+uniform float uTime;
+uniform float uMode;
+uniform float uEnergy;
+uniform float uWarp;
+uniform float uLight;
+uniform vec2 uPointer;
+
+mat2 rot2(float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+vec2 hash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.5;
+  mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
+  for (int i = 0; i < 4; i++) {
+    v += amp * vnoise(p);
+    p = m * p * 2.04 + vec2(17.3, 11.7);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+vec4 hexCoords(vec2 uv) {
+  vec2 r = vec2(1.0, 1.7320508);
+  vec2 h = r * 0.5;
+  vec2 a = mod(uv, r) - h;
+  vec2 b = mod(uv - h, r) - h;
+  vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+  vec2 id = uv - gv;
+  float d = max(abs(gv.x), dot(abs(gv), vec2(0.5, 0.8660254)));
+  return vec4(d, 0.5 - d, id.x, id.y);
+}
+
+vec3 starLayer(vec2 uv, float scale, float t, float energy) {
+  vec2 gv = fract(uv * scale) - 0.5;
+  vec2 id = floor(uv * scale);
+  vec2 rnd = hash22(id);
+  vec2 pos = (rnd - 0.5) * 0.72;
+  vec2 d = gv - pos;
+  float dist = length(d);
+  float size = mix(0.006, 0.024, pow(rnd.x, 3.6));
+  float tw = 0.58 + 0.42 * sin(t * (1.2 + rnd.y * 2.6 + energy * 1.4) + rnd.x * 62.83);
+  float core = smoothstep(size, 0.0, dist);
+  float halo = exp(-dist * (24.0 / max(0.008, size * 45.0))) * 0.42;
+  float crossRay = 0.0;
+  if (rnd.x > 0.82) {
+    float rx = exp(-abs(d.y) * 140.0) * exp(-abs(d.x) * 18.0);
+    float ry = exp(-abs(d.x) * 140.0) * exp(-abs(d.y) * 18.0);
+    crossRay = (rx + ry) * 0.42 * tw;
+  }
+  vec3 tint = mix(vec3(0.72, 0.86, 1.0), vec3(0.84, 0.72, 1.0), rnd.y);
+  tint = mix(tint, vec3(0.95, 0.98, 0.74), step(0.92, rnd.x));
+  return tint * (core + halo + crossRay) * tw;
+}
+
+vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
+  vec2 ptr = uPointer * vec2(0.11, -0.08);
+  vec2 center = vec2(0.0, 0.03) + ptr * 0.7;
+  vec2 cp = p - center;
+  float rc = length(cp);
+
+  // 1. Cascaded 2-level domain-warped volumetric cosmic nebula (deep-space HDR contrast)
+  vec2 np = p * 1.48 - ptr * 1.15;
+  float ts = t * (0.062 + energy * 0.058);
+  vec2 q = vec2(
+    fbm(np + vec2(0.0, ts)),
+    fbm(np + vec2(5.2, 1.3 - ts * 0.82))
+  );
+  vec2 r = vec2(
+    fbm(np + 2.18 * q + vec2(1.7 + ts * 0.68, 9.2)),
+    fbm(np + 2.18 * q + vec2(8.3, 2.8 + ts * 0.54))
+  );
+  float neb = fbm(np + 1.96 * r);
+  float nebDense = pow(smoothstep(0.28, 0.90, neb), 1.85);
+  float violDense = pow(smoothstep(0.38, 0.92, length(q) * 0.78), 1.9);
+  float ridge = pow(clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0), 4.2);
+
+  vec3 col = vec3(0.007, 0.010, 0.030);
+  col += vec3(0.07, 0.16, 0.54) * nebDense * 0.64;
+  col += vec3(0.46, 0.14, 0.88) * violDense * 0.66;
+  col += vec3(0.08, 0.78, 1.00) * ridge * (0.64 + energy * 0.38);
+  col += vec3(0.88, 0.24, 0.64) * pow(smoothstep(0.56, 0.94, r.x), 2.0) * 0.36;
+
+  // 2. Relativistic tilted accretion plasma torus & gravitational Einstein lens
+  vec2 dp = rot2(-0.20 + ptr.x * 0.25) * cp;
+  dp.y *= 2.12;
+  float rd = length(dp);
+  float ang = atan(dp.y, dp.x);
+  float swirl = fbm(vec2(
+    rd * 8.4 - t * (0.26 + energy * 0.34),
+    ang * 1.91 + 2.6 / (rd + 0.36) - t * (0.20 + energy * 0.26)
+  ));
+  float doppler = 0.72 + 0.40 * cos(ang + 0.55);
+  float diskBand = exp(-pow((rd - 0.37) * 6.8, 2.0)) * (0.48 + 0.96 * swirl);
+  float outerVeil = exp(-pow((rd - 0.52) * 4.2, 2.0)) * (0.32 + 0.68 * swirl) * 0.36;
+  float photonRing = exp(-abs(rd - 0.275) * 54.0) * (0.64 + 0.36 * sin(ang * 3.0 - t * (1.25 + energy * 1.4)));
+  float lensHalo = exp(-abs(rc - 0.27) * 26.0) * smoothstep(0.04, 0.38, abs(cp.y)) * (0.40 + 0.60 * swirl);
+  float eyeCalm = smoothstep(0.06, 0.24, rc);
+
+  vec3 plasmaCol = mix(vec3(0.50, 0.20, 0.98), vec3(0.14, 0.84, 1.0), clamp(swirl * 1.18, 0.0, 1.0)) * doppler;
+  col = mix(col * 0.42, col, eyeCalm);
+  col += plasmaCol * (diskBand * 0.76 + outerVeil + lensHalo * 0.44) * (0.88 + energy * 0.40);
+  col += vec3(0.80, 0.94, 1.0) * photonRing * (0.62 + energy * 0.36);
+
+  // 3. Sweeping upper volumetric aurora borealis curtains
+  float aWave = sin(p.x * 3.4 + t * 0.32 + fbm(vec2(p.x * 1.7, t * 0.14)) * 2.8);
+  float curtain = exp(-abs(p.y - 0.29 - aWave * 0.085) * 9.6) * smoothstep(-0.08, 0.48, p.y);
+  vec3 auroraCol = mix(vec3(0.08, 0.76, 0.96), vec3(0.60, 0.26, 0.98), 0.5 + 0.5 * sin(p.x * 2.3 - t * 0.24));
+  col += auroraCol * curtain * (0.26 + energy * 0.18);
+
+  // 4. Lower atmospheric horizon glow (kept restrained under footer)
+  float horizonGlow = exp(-pow((uv01.y + 0.08) * 3.6, 2.0)) * exp(-pow((uv01.x - 0.5) * 1.7, 2.0));
+  col += vec3(0.12, 0.22, 0.64) * horizonGlow * 0.28;
+
+  // 5. 3-Layer parallax anti-aliased starfield (crisp jewel stars against deep void)
+  vec3 stars = vec3(0.0);
+  stars += starLayer(p + ptr * 0.32 + vec2(t * 0.004, t * 0.0018), 8.5, t, energy) * 0.84;
+  stars += starLayer(p + ptr * 0.58 + vec2(-t * 0.006, t * 0.0026), 15.0, t, energy) * 0.66;
+  stars += starLayer(p + ptr * 0.92 + vec2(t * 0.009, -t * 0.003), 23.0, t, energy) * 0.48;
+  col += stars * (0.45 + 0.55 * eyeCalm);
+
+  if (light > 0.001) {
+    vec3 lCol = vec3(0.955, 0.968, 0.996);
+    lCol = mix(lCol, vec3(0.84, 0.89, 0.99), smoothstep(0.24, 0.85, neb) * 0.55);
+    lCol = mix(lCol, vec3(0.89, 0.84, 0.99), smoothstep(0.34, 0.88, length(q) * 0.75) * 0.42);
+    lCol = mix(lCol, vec3(0.76, 0.92, 0.99), ridge * 0.42);
+    lCol -= vec3(0.24, 0.16, 0.05) * (diskBand * 0.22 + photonRing * 0.28 + lensHalo * 0.15) * (0.8 + energy * 0.3);
+    lCol -= vec3(0.20, 0.14, 0.06) * curtain * 0.16;
+    col = mix(col, clamp(lCol, 0.0, 1.0), light);
+  }
+  return col;
+}
+
+vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
+  vec2 ptr = uPointer * vec2(0.14, -0.09);
+  float horizonY = -0.02 + ptr.y * 0.55;
+  vec3 rd = normalize(vec3(p.x + ptr.x * 0.85, p.y - horizonY, 1.16));
+  float flyZ = t * (1.28 + energy * 1.45);
+
+  // Base deep abyssal cyber-teal atmosphere
+  vec3 col = mix(vec3(0.008, 0.024, 0.038), vec3(0.016, 0.062, 0.088), exp(-abs(p.y - horizonY) * 2.6));
+
+  // 1. Volumetric horizon plasma aurora & angular light shafts
+  float hTurbulence = fbm(vec2(p.x * 2.5 + t * 0.12, p.y * 2.2 - t * 0.09));
+  float hSlit = exp(-abs(p.y - horizonY) * 22.0) * (0.65 + 0.55 * hTurbulence);
+  float shaftAng = atan(p.y - horizonY, p.x + ptr.x * 0.35);
+  float shafts = pow(0.5 + 0.5 * sin(shaftAng * 12.0 + t * 0.45), 6.0) * exp(-length(p - vec2(0.0, horizonY)) * 2.2);
+  col += vec3(0.04, 0.72, 0.82) * hSlit * (0.36 + energy * 0.24);
+  col += vec3(0.06, 0.82, 0.58) * shafts * (0.20 + energy * 0.20);
+
+  // 2. True 3D Ray-Plane Perspective Cyber-Floor (rd.y < 0)
+  float floorVis = 0.0;
+  float gridTotal = 0.0;
+  float sonarTotal = 0.0;
+  if (rd.y < -0.012) {
+    float dist = 0.74 / max(0.012, -rd.y);
+    vec2 gPos = vec2(rd.x * dist, dist + flyZ);
+    float fog = exp(-dist * 0.088) * smoothstep(0.012, 0.13, -rd.y);
+
+    // Analytic distance-adaptive grid AA (major 1.0 + minor 0.25)
+    float aa = clamp(dist * 0.0072, 0.006, 0.18);
+    vec2 gMaj = abs(fract(gPos - 0.5) - 0.5);
+    float lineMaj = max(smoothstep(0.028 + aa, 0.004, gMaj.x), smoothstep(0.028 + aa, 0.004, gMaj.y));
+    vec2 gMin = abs(fract(gPos * 4.0 - 0.5) - 0.5);
+    float lineMin = max(smoothstep(0.042 + aa * 2.6, 0.008, gMin.x), smoothstep(0.042 + aa * 2.6, 0.008, gMin.y)) * 0.26;
+
+    // Glowing intersection nodes
+    float nodeD = length(fract(gPos + 0.5) - 0.5);
+    float nodes = smoothstep(0.068 + aa, 0.012, nodeD) * (0.55 + 0.45 * sin(gPos.x * 2.0 + gPos.y * 1.4 - t * 3.0));
+
+    // Radial expanding quantum sonar wave across 3D floor
+    float floorR = length(vec2(rd.x * dist, dist - 2.4));
+    float sonar = pow(0.5 + 0.5 * sin(floorR * 2.35 - t * (3.5 + energy * 3.0)), 11.0);
+
+    vec3 gridCol = mix(vec3(0.05, 0.78, 0.88), vec3(0.08, 0.88, 0.58), 0.5 + 0.5 * sin(gPos.y * 0.35 - t));
+    gridCol = mix(gridCol, vec3(0.85, 0.96, 0.42), sonar * 0.65);
+
+    float bottomCalm = 0.52 + 0.48 * smoothstep(0.0, 0.16, uv01.y);
+    col += gridCol * (lineMaj * 0.74 + lineMin) * fog * bottomCalm;
+    col += vec3(0.68, 0.98, 0.86) * nodes * fog * 0.64 * bottomCalm;
+    col += vec3(0.14, 0.92, 0.78) * sonar * fog * (0.26 + energy * 0.24) * bottomCalm;
+
+    floorVis = fog;
+    gridTotal = (lineMaj + lineMin * 0.5 + nodes * 0.6) * fog;
+    sonarTotal = sonar * fog;
+  }
+
+  // 3. Overhead 3D Orbital Telemetry Canopy (rd.y > 0)
+  float ceilGrid = 0.0;
+  if (rd.y > 0.025) {
+    float distTop = 1.05 / max(0.025, rd.y);
+    vec2 cPos = vec2(rd.x * distTop, distTop + flyZ * 0.65);
+    float fogTop = exp(-distTop * 0.115) * smoothstep(0.025, 0.16, rd.y);
+    float aaT = clamp(distTop * 0.0085, 0.008, 0.22);
+    vec2 cg = abs(fract(cPos * 0.75 - 0.5) - 0.5);
+    float lineTop = max(smoothstep(0.024 + aaT, 0.004, cg.x), smoothstep(0.024 + aaT, 0.004, cg.y));
+    col += vec3(0.06, 0.68, 0.78) * lineTop * fogTop * 0.34;
+    ceilGrid = lineTop * fogTop;
+  }
+
+  // 4. Exact Analytical SDF Hexagonal Energy Forcefield Dome
+  vec2 hexP = (p - ptr * 0.45) * 7.6;
+  vec4 hc = hexCoords(hexP);
+  float cellRand = hash21(hc.zw);
+  float hexR = length(hc.zw) * 0.135;
+  float waveFront = pow(0.5 + 0.5 * sin(hexR * 6.4 - t * (2.0 + energy * 2.2) + cellRand * 1.6), 5.0);
+  float diagSweep = exp(-abs(fract((hc.z * 0.055 - hc.w * 0.038) - t * (0.14 + energy * 0.12)) - 0.5) * 14.0);
+  float hexEdge = smoothstep(0.044, 0.007, hc.y);
+  float hexFill = smoothstep(0.016, 0.12, hc.y);
+  float perimMask = 0.24 + 0.76 * smoothstep(0.14, 0.64, length(p));
+  float hexEnergy = (0.16 + waveFront * 0.68 + diagSweep * 0.72) * perimMask;
+
+  vec3 hexCol = mix(vec3(0.05, 0.76, 0.86), vec3(0.10, 0.88, 0.58), cellRand);
+  hexCol = mix(hexCol, vec3(0.85, 0.95, 0.42), diagSweep * 0.55);
+  col += hexCol * hexEdge * hexEnergy * (0.44 + energy * 0.24);
+  col += hexCol * hexFill * (waveFront * 0.08 + diagSweep * 0.10) * perimMask;
+
+  // 5. Subtle upper cyber-sky star particles
+  float upperMask = smoothstep(horizonY - 0.05, horizonY + 0.32, p.y);
+  col += starLayer(p + ptr * 0.35 + vec2(0.0, t * 0.005), 14.0, t, energy) * vec3(0.45, 1.0, 0.88) * upperMask * 0.28;
+
+  if (light > 0.001) {
+    vec3 lCol = vec3(0.952, 0.986, 0.976);
+    lCol = mix(lCol, vec3(0.84, 0.96, 0.93), hSlit * 0.55 + floorVis * 0.22);
+    lCol -= vec3(0.42, 0.16, 0.12) * gridTotal * 0.36;
+    lCol -= vec3(0.32, 0.14, 0.12) * ceilGrid * 0.22;
+    lCol -= vec3(0.34, 0.13, 0.11) * (hexEdge * hexEnergy * 0.26 + sonarTotal * 0.22);
+    col = mix(col, clamp(lCol, 0.0, 1.0), light);
+  }
+  return col;
+}
+
+vec3 acesTone(vec3 x) {
+  const float a = 2.51;
+  const float b = 0.03;
+  const float c = 2.43;
+  const float d = 0.59;
+  const float e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+void main() {
+  vec2 uv01 = gl_FragCoord.xy / max(uRes, vec2(1.0));
+  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / max(min(uRes.x, uRes.y), 1.0);
+
+  // Synchronized GPU Hyper-Warp gravitational lens & prism shockwave during mode transition
+  float wr = length(p);
+  vec2 wp = p;
+  if (uWarp > 0.001) {
+    float pinch = uWarp * 0.18 * exp(-wr * 2.1);
+    wp = rot2(uWarp * 0.16 * exp(-wr * 1.8)) * (p * (1.0 - pinch));
+  }
+
+  vec3 col = vec3(0.0);
+  if (uMode < 0.001) {
+    col = renderChatWorld(wp, uv01, uTime, uEnergy, uLight);
+  } else if (uMode > 0.999) {
+    col = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
+  } else {
+    vec3 cChat = renderChatWorld(wp, uv01, uTime, uEnergy, uLight);
+    vec3 cTask = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
+    col = mix(cChat, cTask, smoothstep(0.0, 1.0, uMode));
+  }
+
+  if (uWarp > 0.001) {
+    float ringPos = (1.0 - uWarp) * 0.92;
+    float wave = exp(-abs(wr - ringPos) * 20.0) * uWarp;
+    vec3 prism = mix(vec3(0.45, 0.55, 1.0), vec3(0.18, 0.96, 0.78), uMode);
+    col += prism * wave * (uLight > 0.5 ? 0.25 : 0.78);
+  }
+
+  if (uLight < 0.99) {
+    vec3 mapped = acesTone(col * 1.12);
+    col = mix(mapped, col, uLight);
+  }
+
+  // Subtle spatial-temporal dithering to eliminate 8-bit dark gradient banding
+  float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7)) - 0.5) / 255.0;
+  gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
+}
+`;
+      let gl = null;
+      let program = null;
+      let buf = null;
+      let uniforms = null;
+      let active = false;
+      let glW = 0;
+      let glH = 0;
+
+      function compile(type, src) {
+        const sh = gl.createShader(type);
+        if (!sh) return null;
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          gl.deleteShader(sh);
+          return null;
+        }
+        return sh;
+      }
+
+      function initContext() {
+        try {
+          const opts = { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: false };
+          gl = glCanvas.getContext("webgl2", opts) || glCanvas.getContext("webgl", opts) || glCanvas.getContext("experimental-webgl", opts);
+          if (!gl) return false;
+          const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
+          const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
+          if (!vs || !fs) return false;
+          program = gl.createProgram();
+          gl.attachShader(program, vs);
+          gl.attachShader(program, fs);
+          gl.linkProgram(program);
+          gl.deleteShader(vs);
+          gl.deleteShader(fs);
+          if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            gl.deleteProgram(program);
+            program = null;
+            return false;
+          }
+          buf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+          const loc = gl.getAttribLocation(program, "aPos");
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+          uniforms = {
+            uRes: gl.getUniformLocation(program, "uRes"),
+            uTime: gl.getUniformLocation(program, "uTime"),
+            uMode: gl.getUniformLocation(program, "uMode"),
+            uEnergy: gl.getUniformLocation(program, "uEnergy"),
+            uWarp: gl.getUniformLocation(program, "uWarp"),
+            uLight: gl.getUniformLocation(program, "uLight"),
+            uPointer: gl.getUniformLocation(program, "uPointer")
+          };
+          gl.useProgram(program);
+          active = true;
+          bgRoot.classList.add("has-webgl");
+          return true;
+        } catch {
+          active = false;
+          bgRoot.classList.remove("has-webgl");
+          return false;
+        }
+      }
+
+      initContext();
+
+      glCanvas.addEventListener("webglcontextlost", event => {
+        event.preventDefault();
+        active = false;
+        bgRoot.classList.remove("has-webgl");
+      });
+      glCanvas.addEventListener("webglcontextrestored", () => {
+        if (initContext() && width && height) {
+          glW = 0;
+          glH = 0;
+          resize(width, height);
+        }
+      });
+
+      function resize(cssW, cssH) {
+        if (!active || !gl) return;
+        const maxDpr = cssW > 1800 ? 1.25 : 1.5;
+        const scale = Math.min(window.devicePixelRatio || 1, maxDpr);
+        const nextW = Math.max(1, Math.round(cssW * scale));
+        const nextH = Math.max(1, Math.round(cssH * scale));
+        if (nextW === glW && nextH === glH) return;
+        glW = nextW;
+        glH = nextH;
+        glCanvas.width = glW;
+        glCanvas.height = glH;
+        gl.viewport(0, 0, glW, glH);
+      }
+
+      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY) {
+        if (!active || !gl || !program || !uniforms || !glW || !glH) return;
+        gl.useProgram(program);
+        gl.uniform2f(uniforms.uRes, glW, glH);
+        gl.uniform1f(uniforms.uTime, t);
+        gl.uniform1f(uniforms.uMode, modeVal);
+        gl.uniform1f(uniforms.uEnergy, energyVal);
+        gl.uniform1f(uniforms.uWarp, warpVal);
+        gl.uniform1f(uniforms.uLight, lightVal);
+        gl.uniform2f(uniforms.uPointer, ptrX, ptrY);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+
+      return {
+        get active() {
+          return active;
+        },
+        resize,
+        render
+      };
+    })();
 
     const lightMq = matchMedia("(prefers-color-scheme: light)");
     const reduceMq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -5079,6 +5534,7 @@
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      glEngine.resize(width, height);
       if (reduceMq.matches && !workspace.hidden) {
         drawFrame(0);
       }
@@ -5091,8 +5547,9 @@
       const parX = px * 26;
       const parY = py * 20;
 
-      // 1. Multi-depth twinkling starfield
-      for (let i = 0; i < stars.length; i += 1) {
+      // 1. Multi-depth twinkling starfield (full in 2D fallback; crisp accent stars over WebGL)
+      const starStride = glEngine.active ? 2 : 1;
+      for (let i = 0; i < stars.length; i += starStride) {
         const s = stars[i];
         const sx = ((s.x * width + parX * s.z) % width + width) % width;
         const sy = ((s.y * height + parY * s.z) % height + height) % height;
@@ -5245,13 +5702,92 @@
         ctx.fill();
       }
 
-      // 3. Central subtle harmonic pulse rings
-      const cx = width * 0.5 + parX * 0.35;
-      const cy = height * 0.46 + parY * 0.35;
+      // 3. Precision 3D-Projected Sacred-Geometry Astrolabe & Orbiting Quantum Satellites
+      const cx = width * 0.5 + parX * 0.38;
+      const cy = height * 0.47 + parY * 0.35;
+      const astroR = Math.min(width, height) * 0.36;
+      const orbitTilt = 0.46;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.18 + px * 0.14);
+
+      // Outer calibrated celestial astrolabe ellipse with 60 fine azimuth ticks
+      ctx.strokeStyle = isLight ? "rgba(79,70,229,0.16)" : `rgba(129,140,248,${0.18 + energyBoost * 0.1})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, astroR, astroR * orbitTilt, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const tickSpin = elapsed * (0.045 + energyBoost * 0.06);
+      for (let i = 0; i < 60; i += 1) {
+        const a = (i / 60) * Math.PI * 2 + tickSpin;
+        const major = i % 5 === 0;
+        const rIn = astroR * (major ? 0.955 : 0.978);
+        const rOut = astroR * 1.01;
+        ctx.strokeStyle = major
+          ? isLight
+            ? "rgba(2,132,199,0.28)"
+            : "rgba(125,211,252,0.34)"
+          : isLight
+            ? "rgba(79,70,229,0.11)"
+            : "rgba(165,180,252,0.14)";
+        ctx.lineWidth = major ? 1.15 : 0.7;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn * orbitTilt);
+        ctx.lineTo(Math.cos(a) * rOut, Math.sin(a) * rOut * orbitTilt);
+        ctx.stroke();
+      }
+
+      // Inner counter-rotating dashed orbital ring + 3 glowing orbital satellites
+      ctx.save();
+      ctx.setLineDash([4, 9]);
+      ctx.strokeStyle = isLight ? "rgba(124,58,237,0.15)" : `rgba(192,132,252,${0.2 + energyBoost * 0.1})`;
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, astroR * 0.72, astroR * 0.72 * orbitTilt, 0.28, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      const satSpeed = 0.34 + energyBoost * 0.42;
+      for (let sIdx = 0; sIdx < 3; sIdx += 1) {
+        const isInner = sIdx === 1;
+        const radX = astroR * (isInner ? 0.72 : 1.0);
+        const radY = radX * orbitTilt;
+        const satAng = elapsed * satSpeed * (isInner ? -1.35 : 0.85) + sIdx * 2.15;
+        const sx = Math.cos(satAng) * radX;
+        const sy = Math.sin(satAng) * radY;
+
+        // Delicate luminous trailing arc behind each satellite
+        const trailSpan = isInner ? 0.32 : -0.26;
+        ctx.strokeStyle = isInner
+          ? isLight
+            ? "rgba(124,58,237,0.34)"
+            : "rgba(216,180,254,0.48)"
+          : isLight
+            ? "rgba(2,132,199,0.34)"
+            : "rgba(103,232,249,0.52)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, radX, radY, 0, Math.min(satAng, satAng + trailSpan), Math.max(satAng, satAng + trailSpan));
+        ctx.stroke();
+
+        const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, 8.5 + energyBoost * 3);
+        sg.addColorStop(0, isLight ? "rgba(14,165,233,0.92)" : "rgba(224,242,254,0.98)");
+        sg.addColorStop(0.45, isInner ? "rgba(168,85,247,0.42)" : "rgba(56,189,248,0.45)");
+        sg.addColorStop(1, "rgba(56,189,248,0)");
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 8.5 + energyBoost * 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Subtle harmonic pulse rings radiating softly from horizon core
       const ringBase = Math.min(width, height) * 0.26;
       for (let rIdx = 0; rIdx < 2; rIdx += 1) {
         const phase = (elapsed * (0.14 + energyBoost * 0.16) + rIdx * 0.5) % 1;
-        const rad = ringBase * (0.45 + phase * 1.15);
+        const rad = ringBase * (0.48 + phase * 1.15);
         const ringAlpha = Math.sin(phase * Math.PI) * (isLight ? 0.11 : 0.14 + energyBoost * 0.1);
         ctx.strokeStyle = isLight
           ? `rgba(79,70,229,${ringAlpha})`
@@ -5493,6 +6029,40 @@
             : `rgba(52,211,153,${sa})`;
         const sz = sp.size;
         ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+      }
+
+      // 4. Peripheral Tactical Harmonic Telemetry Micro-Spectrum (bottom-left & bottom-right corners)
+      if (width >= 540) {
+        const barCount = 12;
+        const barW = 3;
+        const barGap = 4;
+        const specW = barCount * (barW + barGap);
+        const baseY = height - 26;
+        for (const side of [-1, 1]) {
+          const startX = side < 0 ? 24 : width - 24 - specW;
+          for (let b = 0; b < barCount; b += 1) {
+            const wave =
+              0.24 +
+              0.76 *
+                Math.abs(
+                  Math.sin(elapsed * (2.1 + energyBoost * 2.8) + b * 0.58 + (side > 0 ? 1.7 : 0)) *
+                    Math.cos(elapsed * 0.85 + b * 0.31)
+                );
+            const h = 4 + wave * (14 + energyBoost * 10);
+            const bx = startX + b * (barW + barGap);
+            ctx.fillStyle =
+              b % 4 === 0
+                ? isLight
+                  ? "rgba(101,163,13,0.42)"
+                  : `rgba(217,241,108,${0.46 + energyBoost * 0.28})`
+                : isLight
+                  ? "rgba(13,148,136,0.34)"
+                  : `rgba(52,211,153,${0.36 + energyBoost * 0.26})`;
+            ctx.fillRect(bx, baseY - h, barW, h);
+          }
+          ctx.fillStyle = isLight ? "rgba(8,145,178,0.22)" : "rgba(34,211,238,0.24)";
+          ctx.fillRect(startX, baseY + 3, specW - barGap, 1);
+        }
       }
 
       ctx.restore();
@@ -5847,8 +6417,17 @@
         energyBoost = targetEnergy;
       }
 
-      ctx.clearRect(0, 0, width, height);
       const isLight = lightMq.matches;
+      let warpIntensity = 0;
+      if (transitionFx.active && transitionFx.duration > 0) {
+        const tp = Math.max(0, Math.min(1, transitionFx.t / transitionFx.duration));
+        warpIntensity = Math.sin(Math.min(1, tp / 0.72) * Math.PI) * (tp < 0.72 ? 1 : 0);
+      }
+      if (glEngine.active) {
+        glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py);
+      }
+
+      ctx.clearRect(0, 0, width, height);
       drawChatCosmos(1 - modeMix, isLight, dt);
       drawTaskCommand(modeMix, isLight, dt);
       drawTransitionFx(isLight, dt);
