@@ -86,6 +86,7 @@ export const MAX_ATTACHMENT_TEXT_CHARS = 40000;
 export const MAX_MESSAGES = 20;
 export const MAX_USER_MESSAGE_CHARS = 800;
 export const MAX_ASSISTANT_MESSAGE_CHARS = 32000;
+export const MAX_CUSTOM_INSTRUCTIONS_CHARS = 1000;
 const MAX_OUTPUT_TOKENS = 8192;
 const MAX_OUTPUT_TOKENS_BY_LEVEL = {
   low: 8192,
@@ -262,8 +263,50 @@ function buildGeminiAttachmentParts(attachments, totalState) {
 
 const SYSTEM_INSTRUCTIONS = {
   chat: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）直接重點回答，精簡清晰、唔好長篇大論；遇到唔確定嘅資料要坦白講。",
-  task: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）回答，直接回應問題；遇到唔確定嘅資料要坦白講。用分步驟方式協助用戶完成任務，先列出清楚步驟，再補充必要提示。"
+  task: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）回答，直接回應問題；遇到唔確定嘅資料要坦白講。用分步驟方式協助用戶完成任務，先用清晰的編號清單（1. 2. 3.）或清單項目（- [ ]）列出具體可執行步驟，再補充必要提示。"
 };
+
+function buildEffectiveSystemInstruction(mode, customInstructions = "") {
+  const base = SYSTEM_INSTRUCTIONS[mode] || SYSTEM_INSTRUCTIONS.chat;
+  const cleaned = typeof customInstructions === "string" ? customInstructions.trim() : "";
+  if (!cleaned) return base;
+  return `${base}\n\n[用戶個人偏好與背景指示 — 請在遵守基本原則下優先配合]\n${cleaned}`;
+}
+
+function extractGroundingSources(candidate, seenUrls = new Set()) {
+  const chunks = candidate?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks) || chunks.length === 0) return [];
+  const out = [];
+  for (const chunk of chunks) {
+    if (seenUrls.size >= 8) break;
+    const web = chunk?.web;
+    const rawUrl = typeof web?.uri === "string" ? web.uri.trim().slice(0, 512) : "";
+    if (!/^https?:\/\//i.test(rawUrl)) continue;
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+    const cleanUrl = parsed.toString();
+    if (seenUrls.has(cleanUrl)) continue;
+    seenUrls.add(cleanUrl);
+    const title = String(web?.title || parsed.hostname || "Web Source")
+      .replace(/[\r\n\t\x00-\x1f\x7f]/g, " ")
+      .trim()
+      .slice(0, 120);
+    out.push({ title: title || parsed.hostname, url: cleanUrl });
+  }
+  return out;
+}
+
+function isSearchToolUnsupportedError(status, upstreamError) {
+  if (status !== 400) return false;
+  const msg = String(upstreamError?.message || "");
+  if (/api key|location is not supported/i.test(msg)) return false;
+  return /google_search|search|grounding|tool/i.test(msg);
+}
 
 function getModelTargetsForRequest(thinkingEffort) {
   return EFFORT_MODEL_CHAINS[thinkingEffort] || EFFORT_MODEL_CHAINS.low;
@@ -446,28 +489,50 @@ async function requestCompleteReply(
   thinkingEffort = "low",
   hasAttachments = false,
   thinkingLevel = "low",
-  connectTimeoutOverrideMs = null
+  connectTimeoutOverrideMs = null,
+  { webSearch = false } = {}
 ) {
   let contents = originalContents;
   let reply = "";
   let lastResult = null;
+  let useSearchTools = Boolean(webSearch);
+  const collectedSources = [];
+  const seenSourceUrls = new Set();
   const { buffered: effortBufferedMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
   const bufferedTimeoutMs = connectTimeoutOverrideMs
     ? connectTimeoutOverrideMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0) + 5000
     : effortBufferedMs;
 
-  for (let continuation = 0; continuation <= MAX_CONTINUATIONS; continuation += 1) {
-    const payload = JSON.stringify({
+  const makePayload = (turnContents, withTools) =>
+    JSON.stringify({
       systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents,
-      generationConfig: buildGenerationConfig(model, thinkingLevel)
+      contents: turnContents,
+      generationConfig: buildGenerationConfig(model, thinkingLevel),
+      ...(withTools ? { tools: [{ google_search: {} }] } : {})
     });
 
-    const result = await requestModel(model, payload, apiKey, fetchImpl, deadlineAt, bufferedTimeoutMs);
+  for (let continuation = 0; continuation <= MAX_CONTINUATIONS; continuation += 1) {
+    let result = await requestModel(
+      model,
+      makePayload(contents, useSearchTools && continuation === 0),
+      apiKey,
+      fetchImpl,
+      deadlineAt,
+      bufferedTimeoutMs
+    );
+    if (
+      useSearchTools &&
+      continuation === 0 &&
+      !result?.response?.ok &&
+      isSearchToolUnsupportedError(result?.response?.status, result?.upstreamError)
+    ) {
+      useSearchTools = false;
+      result = await requestModel(model, makePayload(contents, false), apiKey, fetchImpl, deadlineAt, bufferedTimeoutMs);
+    }
     lastResult = result;
     if (!result?.response?.ok) {
       if (reply.trim()) {
-        return { ...result, completeReply: reply.trim(), truncated: true };
+        return { ...result, completeReply: reply.trim(), sources: collectedSources, truncated: true };
       }
       return result;
     }
@@ -480,19 +545,22 @@ async function requestCompleteReply(
       return { ...result, contentFiltered: true };
     }
 
+    const foundSources = extractGroundingSources(candidate, seenSourceUrls);
+    if (foundSources.length > 0) collectedSources.push(...foundSources);
+
     const visibleParts = getVisibleCandidateParts(candidate);
     const chunk = visibleParts.map(part => part.text).join("");
     reply += chunk;
 
     if (finishReason !== "MAX_TOKENS") {
       return reply.trim()
-        ? { ...result, completeReply: reply.trim() }
+        ? { ...result, completeReply: reply.trim(), sources: collectedSources }
         : { ...result, emptyReply: true };
     }
 
     if (!chunk.trim() || continuation === MAX_CONTINUATIONS || !visibleParts.length) {
       return reply.trim()
-        ? { ...result, completeReply: reply.trim(), truncated: true }
+        ? { ...result, completeReply: reply.trim(), sources: collectedSources, truncated: true }
         : { ...result, incompleteReply: true };
     }
 
@@ -511,7 +579,7 @@ async function requestCompleteReply(
   }
 
   return reply.trim()
-    ? { ...lastResult, completeReply: reply.trim(), truncated: true }
+    ? { ...lastResult, completeReply: reply.trim(), sources: collectedSources, truncated: true }
     : { ...lastResult, incompleteReply: true };
 }
 
@@ -527,13 +595,17 @@ async function openGeminiSseStream(
   thinkingLevel = "low",
   externalSignal = null,
   connectTimeoutOverrideMs = null,
-  { allowRetry = true, precomputedTimeout = false, retryOnGeoFlake = false, retryDelaysOverride = null } = {}
+  { allowRetry = true, precomputedTimeout = false, retryOnGeoFlake = false, retryDelaysOverride = null, webSearch = false } = {}
 ) {
-  const payload = JSON.stringify({
-    systemInstruction: { parts: [{ text: systemInstruction }] },
-    contents,
-    generationConfig: buildGenerationConfig(model, thinkingLevel)
-  });
+  let useSearchTools = Boolean(webSearch);
+  const buildPayload = withTools =>
+    JSON.stringify({
+      systemInstruction: { parts: [{ text: systemInstruction }] },
+      contents,
+      generationConfig: buildGenerationConfig(model, thinkingLevel),
+      ...(withTools ? { tools: [{ google_search: {} }] } : {})
+    });
+  let payload = buildPayload(useSearchTools);
   const { connect: effortConnectMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
   const firstTokenTimeoutMs = connectTimeoutOverrideMs
     ? precomputedTimeout
@@ -548,6 +620,7 @@ async function openGeminiSseStream(
     : [];
   let retryIndex = 0;
   let geoFlakeRetried = false;
+  let searchToolFallbackDone = false;
   let lastFailure = null;
   while (true) {
     if (externalSignal?.aborted) {
@@ -616,6 +689,12 @@ async function openGeminiSseStream(
         externalSignal?.removeEventListener?.("abort", onExternalAbort);
       }
       lastFailure = { ok: false, model, response, upstreamError };
+      if (useSearchTools && !searchToolFallbackDone && isSearchToolUnsupportedError(response.status, upstreamError)) {
+        useSearchTools = false;
+        searchToolFallbackDone = true;
+        payload = buildPayload(false);
+        continue;
+      }
       const isGeoFlake =
         retryOnGeoFlake &&
         !geoFlakeRetried &&
@@ -709,9 +788,10 @@ async function* iterateGeminiSseEvents(body, controller, deadlineAt, firstChunkT
       }
       const visibleParts = getVisibleCandidateParts(candidate);
       const text = visibleParts.map(part => part.text).join("");
+      const sources = extractGroundingSources(candidate, new Set());
       if (text) gotVisibleChunk = true;
-      if (text || finishReason) {
-        out.push({ text, finishReason });
+      if (text || finishReason || sources.length > 0) {
+        out.push({ text, finishReason, sources });
       }
     }
     return out;
@@ -809,12 +889,13 @@ async function handleStreamingChat(
   geminiMessages,
   fetchImpl,
   deadlineAt,
-  hasAttachments = false
+  hasAttachments = false,
+  { webSearch = false, customInstructions = "" } = {}
 ) {
   const startedAt = Date.now();
   const encoder = new TextEncoder();
   const targetsToTry = getModelTargetsForRequest(thinkingEffort);
-  const systemInstruction = SYSTEM_INSTRUCTIONS[mode];
+  const systemInstruction = buildEffectiveSystemInstruction(mode, customInstructions);
   const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
 
   const streamAbort = new AbortController();
@@ -902,7 +983,8 @@ async function handleStreamingChat(
                 allowRetry: isLastTarget,
                 retryDelaysOverride: isRescuePass ? STREAM_RESCUE_FINAL_RETRY_DELAYS_MS : null,
                 precomputedTimeout: true,
-                retryOnGeoFlake: sawReachableUpstream
+                retryOnGeoFlake: sawReachableUpstream,
+                webSearch
               }
             );
 
@@ -997,8 +1079,21 @@ async function handleStreamingChat(
                   latencyMs: Date.now() - startedAt
                 })
               );
+              const bufferedSources = extractGroundingSources(candidate, new Set());
               safeEnqueue(encodeSseEvent(encoder, { type: "delta", text }));
-              safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated: false }));
+              if (bufferedSources.length > 0) {
+                safeEnqueue(encodeSseEvent(encoder, { type: "sources", sources: bufferedSources }));
+              }
+              safeEnqueue(
+                encodeSseEvent(encoder, {
+                  type: "done",
+                  model,
+                  thinkingEffort,
+                  thinkingLevel,
+                  truncated: false,
+                  ...(bufferedSources.length > 0 ? { sources: bufferedSources } : {})
+                })
+              );
               safeClose();
               return "handled";
             }
@@ -1015,6 +1110,18 @@ async function handleStreamingChat(
             let firstStreamError = null;
             let firstUpstreamError = null;
             let streamFinishedEarly = false;
+            const collectedSources = [];
+            const seenSourceUrls = new Set();
+            const collectSources = list => {
+              if (!Array.isArray(list) || !list.length) return;
+              for (const src of list) {
+                if (seenSourceUrls.size >= 8) break;
+                if (src?.url && !seenSourceUrls.has(src.url)) {
+                  seenSourceUrls.add(src.url);
+                  collectedSources.push(src);
+                }
+              }
+            };
 
             try {
               while (!cancelled) {
@@ -1032,6 +1139,7 @@ async function handleStreamingChat(
                   firstFiltered = true;
                   break;
                 }
+                if (ev.sources?.length) collectSources(ev.sources);
                 if (ev.finishReason) firstFinishReason = ev.finishReason;
                 if (ev.text) {
                   firstText = ev.text;
@@ -1147,6 +1255,7 @@ async function handleStreamingChat(
                     truncated = true;
                     break;
                   }
+                  if (ev.sources?.length) collectSources(ev.sources);
                   if (ev.finishReason) finishReason = ev.finishReason;
                   if (ev.text) {
                     fullReply += ev.text;
@@ -1268,7 +1377,19 @@ async function handleStreamingChat(
                     latencyMs: Date.now() - startedAt
                   })
                 );
-                safeEnqueue(encodeSseEvent(encoder, { type: "done", model, thinkingEffort, thinkingLevel, truncated }));
+                if (collectedSources.length > 0) {
+                  safeEnqueue(encodeSseEvent(encoder, { type: "sources", sources: collectedSources }));
+                }
+                safeEnqueue(
+                  encodeSseEvent(encoder, {
+                    type: "done",
+                    model,
+                    thinkingEffort,
+                    thinkingLevel,
+                    truncated,
+                    ...(collectedSources.length > 0 ? { sources: collectedSources } : {})
+                  })
+                );
                 safeClose();
               }
             } catch (error) {
@@ -1496,6 +1617,23 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     thinkingEffort = "high";
   }
 
+  const webSearch = body.webSearch === true;
+  let customInstructions = "";
+  if (body.customInstructions !== undefined && body.customInstructions !== null && body.customInstructions !== "") {
+    if (typeof body.customInstructions !== "string") {
+      return failResponse("invalid_custom_instructions", "個人化指示格式無效。", 400);
+    }
+    const trimmedInstructions = body.customInstructions.replace(/\x00/g, "").trim();
+    if ([...trimmedInstructions].length > MAX_CUSTOM_INSTRUCTIONS_CHARS) {
+      return failResponse(
+        "invalid_custom_instructions",
+        `個人化指示唔可以超過 ${MAX_CUSTOM_INSTRUCTIONS_CHARS} 個字。`,
+        400
+      );
+    }
+    customInstructions = trimmedInstructions;
+  }
+
   const wantsStream =
     body.stream === true || (request.headers.get("Accept") || "").toLowerCase().includes("text/event-stream");
 
@@ -1532,17 +1670,19 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       geminiMessages,
       fetchImpl,
       deadlineAt,
-      hasAttachments
+      hasAttachments,
+      { webSearch, customInstructions }
     );
   }
 
+  const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions);
   let lastFailure = null;
   let sawRateLimit = false;
 
   for (const { model, thinkingLevel, connectTimeoutMs } of getModelTargetsForRequest(thinkingEffort)) {
     const result = await requestCompleteReply(
       model,
-      SYSTEM_INSTRUCTIONS[body.mode],
+      effectiveSystemInstruction,
       geminiMessages,
       env.GEMINI_API_KEY,
       fetchImpl,
@@ -1550,7 +1690,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       thinkingEffort,
       hasAttachments,
       thinkingLevel,
-      connectTimeoutMs || null
+      connectTimeoutMs || null,
+      { webSearch }
     );
 
     if (result?.completeReply) {
@@ -1562,6 +1703,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
           model: result.model,
           thinkingEffort,
           thinkingLevel,
+          webSearch: webSearch || undefined,
           colo: request.cf?.colo || null,
           latencyMs: Date.now() - startedAt
         })
@@ -1572,6 +1714,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
         model: result.model,
         thinkingEffort,
         thinkingLevel,
+        ...(result.sources?.length ? { sources: result.sources } : {}),
         ...(result.truncated ? { truncated: true } : {})
       });
     }

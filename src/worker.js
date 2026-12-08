@@ -6,6 +6,8 @@ import { renderAdminPage } from "./pages.js";
 
 // Replaced automatically by scripts/build.mjs when producing dist/quick-edit-worker.js
 const EMBEDDED_APP_JS = null;
+const EMBEDDED_MANIFEST_JSON = null;
+const EMBEDDED_SW_JS = null;
 
 function withSecurityHeaders(response, { isHtml = false } = {}) {
   const headers = new Headers(response.headers);
@@ -153,6 +155,49 @@ async function serveAppClientJs(request, env) {
   return failResponse("not_found", "找不到前端應用程式檔案。", 404);
 }
 
+async function servePwaAsset(request, env, kind) {
+  const isHead = request.method === "HEAD";
+  const isManifest = kind === "manifest";
+  const embedded = isManifest ? EMBEDDED_MANIFEST_JSON : EMBEDDED_SW_JS;
+  const contentType = isManifest
+    ? "application/manifest+json; charset=utf-8"
+    : "application/javascript; charset=utf-8";
+  const extraHeaders = isManifest
+    ? { "Cache-Control": "public, max-age=3600" }
+    : { "Cache-Control": "no-cache", "Service-Worker-Allowed": "/" };
+
+  if (typeof embedded === "string" && embedded.length > 0) {
+    return new Response(isHead ? null : embedded, {
+      status: 200,
+      headers: {
+        ...SECURITY_HEADERS,
+        "Content-Type": contentType,
+        ...extraHeaders
+      }
+    });
+  }
+
+  if (env?.ASSETS) {
+    const assetPath = isManifest ? "/manifest.webmanifest" : "/sw.js";
+    const assetUrl = new URL(assetPath, request.url);
+    const asset = await env.ASSETS.fetch(new Request(assetUrl, { method: "GET" }));
+    if (asset.ok) {
+      const headers = new Headers(asset.headers);
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+      headers.set("Content-Type", contentType);
+      for (const [k, v] of Object.entries(extraHeaders)) headers.set(k, v);
+      if (isHead) {
+        asset.body?.cancel?.().catch(() => {});
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(asset.body, { status: 200, headers });
+    }
+    asset.body?.cancel?.().catch(() => {});
+  }
+
+  return failResponse("not_found", "找不到請求的資源。", 404);
+}
+
 async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {}) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return failResponse("method_not_allowed", "只接受 GET 或 HEAD 請求。", 405, { Allow: "GET, HEAD" });
@@ -215,12 +260,18 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
         : page;
     }
 
-    // 2. Unified frontend JS endpoint (compatible with both /app.js and legacy /api/chatdog-cloud.js)
+    // 2. Unified frontend JS & PWA endpoints (compatible with /app.js, legacy /api/chatdog-cloud.js, /manifest.webmanifest & /sw.js)
     if (
       (pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") &&
       (request.method === "GET" || request.method === "HEAD")
     ) {
       return serveAppClientJs(request, env);
+    }
+    if (pathname === "/manifest.webmanifest" && (request.method === "GET" || request.method === "HEAD")) {
+      return servePwaAsset(request, env, "manifest");
+    }
+    if (pathname === "/sw.js" && (request.method === "GET" || request.method === "HEAD")) {
+      return servePwaAsset(request, env, "sw");
     }
 
     // 3. Backwards-compatible /api/app/* route (also ensures Quick Edit works out of the box)
@@ -229,7 +280,7 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
         return redirectWithSecurityHeaders(new URL("/api/app/", request.url), 301);
       }
       const subPath = pathname.slice("/api/app".length) || "/";
-      const isHtmlRoute = subPath === "/" || subPath === "/index.html" || !/\.[a-z0-9]{1,8}$/i.test(subPath);
+      const isHtmlRoute = subPath === "/" || subPath === "/index.html" || !/\.[a-z0-9]{1,12}$/i.test(subPath);
       return serveHtmlAsset(request, env, subPath, {
         baseHref: isHtmlRoute ? "/api/app/" : null
       });
@@ -260,7 +311,7 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
 
     // 7. Root HTML / SPA / Static Assets
     if (request.method === "GET" || request.method === "HEAD") {
-      if (pathname === "/" || pathname === "/index.html" || !/\.[a-z0-9]{1,8}$/i.test(pathname)) {
+      if (pathname === "/" || pathname === "/index.html" || !/\.[a-z0-9]{1,12}$/i.test(pathname)) {
         return serveHtmlAsset(request, env, "/");
       }
     }

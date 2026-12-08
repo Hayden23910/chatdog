@@ -19,6 +19,9 @@ const SCHEMA_SQL = fs
   .join("\n\n");
 const PUBLIC_INDEX_HTML = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
 const PUBLIC_APP_JS = fs.readFileSync(path.join(ROOT, "public", "app.js"), "utf8");
+const PUBLIC_MANIFEST = fs.readFileSync(path.join(ROOT, "public", "manifest.webmanifest"), "utf8");
+const PUBLIC_SW_JS = fs.readFileSync(path.join(ROOT, "public", "sw.js"), "utf8");
+const WORKSPACE_CSS = fs.readFileSync(path.join(ROOT, "src", "client", "workspace.css"), "utf8").trim();
 
 class SqliteD1Adapter {
   constructor() {
@@ -94,6 +97,18 @@ function createMockAssets({ legacyHtml = false } = {}) {
       }
       if (pathname === "/app.js" && !legacyHtml) {
         return new Response(PUBLIC_APP_JS, {
+          status: 200,
+          headers: { "Content-Type": "application/javascript; charset=utf-8" }
+        });
+      }
+      if (pathname === "/manifest.webmanifest") {
+        return new Response(PUBLIC_MANIFEST, {
+          status: 200,
+          headers: { "Content-Type": "application/manifest+json; charset=utf-8" }
+        });
+      }
+      if (pathname === "/sw.js") {
+        return new Response(PUBLIC_SW_JS, {
           status: 200,
           headers: { "Content-Type": "application/javascript; charset=utf-8" }
         });
@@ -2823,6 +2838,231 @@ test("Task mode is strictly locked to DOG Ultra (high/xhigh) on both backend and
   assert.ok(PUBLIC_APP_JS.includes("effortTaskLocked"));
   assert.ok(PUBLIC_APP_JS.includes("drawTransitionFx"));
   assert.ok(PUBLIC_APP_JS.includes("triggerModeTransition"));
+});
+
+test("v2.1.0 Backend: conversation rename PATCH, Google Search Grounding (SSE/JSON/fallback), custom instructions & source persistence", async () => {
+  const env = makeEnv();
+  const regA = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "V21Owner", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regA.status, 201);
+  const cookieA = extractCookie(regA);
+
+  const regB = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "V21Other", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regB.status, 201);
+  const cookieB = extractCookie(regB);
+
+  // 1) Save conversation with grounding sources (unsafe javascript: URI must be stripped!)
+  const saveRes = await handleFetch(
+    makeReq("/api/conversations", {
+      method: "POST",
+      cookie: cookieA,
+      body: {
+        id: "conv-v21-01",
+        mode: "chat",
+        title: "Initial Title",
+        messages: [
+          { role: "user", content: "What is Cloudflare Workers?" },
+          {
+            role: "assistant",
+            content: "Cloudflare Workers runs JS at the edge.",
+            sources: [
+              { title: "CF Docs", url: "https://developers.cloudflare.com/workers/" },
+              { title: "Bad XSS", url: "javascript:alert(1)" }
+            ]
+          }
+        ]
+      }
+    }),
+    env
+  );
+  assert.equal(saveRes.status, 200);
+
+  // Verify sources sanitized on read
+  const listRes = await handleFetch(makeReq("/api/conversations?mode=chat", { cookie: cookieA }), env);
+  const listJson = await listRes.json();
+  assert.equal(listJson.conversations.length, 1);
+  assert.deepEqual(listJson.conversations[0].messages[1].sources, [
+    { title: "CF Docs", url: "https://developers.cloudflare.com/workers/" }
+  ]);
+
+  // 2) PATCH /api/conversations/:id rename, validation & cross-user isolation
+  const badTitle = await handleFetch(
+    makeReq("/api/conversations/conv-v21-01", { method: "PATCH", cookie: cookieA, body: { title: "   " } }),
+    env
+  );
+  assert.equal(badTitle.status, 400);
+  assert.equal((await badTitle.json()).error.code, "invalid_conversation_title");
+
+  const crossUserPatch = await handleFetch(
+    makeReq("/api/conversations/conv-v21-01", { method: "PATCH", cookie: cookieB, body: { title: "Hijacked" } }),
+    env
+  );
+  assert.equal(crossUserPatch.status, 404);
+
+  const okPatch = await handleFetch(
+    makeReq("/api/conversations/conv-v21-01", { method: "PATCH", cookie: cookieA, body: { title: "Renamed Cloud Thread" } }),
+    env
+  );
+  assert.equal(okPatch.status, 200);
+  const patchData = await okPatch.json();
+  assert.equal(patchData.title, "Renamed Cloud Thread");
+
+  // 3) /api/chat with webSearch: true + customInstructions in SSE streaming mode
+  let seenBody = null;
+  const sseRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie: cookieA,
+      body: {
+        mode: "chat",
+        stream: true,
+        webSearch: true,
+        customInstructions: "Always answer in concise bullet points.",
+        messages: [{ role: "user", content: "Latest Workers news?" }]
+      }
+    }),
+    env,
+    async (_url, init) => {
+      seenBody = JSON.parse(init.body);
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({
+        start(ctrl) {
+          ctrl.enqueue(
+            enc.encode(
+              `data: ${JSON.stringify({
+                candidates: [
+                  {
+                    finishReason: "STOP",
+                    content: { parts: [{ text: "Workers v2026 live!" }] },
+                    groundingMetadata: {
+                      groundingChunks: [
+                        { web: { uri: "https://developers.cloudflare.com/workers/", title: "Workers Docs" } },
+                        { web: { uri: "javascript:alert(2)", title: "Evil" } }
+                      ]
+                    }
+                  }
+                ]
+              })}\n\n`
+            )
+          );
+          ctrl.close();
+        }
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+    }
+  );
+  assert.equal(sseRes.status, 200);
+  const sseText = await sseRes.text();
+  assert.deepEqual(seenBody.tools, [{ google_search: {} }]);
+  assert.ok(seenBody.systemInstruction.parts[0].text.includes("Always answer in concise bullet points."));
+  assert.ok(sseText.includes('"type":"sources"'));
+  assert.ok(sseText.includes("https://developers.cloudflare.com/workers/"));
+  assert.equal(sseText.includes("javascript:alert"), false);
+
+  // 4) Graceful auto-retry without tools if upstream returns 400 rejecting google_search tool
+  const toolAttempts = [];
+  const fallbackRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie: cookieA,
+      body: {
+        mode: "chat",
+        stream: false,
+        webSearch: true,
+        messages: [{ role: "user", content: "Test search fallback" }]
+      }
+    }),
+    env,
+    async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      toolAttempts.push(Boolean(parsed.tools));
+      if (parsed.tools) {
+        return new Response(
+          JSON.stringify({ error: { code: 400, status: "INVALID_ARGUMENT", message: "google_search tool is not supported on this tier" } }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "Fallback without search ok!" }] } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(fallbackRes.status, 200);
+  assert.deepEqual(toolAttempts, [true, false]);
+  assert.equal((await fallbackRes.json()).reply, "Fallback without search ok!");
+
+  // 5) Overlong customInstructions rejected with 400 invalid_custom_instructions
+  const badInstrRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie: cookieA,
+      body: {
+        mode: "chat",
+        customInstructions: "x".repeat(1001),
+        messages: [{ role: "user", content: "hi" }]
+      }
+    }),
+    env
+  );
+  assert.equal(badInstrRes.status, 400);
+  assert.equal((await badInstrRes.json()).error.code, "invalid_custom_instructions");
+});
+
+test("v2.1.0 Architecture & Frontend: PWA manifest/SW, single-source CSS parity, Tier 1-3 UI & minor bug fixes", async () => {
+  const env = makeEnv();
+
+  // 1) PWA manifest & Service Worker served cleanly on both modular Worker & Quick Edit bundle
+  for (const fetcher of [req => handleFetch(req, env), req => quickEditWorker.fetch(req, env)]) {
+    const manifestRes = await fetcher(new Request(ORIGIN + "/manifest.webmanifest", { method: "GET" }));
+    assert.equal(manifestRes.status, 200);
+    assert.match(manifestRes.headers.get("Content-Type") || "", /application\/manifest\+json/);
+    const manifestJson = await manifestRes.json();
+    assert.equal(manifestJson.short_name, "ChatDOG");
+    assert.equal(manifestJson.display, "standalone");
+
+    const swRes = await fetcher(new Request(ORIGIN + "/sw.js", { method: "GET" }));
+    assert.equal(swRes.status, 200);
+    assert.match(swRes.headers.get("Content-Type") || "", /javascript/);
+    assert.equal(swRes.headers.get("Service-Worker-Allowed"), "/");
+    assert.ok((await swRes.text()).includes("chatdog-static-v2.1.0"));
+  }
+
+  // 2) CSP permits PWA manifest & service worker explicitly
+  const homeRes = await handleFetch(makeReq("/"), env);
+  const csp = homeRes.headers.get("Content-Security-Policy") || "";
+  assert.match(csp, /manifest-src 'self'/);
+  assert.match(csp, /worker-src 'self'/);
+
+  // 3) Single-source CSS parity between src/client/workspace.css, public/index.html, and public/app.js
+  const htmlCssMatch = PUBLIC_INDEX_HTML.match(/\/\* CHATDOG_V2_UI_CSS_START \*\/\n([\s\S]*?)\n\/\* CHATDOG_V2_UI_CSS_END \*\//);
+  assert.ok(htmlCssMatch, "Expected CHATDOG_V2_UI_CSS markers in public/index.html");
+  assert.equal(htmlCssMatch[1].trim(), WORKSPACE_CSS);
+  assert.ok(PUBLIC_APP_JS.includes(JSON.stringify(WORKSPACE_CSS)));
+
+  // 4) Tier 1-3 & minor bug fix markers in built frontend artifacts
+  assert.ok(PUBLIC_INDEX_HTML.includes('rel="manifest" href="/manifest.webmanifest"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-websearch-btn"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-settings-btn"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-export-btn"'));
+  assert.ok(PUBLIC_APP_JS.includes("renderHighlightedCode"));
+  assert.ok(PUBLIC_APP_JS.includes("renderMathNode"));
+  assert.ok(PUBLIC_APP_JS.includes("enhanceTaskChecklistBoard"));
+  assert.ok(PUBLIC_APP_JS.includes("renderSourcesBar"));
+  assert.ok(PUBLIC_APP_JS.includes("toggleTtsSpeak"));
+  assert.ok(PUBLIC_APP_JS.includes("exportActiveConversation"));
+  assert.ok(PUBLIC_APP_JS.includes("restoreDeletedConversation"));
+  assert.ok(PUBLIC_APP_JS.includes("saveRenamedConversation"));
+  assert.ok(PUBLIC_APP_JS.includes("togglePinConversation"));
+  assert.ok(PUBLIC_APP_JS.includes("account-settings-dialog"));
+  assert.ok(PUBLIC_APP_JS.includes("forgotBtn.hidden = creating"));
+  assert.ok(PUBLIC_APP_JS.includes('t("confirmPasswordPlaceholder")'));
+  assert.ok(PUBLIC_APP_JS.includes("formatLandingDemoReply"));
 });
 
 

@@ -1,0 +1,1203 @@
+  // =========================================================================
+  // 12. Chat Request Packing & Sending
+  // =========================================================================
+  function buildChatPayloadMessages(promptText, mode, baseMessages = null, latestAttachments = [], effort = "low") {
+    const latestTurn = { role: "user", content: promptText };
+    if (Array.isArray(latestAttachments) && latestAttachments.length > 0) {
+      latestTurn.attachments = toApiAttachmentPayload(latestAttachments);
+    }
+    const packed = [latestTurn];
+    const encoder = new TextEncoder();
+    const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();
+    const maxContextMessages = effort === "high" ? MAX_CONTEXT_MESSAGES : effort === "medium" ? 16 : 12;
+    const maxPayloadBytes = effort === "high" ? 48 * 1024 : effort === "medium" ? 36 * 1024 : 28 * 1024;
+    const OLD_ASSISTANT_TRIM_CHARS = 2000;
+    let pairsAdded = 0;
+
+    // Walk backward in complete valid user+assistant pairs so history ALWAYS starts on a "user" turn.
+    // Keep the most recent 2 turns verbatim and compact older verbose replies to speed up model prefill.
+    for (let i = history.length - 1; i >= 1; i -= 1) {
+      if (packed.length + 2 > maxContextMessages) break;
+      const assistantMsg = history[i];
+      const userMsg = history[i - 1];
+      if (assistantMsg?.role === "assistant" && userMsg?.role === "user") {
+        let userText = typeof userMsg.content === "string" ? userMsg.content.trim() : "";
+        if (!userText && Array.isArray(userMsg.attachments) && userMsg.attachments.length > 0) {
+          userText = userMsg.attachments.map(a => `[${a?.name || "attachment"}]`).join(" ");
+        }
+        let assistantText = typeof assistantMsg.content === "string" ? assistantMsg.content.trim() : "";
+        if (!userText || !assistantText || [...userText].length > MAX_USER_CHARS || [...assistantText].length > 32000) {
+          break;
+        }
+        if (pairsAdded >= 2 && assistantText.length > OLD_ASSISTANT_TRIM_CHARS) {
+          assistantText = `${[...assistantText].slice(0, OLD_ASSISTANT_TRIM_CHARS).join("")}…`;
+        }
+        const candidateTextOnly = [
+          { role: "user", content: userText },
+          { role: "assistant", content: assistantText },
+          ...packed.map((m, idx) => (idx === packed.length - 1 ? { role: m.role, content: m.content } : m))
+        ];
+        const size = encoder.encode(JSON.stringify({ mode, messages: candidateTextOnly })).byteLength;
+        if (size > maxPayloadBytes) break;
+        packed.unshift({ role: "user", content: userText }, { role: "assistant", content: assistantText });
+        pairsAdded += 1;
+        i -= 1;
+      }
+    }
+    return packed;
+  }
+
+  function resizePrompt() {
+    if (!promptInput) return;
+    promptInput.style.height = "auto";
+    promptInput.style.height = Math.min(promptInput.scrollHeight, 150) + "px";
+  }
+
+  function renderStreamingReplyNode(text) {
+    const body = renderMarkdownReply(text, { isStreaming: true });
+    const cursor = document.createElement("span");
+    cursor.className = "account-stream-cursor";
+    cursor.setAttribute("aria-hidden", "true");
+    const lastEl = body.lastElementChild;
+    if (lastEl && ["P", "H3", "BLOCKQUOTE"].includes(lastEl.tagName)) {
+      lastEl.append(cursor);
+    } else if (lastEl && lastEl.classList?.contains("account-code-block")) {
+      const codeTarget = q("code", lastEl);
+      if (codeTarget) codeTarget.append(cursor);
+      else body.append(cursor);
+    } else if (lastEl && lastEl.tagName === "PRE" && lastEl.firstElementChild) {
+      lastEl.firstElementChild.append(cursor);
+    } else if (lastEl && ["UL", "OL"].includes(lastEl.tagName) && lastEl.lastElementChild) {
+      lastEl.lastElementChild.append(cursor);
+    } else {
+      body.append(cursor);
+    }
+    return body;
+  }
+
+  async function sendChatStream(payload, signal, onDelta) {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      credentials: "same-origin",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream, application/json"
+      },
+      body: JSON.stringify({ ...payload, stream: true })
+    });
+
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const code = data?.error?.code || "request_failed";
+      const err = new Error(mapServerError(code, data?.error?.message));
+      err.code = code;
+      err.status = response.status;
+      if ((response.status === 401 || code === "not_signed_in") && currentUser) {
+        handleSessionExpired();
+      }
+      throw err;
+    }
+
+    if (contentType.includes("application/json") || !response.body) {
+      const data = await response.json().catch(() => ({}));
+      return {
+        reply: data?.reply || "",
+        model: data?.model || null,
+        truncated: Boolean(data?.truncated),
+        sources: Array.isArray(data?.sources) ? data.sources : []
+      };
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let fullReply = "";
+    let model = null;
+    let truncated = false;
+    let sources = [];
+
+    const processFrames = flush => {
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = flush ? "" : blocks.pop() || "";
+      for (const block of blocks) {
+        const dataLines = [];
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+        }
+        if (!dataLines.length) continue;
+        let ev;
+        try {
+          ev = JSON.parse(dataLines.join("\n"));
+        } catch {
+          continue;
+        }
+        if (ev?.type === "delta" && typeof ev.text === "string" && ev.text) {
+          fullReply += ev.text;
+          onDelta(fullReply);
+        } else if (ev?.type === "sources" && Array.isArray(ev.sources)) {
+          sources = ev.sources;
+        } else if (ev?.type === "done") {
+          if (ev.model) model = ev.model;
+          if (ev.truncated) truncated = true;
+          if (Array.isArray(ev.sources) && ev.sources.length) sources = ev.sources;
+        } else if (ev?.type === "error") {
+          if (!fullReply.trim()) {
+            const code = ev.code || "upstream_error";
+            const err = new Error(mapServerError(code, ev.message));
+            err.code = code;
+            throw err;
+          }
+          truncated = true;
+        }
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          buffer += decoder.decode(value, { stream: true });
+          processFrames(false);
+        }
+      }
+      buffer += decoder.decode();
+      processFrames(true);
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+
+    return { reply: fullReply, model, truncated, sources };
+  }
+
+  async function sendChatMessage(rawText, isRetry = false, retryAttachments = null, opts = {}) {
+    if (isSending || isTranscribing || isRequestingMic || isSettlingRecorder || !currentUser || !promptInput) return;
+    if (isLiveDictating || isAiRecording) {
+      const wasAiRecording = isAiRecording;
+      stopAllVoice({ cancel: false });
+      if (wasAiRecording) return;
+    }
+    stopActiveTts();
+    editingUserMsgIndex = null;
+    const text = String(rawText || "").trim();
+    const hasOverrideMessages = Array.isArray(opts?.baseMessagesOverride);
+    const turnAttachments = isRetry
+      ? Array.isArray(retryAttachments)
+        ? retryAttachments.slice()
+        : []
+      : hasOverrideMessages
+        ? []
+        : pendingAttachments.slice();
+    if (!text && turnAttachments.length === 0) return;
+    if ([...text].length > MAX_USER_CHARS) {
+      if (chatStatus) chatStatus.textContent = t("errPromptTooLong");
+      return;
+    }
+
+    const storedAttachments = toStoredAttachmentMeta(turnAttachments);
+    const requestMode = chatMode;
+    const requestEffort = getEffectiveEffort(requestMode);
+    const isNewConv = !activeConversation;
+    const baseConversation = activeConversation
+      ? {
+          ...activeConversation,
+          messages: hasOverrideMessages
+            ? opts.baseMessagesOverride.slice()
+            : Array.isArray(activeConversation.messages)
+              ? activeConversation.messages.slice()
+              : []
+        }
+      : null;
+    if (baseConversation && hasOverrideMessages && activeConversation) {
+      activeConversation = {
+        ...activeConversation,
+        messages: baseConversation.messages.slice()
+      };
+    }
+    if (baseConversation && deletingIds.has(String(baseConversation.id))) return;
+    const targetConvId = baseConversation?.id || crypto.randomUUID();
+    const pendingKey = getPendingKey(requestMode, targetConvId, isNewConv);
+
+    const controller = new AbortController();
+    const sendJob = {
+      controller,
+      saving: false,
+      userStopped: false,
+      mode: requestMode,
+      effort: requestEffort,
+      startedAt: Date.now(),
+      convId: targetConvId,
+      isNew: isNewConv,
+      prompt: text,
+      rawAttachments: turnAttachments,
+      storedAttachments,
+      streamText: ""
+    };
+    activeSend = sendJob;
+    const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+    let streamRenderRaf = 0;
+    let streamRenderTimer = 0;
+    let lastStreamPaintAt = 0;
+
+    const cancelPendingStreamRender = () => {
+      if (streamRenderRaf) {
+        cancelAnimationFrame(streamRenderRaf);
+        streamRenderRaf = 0;
+      }
+      if (streamRenderTimer) {
+        clearTimeout(streamRenderTimer);
+        streamRenderTimer = 0;
+      }
+    };
+
+    const flushStreamingBubble = () => {
+      streamRenderRaf = 0;
+      streamRenderTimer = 0;
+      lastStreamPaintAt = performance.now();
+      if (activeSend !== sendJob || !currentUser || !isViewingActiveSend() || !threadSection) return;
+      const bubble = q('[data-streaming-bubble="true"]', threadSection);
+      const nearBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight < 120;
+      if (bubble) {
+        stopWaitingTimer();
+        bubble.classList.remove("is-waiting");
+        delete bubble.dataset.effort;
+        const avatar = q(".account-assistant-avatar", bubble);
+        const bodyWrap = q(".account-assistant-body", bubble);
+        const contentNode = renderStreamingReplyNode(sendJob.streamText);
+        if (bodyWrap) {
+          bodyWrap.replaceChildren(contentNode);
+        } else if (avatar) {
+          const nextWrap = document.createElement("div");
+          nextWrap.className = "account-assistant-body";
+          nextWrap.append(contentNode);
+          bubble.replaceChildren(avatar, nextWrap);
+        } else {
+          bubble.replaceChildren(contentNode);
+        }
+        if (nearBottom) {
+          threadSection.scrollTop = threadSection.scrollHeight;
+        }
+      } else {
+        renderThread({ loading: true, animate: false });
+      }
+    };
+
+    const scheduleStreamPaint = isFirstDelta => {
+      if (isFirstDelta) {
+        cancelPendingStreamRender();
+        flushStreamingBubble();
+        return;
+      }
+      if (streamRenderRaf || streamRenderTimer) return;
+      const minIntervalMs = sendJob.streamText.length > 800 ? 32 : 0;
+      const elapsed = performance.now() - lastStreamPaintAt;
+      if (minIntervalMs > 0 && elapsed < minIntervalMs) {
+        streamRenderTimer = setTimeout(() => {
+          streamRenderTimer = 0;
+          if (!streamRenderRaf) {
+            streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
+          }
+        }, minIntervalMs - elapsed);
+      } else {
+        streamRenderRaf = requestAnimationFrame(flushStreamingBubble);
+      }
+    };
+
+    const persistTurn = (replyText, { stopped = false, streamedVisibly = false, sources = [] } = {}) => {
+      const cleanReply = replyText.trim();
+      const now = Date.now();
+      const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];
+      const userEntry = { role: "user", content: text, at: now };
+      if (storedAttachments.length > 0) userEntry.attachments = storedAttachments;
+      const assistantEntry = { role: "assistant", content: cleanReply, at: Date.now() };
+      if (Array.isArray(sources) && sources.length > 0) assistantEntry.sources = sources;
+      const updatedMessages = existingMessages.concat([userEntry, assistantEntry]);
+
+      const defaultTitle =
+        text || (storedAttachments[0]?.name ? `📎 ${storedAttachments[0].name}` : t("historyFallback"));
+      const savedConversation = baseConversation
+        ? {
+            ...baseConversation,
+            messages: updatedMessages,
+            updatedAt: Date.now()
+          }
+        : {
+            id: targetConvId,
+            mode: requestMode,
+            title: defaultTitle.slice(0, 120),
+            messages: updatedMessages,
+            createdAt: now,
+            updatedAt: Date.now()
+          };
+
+      const wasViewing = isViewingActiveSend();
+      sendJob.saving = true;
+
+      if (requestMode === chatMode) {
+        cachedConversations = [
+          savedConversation,
+          ...cachedConversations.filter(c => String(c.id) !== String(savedConversation.id))
+        ];
+      }
+
+      if (wasViewing) {
+        const nearBottom = threadSection
+          ? threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight < 140
+          : true;
+        activeConversation = {
+          ...savedConversation,
+          messages: savedConversation.messages.slice()
+        };
+        pendingTurn = null;
+        renderThread({ animate: !streamedVisibly });
+        if (nearBottom && threadSection) threadSection.scrollTop = threadSection.scrollHeight;
+      }
+      if (requestMode === chatMode) {
+        renderHistoryList();
+      }
+      if (chatStatus) chatStatus.textContent = stopped ? t("stoppedStatus") : t("idleStatus");
+
+      // Optimistic non-blocking background save serialized per conversation ID so composer unlocks in 0ms
+      const convKey = String(savedConversation.id);
+      const saveUser = currentUser;
+      const bodyStr = JSON.stringify(savedConversation);
+      const useKeepalive = bodyStr.length <= 60 * 1024;
+      const prevSave = saveQueueByConvId.get(convKey) || Promise.resolve();
+      const nextSave = prevSave
+        .catch(() => {})
+        .then(async () => {
+          if (!currentUser || currentUser !== saveUser || deletedConvIds.has(convKey)) return;
+          const saveCtrl = new AbortController();
+          const saveTimer = setTimeout(() => saveCtrl.abort(), 15000);
+          try {
+            await apiRequest("/api/conversations", {
+              method: "POST",
+              body: bodyStr,
+              signal: saveCtrl.signal,
+              ...(useKeepalive ? { keepalive: true } : {})
+            });
+          } catch (saveErr) {
+            if (currentUser === saveUser && !deletedConvIds.has(convKey) && chatStatus && !isSending) {
+              chatStatus.textContent = t("errSaveWarning");
+            }
+            void saveErr;
+          } finally {
+            clearTimeout(saveTimer);
+          }
+        })
+        .finally(() => {
+          if (saveQueueByConvId.get(convKey) === nextSave) {
+            saveQueueByConvId.delete(convKey);
+          }
+        });
+      saveQueueByConvId.set(convKey, nextSave);
+    };
+
+    if (!isRetry) {
+      promptInput.value = "";
+      promptInput.style.height = "auto";
+      modeDrafts[requestMode] = "";
+      pendingAttachments = [];
+      modeAttachments[requestMode] = [];
+      renderPendingAttachments();
+    }
+
+    pendingTurn = null;
+    failedTurns.delete(pendingKey);
+    setSendingState(true);
+    if (chatStatus) {
+      chatStatus.textContent = requestMode === "task" ? t("waitingTask") : t("waitingChat");
+    }
+    renderThread({ loading: true, animate: true });
+
+    try {
+      const payloadMessages = buildChatPayloadMessages(
+        text,
+        requestMode,
+        baseConversation?.messages || [],
+        turnAttachments,
+        requestEffort
+      );
+      const chatRequestBody = {
+        mode: requestMode,
+        thinkingEffort: requestEffort,
+        messages: payloadMessages,
+        ...(webSearchEnabled ? { webSearch: true } : {}),
+        ...(customInstructionsText.trim() ? { customInstructions: customInstructionsText.trim() } : {})
+      };
+      const answer = await sendChatStream(
+        chatRequestBody,
+        controller.signal,
+        partialText => {
+          if (activeSend !== sendJob || !currentUser) return;
+          const isFirstDelta = !sendJob.streamText;
+          sendJob.streamText = partialText;
+          if (isViewingActiveSend()) {
+            scheduleStreamPaint(isFirstDelta);
+          }
+        }
+      );
+
+      cancelPendingStreamRender();
+      clearTimeout(timer);
+      if (activeSend !== sendJob || !currentUser) return;
+      if (typeof answer.reply !== "string" || !answer.reply.trim()) {
+        throw new Error(t("errGeneric"));
+      }
+
+      persistTurn(answer.reply, {
+        stopped: false,
+        streamedVisibly: Boolean(sendJob.streamText),
+        sources: Array.isArray(answer.sources) ? answer.sources : []
+      });
+    } catch (error) {
+      cancelPendingStreamRender();
+      clearTimeout(timer);
+      if (activeSend !== sendJob || !currentUser) return;
+
+      if (sendJob.userStopped) {
+        const partial = String(sendJob.streamText || "").trim();
+        if (partial) {
+          persistTurn(partial, { stopped: true, streamedVisibly: true });
+        } else {
+          if (!modeDrafts[requestMode] && text) modeDrafts[requestMode] = text;
+          if (!modeAttachments[requestMode]?.length && turnAttachments.length) {
+            modeAttachments[requestMode] = turnAttachments.slice();
+          }
+          if (chatMode === requestMode) {
+            if (!promptInput.value.trim() && text) {
+              promptInput.value = text;
+              resizePrompt();
+            }
+            if (!pendingAttachments.length && turnAttachments.length) {
+              pendingAttachments = turnAttachments.slice();
+              renderPendingAttachments();
+            }
+          }
+          if (isViewingActiveSend()) {
+            pendingTurn = null;
+            activeSend = null;
+            renderThread({ animate: false });
+          }
+          if (chatStatus) chatStatus.textContent = t("stoppedStatus");
+        }
+        return;
+      }
+
+      const errorText =
+        navigator.onLine === false
+          ? t("errOffline")
+          : error?.name === "AbortError"
+            ? t("errUpstreamTimeout")
+            : error?.message || t("errGeneric");
+      const failedEntry = {
+        prompt: text,
+        attachments: storedAttachments,
+        rawAttachments: turnAttachments,
+        failed: true,
+        errorText
+      };
+      failedTurns.set(pendingKey, failedEntry);
+      if (isViewingActiveSend()) {
+        pendingTurn = failedEntry;
+        activeSend = null;
+        renderThread({ animate: false });
+        if (chatStatus) chatStatus.textContent = t("retryStatus");
+      } else if (chatStatus) {
+        chatStatus.textContent = t("idleStatus");
+      }
+    } finally {
+      cancelPendingStreamRender();
+      stopWaitingTimer();
+      clearTimeout(timer);
+      const finishedCurrent = activeSend === sendJob;
+      if (finishedCurrent) {
+        activeSend = null;
+      }
+      if (!activeSend) {
+        setSendingState(false);
+        if (finishedCurrent && currentUser && sendJob.mode === chatMode) {
+          renderHistoryList();
+        }
+        const activeEl = document.activeElement;
+        const focusInSidebarOrDialog =
+          sidebar?.contains(activeEl) || securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open;
+        if (
+          currentUser &&
+          !workspace.hidden &&
+          !focusInSidebarOrDialog &&
+          !matchMedia("(pointer: coarse)").matches &&
+          !promptInput.disabled
+        ) {
+          promptInput.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // 13. Event Listeners
+  // =========================================================================
+  qa("[data-account-mode]").forEach(link => {
+    link.addEventListener("click", event => {
+      event.preventDefault();
+      openAuthOverlay(link.dataset.accountMode === "create" ? "create" : "login");
+    });
+  });
+
+  q(".account-side a[href='#top']", overlay)?.addEventListener("click", () => {
+    closeAuthOverlay();
+  });
+
+  loginTab?.addEventListener("click", () => setAuthMode("login"));
+  createTab?.addEventListener("click", () => setAuthMode("create"));
+  closeAuthBtn?.addEventListener("click", closeAuthOverlay);
+  overlay.addEventListener("click", event => {
+    if (event.target === overlay) closeAuthOverlay();
+  });
+
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open) return;
+      if ((attachMenu && !attachMenu.hidden) || (effortBar && !effortBar.hidden)) {
+        const focusWhich = attachMenu && !attachMenu.hidden ? "attach" : "effort";
+        closeComposerPopovers({ focusTrigger: focusWhich });
+        return;
+      }
+      if (!overlay.hidden) closeAuthOverlay();
+      else if (workspace.classList.contains("sidebar-open")) closeDrawer(true);
+    }
+  });
+
+  document.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (attachMenu && !attachMenu.hidden && !target.closest("#account-attach-menu") && !target.closest("#account-attach-btn")) {
+      attachMenu.hidden = true;
+      attachBtn?.setAttribute("aria-expanded", "false");
+    }
+    if (effortBar && !effortBar.hidden && !target.closest("#account-effort-bar") && !target.closest("#account-effort-trigger")) {
+      effortBar.hidden = true;
+      effortTrigger?.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  document.addEventListener("focusin", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (attachMenu && !attachMenu.hidden && !attachMenu.contains(target) && !attachBtn?.contains(target)) {
+      attachMenu.hidden = true;
+      attachBtn?.setAttribute("aria-expanded", "false");
+    }
+    if (effortBar && !effortBar.hidden && !effortBar.contains(target) && !effortTrigger?.contains(target)) {
+      effortBar.hidden = true;
+      effortTrigger?.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  [addPhotoBtn, addFileBtn].filter(Boolean).forEach((btn, idx, items) => {
+    btn.addEventListener("keydown", event => {
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+        event.preventDefault();
+        items[(idx + 1) % items.length]?.focus({ preventScroll: true });
+      } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        items[(idx - 1 + items.length) % items.length]?.focus({ preventScroll: true });
+      }
+    });
+  });
+
+  securityDialog.addEventListener("cancel", event => {
+    event.stopPropagation();
+    if (isSecSubmitting) event.preventDefault();
+  });
+  resetDialog.addEventListener("cancel", event => {
+    event.stopPropagation();
+    if (isResetSubmitting) event.preventDefault();
+  });
+  deleteCancelBtn.addEventListener("click", () => closeDeleteDialog());
+  deleteCloseBtn.addEventListener("click", () => closeDeleteDialog());
+  deleteConfirmBtn.addEventListener("click", () => confirmDeleteConversation());
+  deleteDialog.addEventListener("click", event => {
+    if (event.target === deleteDialog && !isDeleteSubmitting) closeDeleteDialog();
+  });
+  deleteDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isDeleteSubmitting) closeDeleteDialog();
+  });
+
+  qa(".account-show", overlay).forEach(btn => {
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.dataset.show || "");
+      if (!target) return;
+      const show = target.type === "password";
+      target.type = show ? "text" : "password";
+      btn.textContent = show ? t("hide") : t("show");
+      btn.setAttribute("aria-pressed", String(show));
+    });
+  });
+
+  usernameInput?.addEventListener("input", updateAdminFieldVisibility);
+
+  forgotBtn?.addEventListener("click", () => {
+    if (isAuthSubmitting) return;
+    resetReqForm.reset();
+    resetRedeemForm.reset();
+    const typedUsername = (usernameInput?.value || "").trim();
+    if (typedUsername) {
+      resetReqUserInput.value = typedUsername;
+      resetRedeemUserInput.value = typedUsername;
+    }
+    setResetTab("request");
+    resetDialog.showModal();
+    resetReqUserInput.focus();
+  });
+
+  resetTabReq.addEventListener("click", () => {
+    if (!isResetSubmitting) setResetTab("request");
+  });
+  resetTabRedeem.addEventListener("click", () => {
+    if (!isResetSubmitting) setResetTab("redeem");
+  });
+  resetReqClose.addEventListener("click", () => {
+    if (!isResetSubmitting) resetDialog.close();
+  });
+  resetRedeemClose.addEventListener("click", () => {
+    if (!isResetSubmitting) resetDialog.close();
+  });
+
+  resetReqForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (isResetSubmitting) return;
+    resetStatus.textContent = "";
+    const uname = resetReqUserInput.value.trim();
+    if (!/^[A-Za-z0-9_-]{3,24}$/.test(uname)) {
+      resetStatus.textContent = t("errInvalidUsername");
+      return;
+    }
+    isResetSubmitting = true;
+    resetReqSubmit.disabled = true;
+    resetReqClose.disabled = true;
+    resetTabRedeem.disabled = true;
+    resetReqSubmit.textContent = t("resetSending");
+    try {
+      await apiRequest("/api/auth/reset-requests", {
+        method: "POST",
+        suppressSessionRedirect: true,
+        body: JSON.stringify({ username: uname, note: resetNoteInput.value.trim() })
+      });
+      resetNoteInput.value = "";
+      resetRedeemUserInput.value = uname;
+      resetStatus.textContent = t("resetReqSent");
+    } catch (error) {
+      resetStatus.textContent = error?.message || t("errGeneric");
+    } finally {
+      isResetSubmitting = false;
+      resetReqSubmit.disabled = false;
+      resetReqClose.disabled = false;
+      resetTabRedeem.disabled = false;
+      resetReqSubmit.textContent = t("resetSubmitReq");
+    }
+  });
+
+  resetRedeemForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (isResetSubmitting) return;
+    resetStatus.textContent = "";
+    const uname = resetRedeemUserInput.value.trim();
+    const code = resetCodeInput.value.trim();
+    const nextPw = resetNewPw.input.value;
+    const confirmPw = resetConfirmPw.input.value;
+    if (!uname || uname.length > 64) {
+      resetStatus.textContent = t("errInvalidUsername");
+      return;
+    }
+    if (!code) {
+      resetStatus.textContent = t("resetInvalidCode");
+      return;
+    }
+    if ([...nextPw].length < 8 || nextPw.length > 1024 || !nextPw.trim()) {
+      resetStatus.textContent = t("errInvalidPassword");
+      return;
+    }
+    if (nextPw !== confirmPw) {
+      resetStatus.textContent = t("errPasswordMismatch");
+      return;
+    }
+    isResetSubmitting = true;
+    resetRedeemSubmit.disabled = true;
+    resetRedeemClose.disabled = true;
+    resetTabReq.disabled = true;
+    resetRedeemSubmit.textContent = t("resetSending");
+    try {
+      const result = await apiRequest("/api/auth/reset-password", {
+        method: "POST",
+        suppressSessionRedirect: true,
+        body: JSON.stringify({
+          username: uname,
+          resetCode: code,
+          newPassword: nextPw,
+          confirmPassword: confirmPw
+        })
+      });
+      resetRedeemForm.reset();
+      if (resetDialog.open) resetDialog.close();
+      await migrateLegacyHistoryIfAny(result.user);
+      activateWorkspace(result.user);
+    } catch (error) {
+      resetStatus.textContent = error?.message || t("resetInvalidCode");
+    } finally {
+      isResetSubmitting = false;
+      resetRedeemSubmit.disabled = false;
+      resetRedeemClose.disabled = false;
+      resetTabReq.disabled = false;
+      resetRedeemSubmit.textContent = t("resetApplyBtn");
+    }
+  });
+
+  authForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (isAuthSubmitting) return;
+    setAuthMessage("");
+    const username = (usernameInput?.value || "").trim();
+    const password = passwordInput?.value || "";
+    const confirmPassword = confirmInput?.value || "";
+    const adminCode = adminCodeInput?.value || "";
+
+    if (!username || !password) {
+      setAuthMessage(t("errMissingFields"));
+      return;
+    }
+    const isCreate = authMode === "create";
+    if (isCreate) {
+      if (!/^[A-Za-z0-9_-]{3,24}$/.test(username)) {
+        setAuthMessage(t("errInvalidUsername"));
+        return;
+      }
+      if ([...password].length < 8 || password.length > 1024 || !password.trim()) {
+        setAuthMessage(t("errInvalidPassword"));
+        return;
+      }
+      if (password !== confirmPassword) {
+        setAuthMessage(t("errPasswordMismatch"));
+        return;
+      }
+    } else {
+      if (username.length > 64 || password.length > 1024) {
+        setAuthMessage(t("errInvalidCredentials"));
+        return;
+      }
+    }
+
+    isAuthSubmitting = true;
+    if (loginTab) loginTab.disabled = true;
+    if (createTab) createTab.disabled = true;
+    if (closeAuthBtn) closeAuthBtn.disabled = true;
+    if (forgotBtn) forgotBtn.disabled = true;
+    if (authSubmit) {
+      authSubmit.disabled = true;
+      authSubmit.textContent = isCreate ? t("creating") : t("signingIn");
+    }
+
+    let authSucceeded = false;
+    try {
+      const result = await apiRequest(isCreate ? "/api/auth/register" : "/api/auth/login", {
+        method: "POST",
+        suppressSessionRedirect: true,
+        body: JSON.stringify({ username, password, adminCode })
+      });
+      authSucceeded = true;
+      await migrateLegacyHistoryIfAny(result.user);
+      activateWorkspace(result.user);
+    } catch (error) {
+      if (error?.code === "admin_verification_failed" || error?.code === "admin_setup_required") {
+        forceShowAdminField = true;
+        updateAdminFieldVisibility();
+        if (adminCodeInput) adminCodeInput.value = "";
+      }
+      setAuthMessage(error?.message || t("errGeneric"), error?.code || "");
+    } finally {
+      isAuthSubmitting = false;
+      if (loginTab) loginTab.disabled = false;
+      if (createTab) createTab.disabled = false;
+      if (closeAuthBtn) closeAuthBtn.disabled = false;
+      if (forgotBtn) forgotBtn.disabled = false;
+      if (authSubmit) {
+        authSubmit.disabled = false;
+        authSubmit.textContent = authMode === "create" ? t("createAccount") : t("signIn");
+      }
+      if (authSucceeded) {
+        if (passwordInput) passwordInput.value = "";
+        if (confirmInput) confirmInput.value = "";
+        if (adminCodeInput) adminCodeInput.value = "";
+        resetPasswordInputVisibility();
+      }
+    }
+  });
+
+  // Security / Change password modal
+  securityBtn?.addEventListener("click", () => {
+    secStatus.textContent = "";
+    secForm.reset();
+    securityDialog.showModal();
+    secCurrent.input.focus();
+  });
+
+  secCancel.addEventListener("click", () => {
+    if (!isSecSubmitting) securityDialog.close();
+  });
+
+  secForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (isSecSubmitting) return;
+    secStatus.textContent = "";
+    const oldPw = secCurrent.input.value;
+    const newPw = secNew.input.value;
+    const confirmPw = secConfirm.input.value;
+
+    if ([...newPw].length < 8 || newPw.length > 1024 || !newPw.trim()) {
+      secStatus.textContent = t("errInvalidPassword");
+      return;
+    }
+    if (newPw !== confirmPw) {
+      secStatus.textContent = t("errPasswordMismatch");
+      return;
+    }
+
+    isSecSubmitting = true;
+    secSave.disabled = true;
+    secCancel.disabled = true;
+    try {
+      await apiRequest("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({
+          currentPassword: oldPw,
+          newPassword: newPw,
+          confirmPassword: confirmPw
+        })
+      });
+      secForm.reset();
+      secStatus.textContent = t("pwSuccess");
+    } catch (error) {
+      const codeMap = {
+        invalid_current_password: t("pwInvalidOld"),
+        invalid_password: t("errInvalidPassword"),
+        password_mismatch: t("errPasswordMismatch"),
+        not_signed_in: t("pwSignedOut"),
+        rate_limited: t("errRateLimited"),
+        account_disabled: t("errAccountDisabled"),
+        password_conflict: t("errAuthConflict")
+      };
+      secStatus.textContent = codeMap[error?.code] || error?.message || t("pwError");
+    } finally {
+      isSecSubmitting = false;
+      secSave.disabled = false;
+      secCancel.disabled = false;
+    }
+  });
+
+  // Workspace controls
+  qa("[data-chat-mode]", workspace).forEach(btn => {
+    btn.addEventListener("click", () => switchChatMode(btn.dataset.chatMode));
+  });
+
+  attachBtn?.addEventListener("click", event => {
+    event.stopPropagation();
+    toggleAttachMenu();
+  });
+
+  addPhotoBtn?.addEventListener("click", () => {
+    closeComposerPopovers();
+    if (!isSending && photoInput) {
+      photoInput.value = "";
+      photoInput.click();
+    }
+  });
+
+  addFileBtn?.addEventListener("click", () => {
+    closeComposerPopovers();
+    if (!isSending && fileInput) {
+      fileInput.value = "";
+      fileInput.click();
+    }
+  });
+
+  photoInput?.addEventListener("change", () => {
+    if (photoInput.files?.length) addAttachmentsFromFiles(photoInput.files);
+    photoInput.value = "";
+  });
+
+  fileInput?.addEventListener("change", () => {
+    if (fileInput.files?.length) addAttachmentsFromFiles(fileInput.files);
+    fileInput.value = "";
+  });
+
+  // Paste images / files directly into composer
+  promptInput?.addEventListener("paste", event => {
+    const items = event.clipboardData?.items;
+    if (!items || isSending) return;
+    const files = [];
+    for (const item of items) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      event.preventDefault();
+      addAttachmentsFromFiles(files);
+    }
+  });
+
+  // Drag-and-drop photos & files onto composer shell
+  if (composerShell) {
+    composerShell.addEventListener("dragenter", event => {
+      if (isSending || !event.dataTransfer?.types?.includes("Files")) return;
+      event.preventDefault();
+      dragDepth += 1;
+      composerShell.classList.add("is-dragover");
+      if (dropHint) dropHint.hidden = false;
+    });
+    composerShell.addEventListener("dragover", event => {
+      if (isSending || !event.dataTransfer?.types?.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    });
+    composerShell.addEventListener("dragleave", event => {
+      if (!composerShell.classList.contains("is-dragover")) return;
+      event.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        composerShell.classList.remove("is-dragover");
+        if (dropHint) dropHint.hidden = true;
+      }
+    });
+    composerShell.addEventListener("drop", event => {
+      event.preventDefault();
+      dragDepth = 0;
+      composerShell.classList.remove("is-dragover");
+      if (dropHint) dropHint.hidden = true;
+      if (!isSending && event.dataTransfer?.files?.length) {
+        addAttachmentsFromFiles(event.dataTransfer.files);
+      }
+    });
+  }
+
+  effortTrigger?.addEventListener("click", event => {
+    event.stopPropagation();
+    toggleEffortMenu();
+  });
+
+  effortButtons.forEach((btn, idx) => {
+    btn.addEventListener("click", () => setThinkingEffort(btn.dataset.effort, { closeMenu: true }));
+    btn.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const nextBtn = effortButtons[(idx + 1) % effortButtons.length];
+        if (nextBtn) setThinkingEffort(nextBtn.dataset.effort, { focusButton: true });
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const prevBtn = effortButtons[(idx - 1 + effortButtons.length) % effortButtons.length];
+        if (prevBtn) setThinkingEffort(prevBtn.dataset.effort, { focusButton: true });
+      } else if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        setThinkingEffort(btn.dataset.effort, { closeMenu: true });
+      }
+    });
+  });
+
+  voiceBtn?.addEventListener("click", toggleLiveDictation);
+  aiVoiceBtn?.addEventListener("click", toggleAiVoiceRecording);
+  voiceCancelBtn?.addEventListener("click", () => stopAllVoice({ cancel: true }));
+
+  webSearchBtn?.addEventListener("click", () => {
+    if (isSending) return;
+    setWebSearchEnabled(!webSearchEnabled, { persist: true });
+  });
+
+  exportBtn?.addEventListener("click", exportActiveConversation);
+
+  function openSettingsDialog() {
+    settingsCustomInput.value = customInstructionsText;
+    updateSettingsCustomCount();
+    syncSettingsDialogState();
+    settingsStatus.textContent = "";
+    if (!settingsDialog.open) settingsDialog.showModal();
+  }
+
+  settingsBtn?.addEventListener("click", openSettingsDialog);
+  settingsCloseX.addEventListener("click", () => {
+    if (settingsDialog.open) settingsDialog.close();
+  });
+  settingsDoneBtn.addEventListener("click", () => {
+    if (settingsDialog.open) settingsDialog.close();
+  });
+  settingsDialog.addEventListener("click", event => {
+    if (event.target === settingsDialog) settingsDialog.close();
+  });
+  settingsCustomInput.addEventListener("input", () => {
+    saveCustomInstructions(settingsCustomInput.value);
+    updateSettingsCustomCount();
+    pulseSettingsSaved();
+  });
+  document.addEventListener("keydown", event => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "," && currentUser && !workspace.hidden) {
+      event.preventDefault();
+      if (settingsDialog.open) settingsDialog.close();
+      else openSettingsDialog();
+    }
+  });
+
+  sendBtn?.addEventListener("click", event => {
+    if (isSending && activeSend && !activeSend.saving) {
+      event.preventDefault();
+      stopActiveGeneration();
+    }
+  });
+
+  newChatBtn?.addEventListener("click", startNewConversation);
+
+  // Instant client-side search (zero network requests per keystroke!)
+  searchInput?.addEventListener("input", renderHistoryList);
+
+  // Sign out (keeps background inert while login overlay stays open!)
+  signoutBtn?.addEventListener("click", async () => {
+    if (signoutBtn.disabled) return;
+    signoutBtn.disabled = true;
+    try {
+      currentUser = null;
+      stopAllVoice({ cancel: true });
+      closeComposerPopovers();
+      if (activeSend) {
+        activeSend.controller.abort();
+        activeSend = null;
+        isSending = false;
+      }
+      if (securityDialog.open) securityDialog.close();
+      if (resetDialog.open) resetDialog.close();
+      if (settingsDialog.open) settingsDialog.close();
+      forceCloseDeleteDialog();
+      hideToast();
+      await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => {});
+      resetSessionWorkspaceState();
+      closeDrawer(false);
+      openAuthOverlay("login", t("signedOutNotice"), { restoreFocus: false });
+    } finally {
+      signoutBtn.disabled = false;
+    }
+  });
+
+  // Composer submit & Safari/CJK IME-safe Enter handling
+  chatForm?.addEventListener("submit", event => {
+    event.preventDefault();
+    if (isSending && activeSend && !activeSend.saving) {
+      stopActiveGeneration();
+      return;
+    }
+    sendChatMessage(promptInput ? promptInput.value : "");
+  });
+
+  let isImeComposing = false;
+  promptInput?.addEventListener("compositionstart", () => {
+    isImeComposing = true;
+  });
+  promptInput?.addEventListener("compositionend", () => {
+    isImeComposing = false;
+    lastCompositionEndAt = Date.now();
+  });
+  promptInput?.addEventListener("compositioncancel", () => {
+    isImeComposing = false;
+  });
+  promptInput?.addEventListener("blur", () => {
+    isImeComposing = false;
+  });
+  promptInput?.addEventListener("input", () => {
+    resizePrompt();
+    updateSendButtonState();
+  });
+  promptInput?.addEventListener("keydown", event => {
+    if (
+      event.key !== "Enter" ||
+      event.shiftKey ||
+      isImeComposing ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      Date.now() - lastCompositionEndAt < 80
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) {
+      if (chatForm?.requestSubmit) chatForm.requestSubmit();
+      else sendChatMessage(promptInput.value);
+    }
+  });
+
+  // =========================================================================
+  // 14. Boot
+  // =========================================================================
+  mountLanguagePicker();
+  applyThemePreference(themePreference, { persist: false });
+  applyBgQualityPreference(bgQualityPreference, { persist: false });
+  applyAllTranslations();
+
+  // Register lightweight PWA Service Worker (safe network-first for HTML/JS, never touches /api/*)
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "127.0.0.1" || location.hostname === "localhost")) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
+
+  async function boot() {
+    if (initialBootUser && !currentUser && overlay.hidden) {
+      activateWorkspace(initialBootUser);
+      document.documentElement.classList.remove("chatdog-boot-workspace");
+      const migrated = await migrateLegacyHistoryIfAny(initialBootUser);
+      if (migrated && currentUser && currentUser.id === initialBootUser.id) {
+        refreshHistory();
+      }
+      return;
+    }
+    document.documentElement.classList.remove("chatdog-boot-workspace");
+    try {
+      const data = await apiRequest("/api/auth/me", { suppressSessionRedirect: true });
+      if (data?.user && !currentUser && overlay.hidden) {
+        await migrateLegacyHistoryIfAny(data.user);
+        if (!currentUser && overlay.hidden) {
+          activateWorkspace(data.user);
+        }
+        return;
+      }
+    } catch {
+      // Signed out — landing page remains scrollable and interactive!
+    }
+    if (location.hash === "#account" && !currentUser && overlay.hidden) {
+      openAuthOverlay("login");
+    }
+  }
+
+  window.addEventListener("pageshow", async event => {
+    if (!event.persisted) return;
+    try {
+      const data = await apiRequest("/api/auth/me", { suppressSessionRedirect: true });
+      if (data?.user) {
+        if (!currentUser && overlay.hidden) {
+          activateWorkspace(data.user);
+        } else if (currentUser && currentUser.id === data.user.id) {
+          refreshHistory();
+        }
+      } else if (currentUser) {
+        currentUser = null;
+        stopAllVoice({ cancel: true });
+        resetSessionWorkspaceState();
+        workspace.hidden = true;
+        syncSciFiBackdrop();
+        setBackgroundLock(false);
+      }
+    } catch {}
+  });
+
+  boot();

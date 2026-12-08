@@ -440,6 +440,33 @@ export async function handleApiRequest(request, env, ctx = null) {
         return safe;
       };
 
+      const sanitizeStoredSources = rawList => {
+        if (!Array.isArray(rawList) || rawList.length === 0) return [];
+        const safe = [];
+        const seen = new Set();
+        for (const raw of rawList.slice(0, 8)) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+          const rawUrl = typeof raw.url === "string" ? raw.url.trim().slice(0, 512) : "";
+          if (!/^https?:\/\//i.test(rawUrl)) continue;
+          let parsedUrl;
+          try {
+            parsedUrl = new URL(rawUrl);
+          } catch {
+            continue;
+          }
+          if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") continue;
+          const cleanUrl = parsedUrl.toString();
+          if (seen.has(cleanUrl)) continue;
+          seen.add(cleanUrl);
+          const title = String(raw.title || parsedUrl.hostname || "Source")
+            .replace(/[\r\n\t\x00-\x1f\x7f]/g, " ")
+            .trim()
+            .slice(0, 120);
+          safe.push({ title: title || parsedUrl.hostname, url: cleanUrl });
+        }
+        return safe;
+      };
+
       const now = Date.now();
       const maxFutureMs = now + 5 * 60 * 1000;
       const messages = body.messages.map(item => {
@@ -451,6 +478,10 @@ export async function handleApiRequest(request, env, ctx = null) {
         if (item?.role === "user" && Array.isArray(item?.attachments) && item.attachments.length > 0) {
           const safeAtts = sanitizeStoredAttachments(item.attachments);
           if (safeAtts.length > 0) cleaned.attachments = safeAtts;
+        }
+        if (item?.role === "assistant" && Array.isArray(item?.sources) && item.sources.length > 0) {
+          const safeSources = sanitizeStoredSources(item.sources);
+          if (safeSources.length > 0) cleaned.sources = safeSources;
         }
         return cleaned;
       });
@@ -505,6 +536,33 @@ export async function handleApiRequest(request, env, ctx = null) {
         return failResponse("conversation_conflict", "無法儲存呢段對話，請重新開一段對話。", 409);
       }
       return jsonResponse({ ok: true, id, updatedAt });
+    }
+
+    // --- Conversations: Rename (PATCH) ---
+    if (path.startsWith("/api/conversations/") && request.method === "PATCH") {
+      const user = await getSessionUser(request, env);
+      if (!user) return failResponse("not_signed_in", "請先登入。", 401);
+      enforceRateLimit("conv-write", user.id, 60, 60 * 1000);
+      const id = decodePathSegment(path.slice("/api/conversations/".length));
+      if (!id) return failResponse("not_found", "找不到該段對話。", 404);
+
+      const body = await readJsonBody(request, 16 * 1024);
+      if (typeof body.title !== "string") {
+        return failResponse("invalid_conversation_title", "對話標題格式無效。", 400);
+      }
+      const title = body.title.replace(/[\r\n\t\x00-\x1f\x7f]/g, " ").trim().slice(0, 120);
+      if (!title) {
+        return failResponse("invalid_conversation_title", "對話標題唔可以空白。", 400);
+      }
+      const updatedAt = Date.now();
+      const res = await db
+        .prepare("UPDATE conversations SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+        .bind(title, updatedAt, id, user.id)
+        .run();
+      if (!res?.meta?.changes) {
+        return failResponse("not_found", "找不到該段對話。", 404);
+      }
+      return jsonResponse({ ok: true, id, title, updatedAt });
     }
 
     // --- Conversations: Delete ---

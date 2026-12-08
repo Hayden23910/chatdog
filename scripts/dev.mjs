@@ -91,6 +91,7 @@ const MIME_TYPES = {
   ".js": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
@@ -147,7 +148,10 @@ function createLocalMockGeminiFetch() {
     const attachedFileHeaders = userParts
       .filter(p => typeof p?.text === "string" && p.text.startsWith("[附帶檔案："))
       .map(p => p.text.split("\n")[0]);
-    const isTask = String(reqBody.systemInstruction?.parts?.[0]?.text || "").includes("分步驟");
+    const sysText = String(reqBody.systemInstruction?.parts?.[0]?.text || "");
+    const isTask = sysText.includes("分步驟");
+    const hasWebSearch = Array.isArray(reqBody.tools) && reqBody.tools.some(t => t && "google_search" in t);
+    const hasCustomInstr = sysText.includes("[用戶個人偏好");
     const effortLevel = reqBody.generationConfig?.thinkingConfig?.thinkingLevel || "low";
     const dogModelMap = { low: "DOG Lite", medium: "DOG Pro", high: "DOG Ultra", xhigh: "DOG Ultra" };
     const dogModelLabel = dogModelMap[effortLevel] || "DOG Lite";
@@ -184,9 +188,25 @@ function createLocalMockGeminiFetch() {
       ? `\n\n> 已接收附件：**${attachmentSummaryParts.join("、")}**${attachedFileHeaders.length ? `（${attachedFileHeaders.slice(0, 2).join(" / ")}）` : ""}`
       : "";
 
+    const wantsRichDemo = /markdown|table|code|math|公式|表格|程式碼|示範/i.test(lastUser);
+    const customNote = hasCustomInstr ? "\n\n> 已套用你嘅個人化指示設定。" : "";
+    const webNote = hasWebSearch ? "\n\n> 已啟用即時聯網搜尋（Google Search Grounding）。" : "";
+    const mockGroundingMetadata = hasWebSearch
+      ? {
+          groundingChunks: [
+            { web: { uri: "https://developers.cloudflare.com/workers/", title: "Cloudflare Workers Documentation" } },
+            { web: { uri: "https://ai.google.dev/gemini-api/docs/google-search", title: "Gemini API — Google Search Grounding" } }
+          ]
+        }
+      : undefined;
+
+    const richSection = wantsRichDemo
+      ? `\n\n### 排版與公式示範\n\n| 模型分級 | 速度 | 適用場景 |\n| --- | --- | --- |\n| DOG Lite | 極速 | 日常問答與摘要 |\n| DOG Pro | 均衡 | 撰寫與程式碼分析 |\n| DOG Ultra | 深度 | 複雜任務拆解 |\n\n行內公式：$E = mc^2$，區塊公式：\n\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\n\`\`\`javascript\n// ChatDOG v2.1 Syntax Highlight Demo\nexport function greet(name = "ChatDOG") {\n  const count = 2026;\n  return \`Hello \${name} #\${count}\`;\n}\n\`\`\``
+      : "";
+
     const reply = isTask
-      ? `### 任務拆解（本機預覽模擬回覆 · ${dogModelLabel}）\n\n收到你嘅目標：**${lastUser}**${attachmentSummary}\n\n1. **確認核心目標**：先寫清楚今次最想完成嘅成果。\n2. **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n3. **檢查同調整**：完成每一步之後記錄進度。\n\n\`\`\`\n提示：目前係本機測試模式（未設定 GEMINI_API_KEY），部署上 Cloudflare 後就會自動連接真正 AI 引擎。\n\`\`\``
-      : `你好！收到你問：**${lastUser}**${attachmentSummary}\n\n呢個係 **ChatDOG v2.0 本機預覽模式** 嘅即時串流模擬回覆（\`${dogModelLabel}\` · effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- 支援圖片、檔案同語音轉文字輸入\n- 本機 SQLite 雲端同步模擬儲存\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 AI！`;
+      ? `### 任務拆解（本機預覽模擬回覆 · ${dogModelLabel}）\n\n收到你嘅目標：**${lastUser}**${attachmentSummary}${customNote}${webNote}\n\n- [ ] **確認核心目標**：先寫清楚今次最想完成嘅成果與驗收條件。\n- [ ] **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n- [ ] **驗證與收尾**：完成每一步後勾選進度並檢查細節。\n\n\`\`\`bash\n# 本機測試模式提示\necho "ChatDOG v2.1 Task Checklist Ready"\n\`\`\``
+      : `你好！收到你問：**${lastUser}**${attachmentSummary}${customNote}${webNote}\n\n呢個係 **ChatDOG v2.1 本機預覽模式** 嘅即時串流模擬回覆（\`${dogModelLabel}\` · effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- 支援表格、語法高亮、數學公式與聯網來源引用\n- 本機 SQLite 雲端同步模擬儲存${richSection}\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 AI！`;
     void modelName;
 
     const waitWithSignal = (ms, signal) =>
@@ -235,6 +255,7 @@ function createLocalMockGeminiFetch() {
                 candidates: [
                   {
                     ...(isLast ? { finishReason: "STOP" } : {}),
+                    ...(isLast && mockGroundingMetadata ? { groundingMetadata: mockGroundingMetadata } : {}),
                     content: { parts: [{ text: parts[i] }] }
                   }
                 ]
@@ -264,7 +285,13 @@ function createLocalMockGeminiFetch() {
     }
     return new Response(
       JSON.stringify({
-        candidates: [{ finishReason: "STOP", content: { parts: [{ text: reply }] } }]
+        candidates: [
+          {
+            finishReason: "STOP",
+            ...(mockGroundingMetadata ? { groundingMetadata: mockGroundingMetadata } : {}),
+            content: { parts: [{ text: reply }] }
+          }
+        ]
       }),
       { status: 200, headers: { "Content-Type": "application/json" } }
     );

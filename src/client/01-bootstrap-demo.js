@@ -1,0 +1,191 @@
+  window.__chatdogAppV2 = true;
+
+  const LANGUAGE_STORAGE_KEY = "chatdog-intro-language";
+  const EFFORT_STORAGE_KEY = "chatdog-thinking-effort";
+  const THEME_STORAGE_KEY = "chatdog.theme.v1";
+  const BG_QUALITY_STORAGE_KEY = "chatdog.bgQuality.v1";
+  const WEB_SEARCH_STORAGE_KEY = "chatdog.webSearch.v1";
+  const CUSTOM_INSTR_STORAGE_KEY = "chatdog.customInstructions.v1";
+  const PINS_STORAGE_KEY = "chatdog.pinnedConvs.v1";
+  const TASK_CHECKS_STORAGE_KEY = "chatdog.taskChecks.v1";
+  const EFFORT_LEVELS = ["low", "medium", "high"];
+  const MAX_CUSTOM_INSTR_CHARS = 1000;
+  const CHAT_TIMEOUT_MS = 190000;
+  const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;
+  const MAX_CONTEXT_MESSAGES = 20;
+  const MAX_USER_CHARS = 800;
+  const MAX_ATTACHMENTS = 5;
+  const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+  const MAX_TOTAL_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+  const MAX_TEXT_ATTACHMENT_CHARS = 40000;
+  const MAX_VOICE_SECONDS = 120;
+  const TEXT_FILE_EXTENSIONS = new Set([
+    "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "css",
+    "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "java", "c", "cpp", "cc", "h",
+    "hpp", "go", "rs", "rb", "php", "sh", "bash", "zsh", "sql", "yaml", "yml",
+    "toml", "ini", "env", "log", "svg"
+  ]);
+  const ALLOWED_AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "ogg", "webm", "aac", "flac"]);
+  const ALLOWED_AUDIO_MIME_TYPES = new Set([
+    "audio/webm",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/wav",
+    "audio/ogg",
+    "audio/aac",
+    "audio/flac"
+  ]);
+
+  const q = (selector, root = document) => root.querySelector(selector);
+  const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  // Ensure v2 styles exist even if running inside legacy static HTML via Quick Edit
+  const CHATDOG_V2_UI_CSS = __CHATDOG_V2_UI_CSS__;
+  if (!document.getElementById("chatdog-v2-ui")) {
+    const style = document.createElement("style");
+    style.id = "chatdog-v2-ui";
+    style.textContent = CHATDOG_V2_UI_CSS;
+    document.head.append(style);
+  }
+  const LANDING_DEMO_REPLIES = {
+    "zh-Hant": [
+      "呢個起點幾好！我哋可以先將難題拆細：邊一小部分你已經有頭緒？可以從嗰度開始推演。",
+      "換個新角度好有趣。試下反問自己：點樣做可以令呢個想法更驚喜、更實用，或者更似你？揀一個方向我哋一齊拆解。",
+      "呢個問題好值得諗深一層。我哋可以分拆成幾個小問題、列好選項，或者順住最吸引你嘅脈絡試下去。你想由邊度入手？"
+    ],
+    "zh-Hans": [
+      "这个起点很不错！我们可以先把难题拆小：哪一小部分你已经有头绪了？可以从那里开始推演。",
+      "换个新角度很有趣。试着反问自己：怎么做能让这个想法更惊喜、更实用，或者更有你的风格？选一个方向我们一起拆解。",
+      "这个问题很值得深想。我们可以拆成几个小问题、列出选项，或者顺着最吸引你的思路往下推演。想从哪里开始？"
+    ],
+    en: [
+      "I like that starting point. Let’s make the tricky part smaller: what’s one piece you already understand? We can build from there.",
+      "Fresh angles are fun. Try flipping the question around: what would make this idea more surprising, more useful, or more you? Pick one and we’ll explore it.",
+      "That’s a good thing to wonder about. We can break it into smaller questions, map the options, or follow the most interesting thread. Where should we start?"
+    ],
+    ja: [
+      "いい出発点ですね。まずは難しい部分を小さく分けてみましょう。すでに分かっているところはどこですか？そこから組み立てていけます。",
+      "新しい視点は楽しいですよね。逆に『もっと驚くように、もっと実用的に、もっとあなたらしくするには？』と問いかけてみましょう。気になるものを一つ深掘りしましょう。",
+      "それは考えがいのあるテーマです。小さな問いに分けたり、選択肢を整理したり、一番おもしろい筋道をたどったりできます。どこから始めましょうか？"
+    ]
+  };
+
+  function formatLandingDemoReply(promptText, turnIdx, langCode) {
+    const lang = LANDING_DEMO_REPLIES[langCode] ? langCode : "en";
+    const pool = LANDING_DEMO_REPLIES[lang];
+    const reply = pool[Math.max(0, Number(turnIdx) || 0) % pool.length];
+    return lang === "ja" || lang === "zh-Hant" || lang === "zh-Hans"
+      ? `「${promptText}」—— ${reply}`
+      : `“${promptText}” — ${reply}`;
+  }
+
+  // =========================================================================
+  // 1. Landing page preview widget + mobile menu (safe against double-binding)
+  // =========================================================================
+  (function initLandingDemo() {
+    const output = q(".reply-text");
+    const field = q("#prompt");
+    const composerForm = q(".composer");
+    const menu = q(".menu");
+    if (composerForm && !composerForm.dataset.chatdogDemoBound) {
+      composerForm.dataset.chatdogDemoBound = "1";
+      let turn = 0;
+      const respond = (text, origPromptKey = "") => {
+        const clean = String(text || "").trim();
+        if (!clean || !output || !field) return;
+        output.dataset.chatdogDemoEdited = "1";
+        output.dataset.chatdogDemoState = "custom";
+        output.dataset.chatdogDemoTurn = String(turn);
+        output.dataset.chatdogDemoPrompt = clean;
+        output.dataset.chatdogDemoPromptOrig = origPromptKey || "";
+        const lang = LANDING_TRANSLATIONS[currentLanguage] ? currentLanguage : "en";
+        output.textContent = formatLandingDemoReply(clean, turn, lang);
+        turn += 1;
+        field.value = "";
+        field.style.height = "auto";
+        output.closest(".reply")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+      qa(".prompt-card").forEach(btn => {
+        const origKey = btn.dataset.prompt || "";
+        btn.dataset.chatdogOrigPrompt = origKey;
+        btn.addEventListener("click", () => respond(btn.dataset.prompt || "", btn.dataset.chatdogOrigPrompt || ""));
+      });
+      const demoLinks = qa(".demo .side-link");
+      if (demoLinks.length >= 2) {
+        demoLinks[0].addEventListener("click", event => {
+          event.preventDefault();
+          demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 0));
+          if (output) {
+            delete output.dataset.chatdogDemoEdited;
+            output.dataset.chatdogDemoState = "welcome";
+            const copyMap = {
+              en: "Good questions make great starting points. Tap a prompt above and let’s see where it takes us.",
+              ja: "いい質問は、素晴らしい出発点です。上の問いを選んで、どこへ広がるか見てみましょう。",
+              "zh-Hans": "好问题是很好的起点。点击上方提示，或者直接登录工作区开始真正对话。",
+              "zh-Hant": "好問題是很好的起點。點選上方提示，或者直接登入工作區開始真正對話。"
+            };
+            output.textContent = copyMap[currentLanguage] || copyMap["zh-Hant"];
+          }
+        });
+        demoLinks[1].addEventListener("click", event => {
+          event.preventDefault();
+          demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 1));
+          if (output) {
+            output.dataset.chatdogDemoEdited = "1";
+            output.dataset.chatdogDemoState = "recent";
+            const recentMap = {
+              en: "This is the landing-page preview. Sign in to view and reopen your saved cloud conversations in the workspace.",
+              ja: "こちらはプレビューです。ログインするとワークスペースで保存済みの会話履歴を開けます。",
+              "zh-Hans": "这里是首页互动预览；登录账户后即可在工作区左侧“最近对话”查看并重开所有云端记录。",
+              "zh-Hant": "這裡是首頁互動預覽；登入帳戶後即可在工作區左側「最近對話」查看及重開所有雲端紀錄。"
+            };
+            output.textContent = recentMap[currentLanguage] || recentMap["zh-Hant"];
+          }
+        });
+      }
+      composerForm.addEventListener("submit", event => {
+        event.preventDefault();
+        respond(field ? field.value : "");
+      });
+      if (field) {
+        field.addEventListener("input", () => {
+          field.style.height = "auto";
+          field.style.height = Math.min(field.scrollHeight, 95) + "px";
+        });
+      }
+    }
+    if (menu && !menu.dataset.chatdogMenuBound) {
+      menu.dataset.chatdogMenuBound = "1";
+      const navWrap = q(".nav-wrap");
+      const setNavOpen = open => {
+        menu.setAttribute("aria-expanded", String(open));
+        const navMenuLabels = {
+          "zh-Hant": open ? "關閉導覽選單" : "開啟導覽選單",
+          "zh-Hans": open ? "关闭导航菜单" : "打开导航菜单",
+          en: open ? "Close navigation" : "Open navigation",
+          ja: open ? "ナビゲーションを閉じる" : "ナビゲーションを開く"
+        };
+        menu.setAttribute("aria-label", (navMenuLabels[currentLanguage] || navMenuLabels["zh-Hant"]));
+        navWrap?.classList.toggle("open", open);
+      };
+      menu.addEventListener("click", () => {
+        setNavOpen(menu.getAttribute("aria-expanded") !== "true");
+      });
+      qa(".links a").forEach(link => {
+        link.addEventListener("click", () => setNavOpen(false));
+      });
+      document.addEventListener("click", event => {
+        if (!navWrap?.classList.contains("open")) return;
+        if (event.target instanceof Node && !navWrap.contains(event.target)) {
+          setNavOpen(false);
+        }
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && navWrap?.classList.contains("open")) {
+          setNavOpen(false);
+          menu.focus();
+        }
+      });
+    }
+  })();
+

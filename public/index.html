@@ -6,6 +6,11 @@
   <meta name="theme-color" content="#f5f8fd" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#050712" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="ChatDOG">
+  <link rel="apple-touch-icon" href="/chatdog-mark.png">
   <link rel="icon" type="image/jpeg" href="avatar.jpg">
   <style>
     @media (prefers-color-scheme: dark) {
@@ -41,7 +46,7 @@
     .account-overlay,.account-workspace{overscroll-behavior:contain}
     .account-thread,.account-history{overscroll-behavior:contain}
   </style>
-  <script>(function(){try{var d=document.documentElement,l=localStorage.getItem("chatdog-intro-language"),eff=(l==="en"||l==="zh-Hans"||l==="ja"||l==="zh-Hant")?l:"zh-Hant";d.lang=eff;if(eff!=="en")d.classList.add("chatdog-lang-pending");if(eff!=="zh-Hant")d.classList.add("chatdog-ws-lang-pending");setTimeout(function(){d.classList.remove("chatdog-lang-pending","chatdog-ws-lang-pending");},1000);}catch(e){}})();</script>
+  <script>(function(){try{var d=document.documentElement,l=localStorage.getItem("chatdog-intro-language"),eff=(l==="en"||l==="zh-Hans"||l==="ja"||l==="zh-Hant")?l:"zh-Hant";d.lang=eff;if(eff!=="en")d.classList.add("chatdog-lang-pending");if(eff!=="zh-Hant")d.classList.add("chatdog-ws-lang-pending");var th=localStorage.getItem("chatdog.theme.v1");if(th==="dark"||th==="light")d.dataset.theme=th;var bq=localStorage.getItem("chatdog.bgQuality.v1");if(bq==="ultra"||bq==="balanced"||bq==="minimal")d.dataset.bgQuality=bq;setTimeout(function(){d.classList.remove("chatdog-lang-pending","chatdog-ws-lang-pending");},1000);}catch(e){}})();</script>
   <style>
     .mark{background-color:var(--lime);background-image:url("chatdog-mark.png");background-position:center 36%;background-size:cover;transform:none;overflow:hidden}
     .mark i{display:none}
@@ -315,7 +320,8 @@
 }
 </style>
 <style id="chatdog-v2-ui">
-  #chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}
+/* CHATDOG_V2_UI_CSS_START */
+#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}
   #chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}
   @media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}
   .account-profile-actions{margin-left:auto;display:flex;align-items:center;gap:10px;flex:none}
@@ -775,6 +781,250 @@
     .scifi-mode-hud[data-dir="chat"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}
     .scifi-hud-bar{background:rgba(0,0,0,.08)}
   }
+
+  /* =========================================================================
+     ChatDOG v2.1.0 — Tier 1/2/3 Workspace UX, Syntax/Math/Tables, Task Board,
+     Grounding Citations, Quick Settings, Manual Theme & Battery-Saver Modes
+     ========================================================================= */
+  .account-top-action{width:34px;height:34px;border-radius:10px;border:1px solid rgba(148,163,184,.2);background:rgba(15,23,42,.52);color:#cbd5e1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease,transform .12s ease;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .account-top-action:hover{background:rgba(99,102,241,.22);border-color:rgba(129,140,248,.48);color:#f8fafc}
+  .account-top-action:active{transform:scale(.94)}
+  .account-top-action[hidden]{display:none}
+
+  .account-websearch-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#9ca3af;font:500 12.5px/1 var(--sans);cursor:pointer;flex:none;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}
+  .account-websearch-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:#e5e7eb}
+  .account-websearch-btn:disabled{opacity:.45;cursor:not-allowed}
+  .account-websearch-btn[aria-pressed="true"]{background:rgba(14,165,233,.18);border-color:rgba(56,189,248,.58);color:#bae6fd;box-shadow:0 0 16px rgba(56,189,248,.22)}
+  @media(max-width:520px){.account-websearch-btn span{display:none}.account-websearch-btn{padding:0 9px}}
+
+  .account-assistant-body{min-width:0;flex:1;display:grid;gap:10px}
+  .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12)}
+  .account-msg-act-btn{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:8px;border:1px solid rgba(148,163,184,.16);background:rgba(255,255,255,.04);color:#94a3b8;font:500 12px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease}
+  .account-msg-act-btn:hover{background:rgba(129,140,248,.16);border-color:rgba(129,140,248,.38);color:#f1f5f9}
+  .account-msg-act-btn.is-active{background:rgba(52,211,153,.18);border-color:rgba(52,211,153,.48);color:#a7f3d0}
+
+  .account-user-message{position:relative}
+  .account-user-edit-btn{display:inline-flex;align-items:center;margin-top:6px;padding:2px 8px;border-radius:6px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.05);color:#94a3b8;font:500 11px/1.3 var(--sans);cursor:pointer;opacity:.75;transition:opacity .15s ease,background .15s ease,color .15s ease}
+  .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{opacity:1;background:rgba(129,140,248,.18);color:#eef2ff}
+  .account-user-message.is-editing{max-width:100%;width:min(560px,100%)}
+  .account-user-edit-box{display:grid;gap:8px;width:100%}
+  .account-user-edit-input{width:100%;min-height:66px;padding:9px 11px;border-radius:10px;border:1px solid rgba(129,140,248,.45);background:rgba(8,12,24,.78);color:#f8fafc;font:400 14.5px/1.5 var(--sans);resize:vertical}
+  .account-user-edit-actions{display:flex;justify-content:flex-end;gap:8px}
+  .account-user-edit-cancel,.account-user-edit-save{padding:6px 12px;border-radius:8px;font:600 12px/1 var(--sans);cursor:pointer;border:1px solid transparent}
+  .account-user-edit-cancel{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(148,163,184,.22)}
+  .account-user-edit-save{background:linear-gradient(135deg,#6366f1,#38bdf8);color:#ffffff}
+
+  /* Upgraded Code Blocks with Language Header + Syntax Highlighting */
+  .account-code-block{margin:10px 0;border-radius:13px;overflow:hidden;border:1px solid rgba(148,163,184,.2);background:rgba(7,10,20,.92);box-shadow:0 8px 22px rgba(0,0,0,.32)}
+  .account-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(148,163,184,.14)}
+  .account-code-lang{font:600 10.5px/1 var(--mono);letter-spacing:.09em;color:#94a3b8}
+  .account-code-copy{padding:4px 9px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:rgba(255,255,255,.05);color:#cbd5e1;font:500 11.5px/1 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease}
+  .account-code-copy:hover{background:rgba(129,140,248,.22);color:#ffffff}
+  .account-code-copy.is-copied{background:rgba(16,185,129,.22);border-color:rgba(52,211,153,.5);color:#a7f3d0}
+  .account-code-block pre{margin:0!important;padding:12px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;overflow-x:auto;font:400 13px/1.6 var(--mono);color:#e2e8f0}
+  .tok-kw{color:#c084fc;font-weight:600}
+  .tok-str{color:#86efac}
+  .tok-com{color:#64748b;font-style:italic}
+  .tok-num{color:#fbbf24}
+  .tok-fn{color:#38bdf8}
+  .tok-lit{color:#fb7185}
+  .tok-tag{color:#7dd3fc}
+
+  /* Responsive Markdown Tables */
+  .account-md-table-wrap{margin:10px 0;overflow-x:auto;border-radius:12px;border:1px solid rgba(148,163,184,.2);background:rgba(8,12,24,.64)}
+  .account-md-table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.45}
+  .account-md-table th,.account-md-table td{padding:9px 12px;border-bottom:1px solid rgba(148,163,184,.14);text-align:left}
+  .account-md-table th{background:rgba(99,102,241,.14);color:#e0e7ff;font-weight:700;white-space:nowrap}
+  .account-md-table tr:last-child td{border-bottom:0}
+  .account-md-table tbody tr:hover{background:rgba(255,255,255,.03)}
+
+  /* Zero-Dependency Safe LaTeX Math Styling */
+  .account-math-block{margin:10px 0;padding:12px 16px;border-radius:12px;background:rgba(15,23,42,.56);border:1px solid rgba(129,140,248,.22);font:500 17px/1.55 Georgia,"Times New Roman",serif;text-align:center;overflow-x:auto;color:#f1f5f9}
+  .account-math-inline{font:500 1.03em/1.2 Georgia,"Times New Roman",serif;padding:0 2px;color:#e0e7ff}
+  .math-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 4px;line-height:1.15;font-size:.88em}
+  .math-num{padding:0 4px 2px;border-bottom:1px solid currentColor}
+  .math-den{padding:2px 4px 0}
+  .math-sqrt{display:inline-flex;align-items:baseline;margin:0 2px}
+  .math-sqrt-sign{font-size:1.12em;margin-right:1px}
+  .math-rad{border-top:1px solid currentColor;padding:0 3px}
+  .math-bf{font-weight:700}
+  .math-rm{font-family:var(--sans);font-style:normal}
+
+  /* Grounding Source Citation Chips */
+  .account-sources-bar{display:grid;gap:6px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12)}
+  .account-sources-label{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc}
+  .account-sources-list{display:flex;flex-wrap:wrap;gap:6px}
+  .account-source-chip{display:inline-flex;align-items:center;gap:6px;max-width:260px;padding:5px 10px;border-radius:999px;border:1px solid rgba(56,189,248,.26);background:rgba(14,165,233,.1);color:#e0f2fe;text-decoration:none;font:500 12px/1.2 var(--sans);transition:background .15s ease,border-color .15s ease,transform .12s ease}
+  .account-source-chip:hover{background:rgba(14,165,233,.22);border-color:rgba(56,189,248,.58);transform:translateY(-1px)}
+  .account-source-dot{width:6px;height:6px;border-radius:50%;background:#38bdf8;flex:none}
+  .account-source-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .account-source-host{color:#7dd3fc;font:400 10.5px var(--mono);flex:none}
+
+  /* Interactive Task Mode Checklist Board & Progress Bar */
+  .account-task-progress{margin:8px 0 10px;padding:10px 12px;border-radius:12px;background:rgba(16,185,129,.1);border:1px solid rgba(52,211,153,.28);display:grid;gap:7px}
+  .account-task-progress.is-complete{background:rgba(16,185,129,.18);border-color:rgba(52,211,153,.58)}
+  .account-task-progress-head{display:flex;align-items:center;justify-content:space-between;font:600 12px/1 var(--sans);color:#a7f3d0}
+  .account-task-progress-pct{font-family:var(--mono);color:#d9f16c}
+  .account-task-progress-track{height:6px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}
+  .account-task-progress-fill{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#06b6d4,#34d399,#d9f16c);transition:width .28s cubic-bezier(.22,1,.36,1)}
+  .account-task-list{list-style:none!important;padding-left:0!important;display:grid;gap:7px;margin:6px 0}
+  .account-task-item{padding:9px 11px;border-radius:11px;border:1px solid rgba(52,211,153,.18);background:rgba(8,22,26,.55);transition:border-color .16s ease,background .16s ease,opacity .16s ease}
+  .account-task-item.is-done{background:rgba(16,185,129,.08);border-color:rgba(52,211,153,.32)}
+  .account-task-item.is-done .account-task-step-body{text-decoration:line-through;opacity:.62}
+  .account-task-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .account-task-check-label{display:flex;align-items:flex-start;gap:9px;flex:1;min-width:0;cursor:pointer}
+  .account-task-check{width:17px;height:17px;margin-top:2px;flex:none;accent-color:#10b981;cursor:pointer}
+  .account-task-step-body{min-width:0;flex:1}
+  .account-task-ask-btn{flex:none;padding:4px 9px;border-radius:8px;border:1px solid rgba(52,211,153,.3);background:rgba(16,185,129,.12);color:#a7f3d0;font:600 11px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,border-color .15s ease}
+  .account-task-ask-btn:hover{background:rgba(16,185,129,.26);border-color:rgba(110,231,183,.62);color:#ecfdf5}
+
+  /* Sidebar Pin, Rename, Inline Input & Search Snippet */
+  .account-history-row.is-pinned .account-history-open{border-left:2px solid #facc15;padding-left:8px}
+  .account-history-copy{display:grid;gap:2px;min-width:0;flex:1;text-align:left}
+  .account-history-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .account-history-snippet{font:400 11px/1.25 var(--sans);font-style:normal;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .account-history-actions{display:flex;align-items:center;gap:1px;flex:none}
+  .account-history-pin,.account-history-rename{flex:0 0 24px;width:24px;height:26px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:13px;cursor:pointer;opacity:.65;transition:background .14s ease,color .14s ease,opacity .14s ease}
+  .account-history-pin.is-pinned{color:#facc15;opacity:1}
+  .account-history-row:hover .account-history-pin,.account-history-row:hover .account-history-rename{opacity:1}
+  .account-history-pin:hover,.account-history-rename:hover{background:#2a2d36;color:#e2e8f0}
+  .account-history-rename-form{display:flex;align-items:center;gap:4px;width:100%;padding:2px 0}
+  .account-history-rename-input{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid rgba(129,140,248,.55);background:#121520;color:#f8fafc;font:500 13px/1.2 var(--sans)}
+  .account-history-act-btn{width:26px;height:26px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:#1f2433;color:#e2e8f0;cursor:pointer;display:grid;place-items:center;font-size:13px;flex:none}
+  .account-history-act-btn.is-save{background:#4f46e5;border-color:#6366f1;color:#fff}
+
+  /* In-Workspace Quick Settings Dialog */
+  .account-settings-dialog{padding:0;border:0;background:transparent;max-width:min(500px,calc(100vw - 24px));width:100%;color:#f1f5f9;overflow:visible}
+  .account-settings-dialog::backdrop{background:rgba(3,6,15,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  .account-settings-card{display:grid;gap:16px;padding:22px;border-radius:20px;background:rgba(13,17,30,.96);border:1px solid rgba(129,140,248,.26);box-shadow:0 24px 64px rgba(0,0,0,.65)}
+  .account-settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .account-settings-head h2{margin:0;font:700 18px/1.25 var(--display);color:#f8fafc}
+  .account-settings-desc{margin:4px 0 0;font:400 12.5px/1.45 var(--sans);color:#94a3b8}
+  .account-settings-group{display:grid;gap:7px}
+  .account-settings-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .account-settings-label{font:600 12.5px/1.2 var(--sans);color:#cbd5e1}
+  .account-settings-count{font:500 11px/1 var(--mono);color:#94a3b8}
+  .account-seg-row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(148,163,184,.16)}
+  .account-seg-btn{padding:8px 8px;border:0;border-radius:9px;background:transparent;color:#94a3b8;font:600 12.5px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
+  .account-seg-btn:hover{color:#e2e8f0;background:rgba(255,255,255,.05)}
+  .account-seg-btn[aria-checked="true"]{background:linear-gradient(135deg,rgba(99,102,241,.4),rgba(14,165,233,.34));color:#ffffff;box-shadow:0 2px 10px rgba(79,70,229,.28)}
+  .account-settings-textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.24);background:rgba(7,10,20,.82);color:#f1f5f9;font:400 13.5px/1.5 var(--sans);resize:vertical;min-height:76px}
+  .account-settings-textarea:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.22)}
+  .account-settings-hint{margin:0;font:400 11.5px/1.4 var(--sans);color:#94a3b8}
+  .account-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}
+  .account-settings-status{font:500 12px/1 var(--sans);color:#6ee7b7}
+  .account-settings-done{padding:9px 18px;border:0;border-radius:10px;background:linear-gradient(135deg,#6366f1,#0ea5e9);color:#ffffff;font:700 13px/1 var(--sans);cursor:pointer}
+  .account-settings-done:hover{filter:brightness(1.08)}
+
+  /* Floating Undo / Status Toast */
+  .account-toast{position:fixed;left:50%;bottom:26px;z-index:160;transform:translate(-50%,14px);opacity:0;display:inline-flex;align-items:center;gap:10px;max-width:min(460px,calc(100vw - 24px));padding:10px 14px;border-radius:14px;background:rgba(15,23,42,.95);border:1px solid rgba(129,140,248,.38);box-shadow:0 16px 40px rgba(0,0,0,.55);color:#f1f5f9;font:500 13px/1.35 var(--sans);transition:opacity .18s ease,transform .2s cubic-bezier(.22,1,.36,1)}
+  .account-toast.is-visible{opacity:1;transform:translate(-50%,0)}
+  .account-toast[hidden]{display:none}
+  .account-toast-action{padding:5px 11px;border-radius:8px;border:0;background:linear-gradient(135deg,#6366f1,#38bdf8);color:#fff;font:700 12px/1 var(--sans);cursor:pointer;flex:none}
+  .account-toast-close{border:0;background:transparent;color:#94a3b8;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px}
+
+  /* Static Battery-Saver Background Mode */
+  html[data-bg-quality="minimal"] .scifi-gl-canvas,html[data-bg-quality="minimal"] .scifi-canvas,html[data-bg-quality="minimal"] .scifi-layer{display:none!important}
+  html[data-bg-quality="minimal"] .account-main{background:radial-gradient(ellipse at 50% 0%,#0f1526 0%,#070911 58%,#04060c 100%)!important}
+  html[data-bg-quality="minimal"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 0%,#072226 0%,#051015 58%,#03080c 100%)!important}
+
+  /* Light Mode styling for v2.1 components (System Light OR Manual Light override) */
+  @media(prefers-color-scheme:light){
+    .account-top-action{background:rgba(255,255,255,.82);border-color:rgba(99,102,241,.2);color:#334155}
+    .account-top-action:hover{background:#e0e7ff;color:#1e1b4b}
+    .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}
+    .account-websearch-btn[aria-pressed="true"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1;box-shadow:none}
+    .account-msg-actions{border-top-color:rgba(15,23,42,.09)}
+    .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}
+    .account-msg-act-btn:hover{background:rgba(99,102,241,.12);color:#1e1b4b}
+    .account-msg-act-btn.is-active{background:rgba(16,185,129,.14);border-color:rgba(5,150,105,.38);color:#047857}
+    .account-user-edit-btn{background:rgba(15,23,42,.05);border-color:rgba(15,23,42,.14);color:#475569}
+    .account-user-edit-input{background:#ffffff;color:#0f172a;border-color:#6366f1}
+    .account-code-block{background:#0f172a;border-color:#cbd5e1;box-shadow:0 6px 18px rgba(15,23,42,.08)}
+    .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}
+    .account-md-table th{background:#eef2ff;color:#1e1b4b}
+    .account-md-table td{color:#1e293b;border-bottom-color:#e2e8f0}
+    .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}
+    .account-math-inline{color:#1e1b4b}
+    .account-sources-label{color:#0369a1}
+    .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}
+    .account-source-host{color:#0284c7}
+    .account-task-progress{background:rgba(16,185,129,.08);border-color:rgba(13,148,136,.26)}
+    .account-task-progress-head{color:#0f766e}
+    .account-task-progress-pct{color:#047857}
+    .account-task-progress-track{background:rgba(15,23,42,.09)}
+    .account-task-item{background:rgba(255,255,255,.85);border-color:rgba(13,148,136,.22)}
+    .account-task-ask-btn{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#0f766e}
+    .account-history-pin:hover,.account-history-rename:hover{background:#dce3d8;color:#1e293b}
+    .account-history-rename-input{background:#ffffff;color:#0f172a}
+    .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a;box-shadow:0 24px 60px rgba(15,23,42,.18)}
+    .account-settings-head h2,.account-settings-label{color:#0f172a}
+    .account-settings-desc,.account-settings-hint,.account-settings-count{color:#64748b}
+    .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}
+    .account-seg-btn{color:#475569}
+    .account-seg-btn[aria-checked="true"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}
+    .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}
+    .account-settings-status{color:#059669}
+    html[data-bg-quality="minimal"] .account-main{background:radial-gradient(ellipse at 50% 0%,#e8eefb 0%,#f4f7fc 60%,#f8fafd 100%)!important}
+    html[data-bg-quality="minimal"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 0%,#def4ee 0%,#eef9f6 60%,#f5fbf9 100%)!important}
+  }
+
+  /* Explicit Manual Light Override (works even when OS is in Dark mode) */
+  html[data-theme="light"]{color-scheme:light}
+  html[data-theme="light"] .account-workspace{background:#f7f8f3!important;color:#1e293b!important}
+  html[data-theme="light"] .account-sidebar{background:#eef2f7!important;border-right-color:#dbe3ee!important;color:#1e293b!important}
+  html[data-theme="light"] .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important;color:#1e293b!important}
+  html[data-theme="light"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}
+  html[data-theme="light"] .account-topbar,html[data-theme="light"] .account-home-title,html[data-theme="light"] .account-app-name{color:#0f172a!important}
+  html[data-theme="light"] .account-home p,html[data-theme="light"] .account-composer-meta,html[data-theme="light"] .account-workspace-note{color:#475569!important;text-shadow:none!important}
+  html[data-theme="light"] .account-new-chat,html[data-theme="light"] .account-search,html[data-theme="light"] .account-mode-item{background:#ffffff!important;border-color:#d8e1ec!important;color:#1e293b!important}
+  html[data-theme="light"] .account-mode-item.active{background:#e0e7ff!important;border-color:#818cf8!important;color:#1e1b4b!important}
+  html[data-theme="light"] .account-search input{color:#0f172a!important}
+  html[data-theme="light"] .account-history-open{color:#1e293b!important}
+  html[data-theme="light"] .account-history-open[aria-current="true"]{background:#dfe8f6!important;color:#0f172a!important}
+  html[data-theme="light"] .account-composer-shell{background:rgba(244,247,253,.88)!important;border-color:rgba(99,102,241,.24)!important;box-shadow:0 12px 32px rgba(30,41,82,.1)!important}
+  html[data-theme="light"] .account-composer{background:#ffffff!important;border-color:rgba(99,102,241,.2)!important}
+  html[data-theme="light"] .account-composer textarea{color:#0f172a!important}
+  html[data-theme="light"] .account-effort-trigger{color:#334155!important}
+  html[data-theme="light"] .account-user-message{background:rgba(234,240,252,.94)!important;border-color:rgba(99,102,241,.26)!important;color:#182036!important}
+  html[data-theme="light"] .account-assistant-message{background:rgba(255,255,255,.92)!important;border-color:rgba(99,102,241,.18)!important;color:#182032!important;text-shadow:none!important}
+  html[data-theme="light"] .account-top-action{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.22);color:#334155}
+  html[data-theme="light"] .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.15);color:#475569}
+  html[data-theme="light"] .account-websearch-btn[aria-pressed="true"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1}
+  html[data-theme="light"] .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}
+  html[data-theme="light"] .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a}
+  html[data-theme="light"] .account-settings-head h2,html[data-theme="light"] .account-settings-label{color:#0f172a}
+  html[data-theme="light"] .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}
+  html[data-theme="light"] .account-seg-btn{color:#475569}
+  html[data-theme="light"] .account-seg-btn[aria-checked="true"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}
+  html[data-theme="light"] .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}
+  html[data-theme="light"] .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}
+  html[data-theme="light"] .account-md-table th{background:#eef2ff;color:#1e1b4b}
+  html[data-theme="light"] .account-md-table td{color:#1e293b}
+  html[data-theme="light"] .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}
+  html[data-theme="light"] .account-math-inline{color:#1e1b4b}
+  html[data-theme="light"] .account-task-item{background:rgba(255,255,255,.88);border-color:rgba(13,148,136,.24)}
+  html[data-theme="light"] .account-task-progress-head{color:#0f766e}
+  html[data-theme="light"] .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}
+
+  /* Explicit Manual Dark Override (works even when OS is in Light mode) */
+  html[data-theme="dark"]{color-scheme:dark}
+  html[data-theme="dark"] .account-workspace{background:#050609!important;color:#f1f5f9!important}
+  html[data-theme="dark"] .account-sidebar{background:#0e1017!important;border-right-color:#202534!important;color:#e2e8f0!important}
+  html[data-theme="dark"] .account-main{background:radial-gradient(ellipse at 50% 108%,#111938 0%,#090d1b 42%,#04060d 100%)!important;color:#f1f5f9!important}
+  html[data-theme="dark"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#072c38 0%,#051420 44%,#030910 100%)!important}
+  html[data-theme="dark"] .account-topbar,html[data-theme="dark"] .account-home-title,html[data-theme="dark"] .account-app-name{color:#f8fafc!important}
+  html[data-theme="dark"] .account-composer-shell{background:rgba(8,10,20,.82)!important;border-color:rgba(129,140,248,.22)!important}
+  html[data-theme="dark"] .account-composer{background:rgba(16,19,32,.88)!important;border-color:rgba(148,163,184,.18)!important}
+  html[data-theme="dark"] .account-composer textarea{color:#eef2ff!important}
+  html[data-theme="dark"] .account-user-message{background:rgba(18,24,44,.88)!important;border-color:rgba(129,140,248,.28)!important;color:#f1f5f9!important}
+  html[data-theme="dark"] .account-assistant-message{background:rgba(10,13,24,.78)!important;border-color:rgba(148,163,184,.18)!important;color:#eef2f8!important}
+  html[data-theme="dark"] .account-settings-card{background:rgba(13,17,30,.96);border-color:rgba(129,140,248,.28);color:#f1f5f9}
+  html[data-theme="dark"] .account-settings-head h2,html[data-theme="dark"] .account-settings-label{color:#f8fafc}
+  html[data-theme="dark"] .account-seg-row{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.16)}
+  html[data-theme="dark"] .account-seg-btn{color:#94a3b8}
+  html[data-theme="dark"] .account-settings-textarea{background:rgba(7,10,20,.82);border-color:rgba(148,163,184,.24);color:#f1f5f9}
+/* CHATDOG_V2_UI_CSS_END */
 </style>
 <style id="chatdog-landing-v2">
   /* 2026 Next-Gen Sci-Fi Landing & Sign-In Portal Redesign (Dark + Light) */
@@ -1100,14 +1350,14 @@
         <div class="scifi-readability-vignette"></div>
       </div>
       <div class="scifi-mode-hud" id="account-scifi-hud" aria-hidden="true"><span class="scifi-hud-bracket scifi-hud-bracket--l"></span><div class="scifi-hud-core"><div class="scifi-hud-kicker" id="account-scifi-hud-kicker">SYS.LINK // 02 · DOG ULTRA</div><div class="scifi-hud-title" id="account-scifi-hud-title">戰術任務矩陣 · 已鎖定 DOG ULTRA</div><div class="scifi-hud-bar"><i></i></div></div><span class="scifi-hud-bracket scifi-hud-bracket--r"></span></div>
-      <header class="account-topbar"><div class="account-top-left"><button class="account-icon-button" id="account-top-toggle" aria-controls="account-sidebar" type="button" aria-label="開啟側欄"><span class="account-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><span id="account-mode-title">對話</span></div><div class="account-top-right"><span class="account-local-badge" id="account-cloud-badge"><i></i><span id="account-cloud-badge-text">雲端同步</span></span><span class="account-avatar-top" aria-hidden="true" id="account-avatar-top">C</span></div></header>
+      <header class="account-topbar"><div class="account-top-left"><button class="account-icon-button" id="account-top-toggle" aria-controls="account-sidebar" type="button" aria-label="開啟側欄"><span class="account-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><span id="account-mode-title">對話</span></div><div class="account-top-right"><button class="account-top-action" id="account-export-btn" type="button" hidden aria-label="匯出對話（Markdown）" title="匯出對話（Markdown）"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button><button class="account-top-action" id="account-settings-btn" type="button" aria-label="工作區設定" title="工作區設定"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button><span class="account-local-badge" id="account-cloud-badge"><i></i><span id="account-cloud-badge-text">雲端同步</span></span><span class="account-avatar-top" aria-hidden="true" id="account-avatar-top">C</span></div></header>
       <section class="account-home" id="account-home"><img class="account-home-avatar" src="avatar.jpg" alt="ChatDOG"><div class="account-home-mode" id="account-home-mode">CHATDOG · 對話</div><div class="account-home-title"><span class="account-greeting-prefix" id="account-greeting-prefix">你好，</span><span id="account-greeting"></span></div><p id="account-home-subtitle">今日想由咩開始？</p></section>
       <section class="account-thread" id="account-thread" hidden></section>
-      <div class="account-composer-position"><div class="account-composer-shell" id="account-composer-shell"><form class="account-composer" id="account-chat-form"><div class="account-composer-context" aria-hidden="true"><span class="account-composer-mode-dot"></span><span id="account-composer-mode">對話</span><small id="account-composer-hint">直接問 ChatDOG 任何問題</small></div><div class="account-attachments" id="account-attachments" hidden aria-label="已附加圖片與檔案"></div><input type="file" id="account-photo-input" accept="image/*" multiple hidden><input type="file" id="account-file-input" accept=".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.cc,.h,.hpp,.go,.rs,.rb,.php,.sh,.bash,.zsh,.sql,.yaml,.yml,.toml,.ini,.env,.log,.svg,application/pdf,text/*,audio/*" multiple hidden><div class="account-drop-hint" id="account-drop-hint" hidden aria-hidden="true">放開即可附加圖片或檔案</div><label class="sr" for="account-prompt">輸入訊息</label><textarea id="account-prompt" rows="1" placeholder="問 ChatDOG 任何問題，可加相片、檔案或語音…"></textarea><div class="account-voice-banner" id="account-voice-banner" hidden role="status" aria-live="polite"><span class="account-voice-dot" aria-hidden="true"></span><span class="account-voice-text" id="account-voice-text">正在聆聽…</span><span class="account-voice-timer" id="account-voice-timer"></span><button type="button" class="account-voice-cancel" id="account-voice-cancel">取消</button></div><div class="account-composer-bottom"><div class="account-composer-left"><div class="account-pop-wrap"><button type="button" class="account-tool-btn account-plus-btn" id="account-attach-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-attach-menu" aria-label="附加圖片或檔案" title="附加圖片或檔案"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><div class="account-popover account-attach-menu" id="account-attach-menu" role="menu" hidden><button type="button" class="account-pop-item" id="account-add-photo" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5.2-5.2a1.5 1.5 0 0 0-2.1 0L6 18.5"/></svg></span><span class="account-pop-copy"><b id="account-add-photo-label">上傳相片</b><small id="account-add-photo-desc">PNG、JPG、WebP（支援貼上截圖）</small></span></button><button type="button" class="account-pop-item" id="account-add-file" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></span><span class="account-pop-copy"><b id="account-add-file-label">上傳檔案</b><small id="account-add-file-desc">PDF、文字、CSV、程式碼或音訊</small></span></button><div class="account-pop-foot" id="account-attach-limit-note">最多 5 個附件 · 單檔上限 4 MB</div></div></div><div class="account-pop-wrap account-effort-wrap"><button type="button" class="account-effort-trigger" id="account-effort-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="account-effort-bar" aria-label="選擇 AI 思考強度"><img class="account-sparkle-icon" src="/avatar.jpg" alt="" aria-hidden="true" width="20" height="20"><span class="account-effort-trigger-text" id="account-effort-trigger-text">DOG Lite · 極速</span><svg class="account-chevron-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="account-popover account-effort-menu" id="account-effort-bar" role="menu" aria-label="DOG 模型與思考強度" hidden><div class="account-pop-head" id="account-effort-label">DOG 模型與思考強度</div><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="low" aria-checked="true" tabindex="0"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">極速</b><small class="account-effort-sub">DOG Lite · 最快回覆</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="medium" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">均衡</b><small class="account-effort-sub">DOG Pro · 均衡推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="high" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">深度</b><small class="account-effort-sub">DOG Ultra · 深度推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button></div></div></div><div class="account-composer-right"><button type="button" class="account-tool-btn account-voice-btn" id="account-voice-btn" aria-pressed="false" aria-label="即時語音輸入" title="即時語音輸入"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg></button><button type="button" class="account-ai-voice-btn" id="account-ai-voice-btn" aria-pressed="false" aria-label="AI 高準度語音轉文字" title="AI 高準度語音轉文字"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 10.5v3M9.5 7.5v9M13 5.5v13M16.5 9.5v5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path fill="currentColor" d="M18.6 3.2c.25 1.8 1.55 3.1 3.35 3.35-1.8.25-3.1 1.55-3.35 3.35-.25-1.8-1.55-3.1-3.35-3.35 1.8-.25 3.1-1.55 3.35-3.35z"/></svg></button><button class="account-send" id="account-send-btn" type="submit" aria-label="送出訊息" title="送出訊息"><svg class="account-send-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="account-stop-square" aria-hidden="true"></span></button></div></div></form></div><div class="account-composer-meta"><span id="account-chat-status" role="status" aria-live="polite">雲端同步 · AI 會回覆你</span></div></div>
+      <div class="account-composer-position"><div class="account-composer-shell" id="account-composer-shell"><form class="account-composer" id="account-chat-form"><div class="account-composer-context" aria-hidden="true"><span class="account-composer-mode-dot"></span><span id="account-composer-mode">對話</span><small id="account-composer-hint">直接問 ChatDOG 任何問題</small></div><div class="account-attachments" id="account-attachments" hidden aria-label="已附加圖片與檔案"></div><input type="file" id="account-photo-input" accept="image/*" multiple hidden><input type="file" id="account-file-input" accept=".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.cc,.h,.hpp,.go,.rs,.rb,.php,.sh,.bash,.zsh,.sql,.yaml,.yml,.toml,.ini,.env,.log,.svg,application/pdf,text/*,audio/*" multiple hidden><div class="account-drop-hint" id="account-drop-hint" hidden aria-hidden="true">放開即可附加圖片或檔案</div><label class="sr" for="account-prompt">輸入訊息</label><textarea id="account-prompt" rows="1" placeholder="問 ChatDOG 任何問題，可加相片、檔案或語音…"></textarea><div class="account-voice-banner" id="account-voice-banner" hidden role="status" aria-live="polite"><span class="account-voice-dot" aria-hidden="true"></span><span class="account-voice-text" id="account-voice-text">正在聆聽…</span><span class="account-voice-timer" id="account-voice-timer"></span><button type="button" class="account-voice-cancel" id="account-voice-cancel">取消</button></div><div class="account-composer-bottom"><div class="account-composer-left"><div class="account-pop-wrap"><button type="button" class="account-tool-btn account-plus-btn" id="account-attach-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-attach-menu" aria-label="附加圖片或檔案" title="附加圖片或檔案"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><div class="account-popover account-attach-menu" id="account-attach-menu" role="menu" hidden><button type="button" class="account-pop-item" id="account-add-photo" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5.2-5.2a1.5 1.5 0 0 0-2.1 0L6 18.5"/></svg></span><span class="account-pop-copy"><b id="account-add-photo-label">上傳相片</b><small id="account-add-photo-desc">PNG、JPG、WebP（支援貼上截圖）</small></span></button><button type="button" class="account-pop-item" id="account-add-file" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></span><span class="account-pop-copy"><b id="account-add-file-label">上傳檔案</b><small id="account-add-file-desc">PDF、文字、CSV、程式碼或音訊</small></span></button><div class="account-pop-foot" id="account-attach-limit-note">最多 5 個附件 · 單檔上限 4 MB</div></div></div><div class="account-pop-wrap account-effort-wrap"><button type="button" class="account-effort-trigger" id="account-effort-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="account-effort-bar" aria-label="選擇 AI 思考強度"><img class="account-sparkle-icon" src="/avatar.jpg" alt="" aria-hidden="true" width="20" height="20"><span class="account-effort-trigger-text" id="account-effort-trigger-text">DOG Lite · 極速</span><svg class="account-chevron-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="account-popover account-effort-menu" id="account-effort-bar" role="menu" aria-label="DOG 模型與思考強度" hidden><div class="account-pop-head" id="account-effort-label">DOG 模型與思考強度</div><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="low" aria-checked="true" tabindex="0"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">極速</b><small class="account-effort-sub">DOG Lite · 最快回覆</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="medium" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">均衡</b><small class="account-effort-sub">DOG Pro · 均衡推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="high" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">深度</b><small class="account-effort-sub">DOG Ultra · 深度推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button></div></div><button type="button" class="account-websearch-btn" id="account-websearch-btn" aria-pressed="false" aria-label="聯網搜尋" title="開啟 Google 即時聯網搜尋"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span id="account-websearch-label">聯網搜尋</span></button></div><div class="account-composer-right"><button type="button" class="account-tool-btn account-voice-btn" id="account-voice-btn" aria-pressed="false" aria-label="即時語音輸入" title="即時語音輸入"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg></button><button type="button" class="account-ai-voice-btn" id="account-ai-voice-btn" aria-pressed="false" aria-label="AI 高準度語音轉文字" title="AI 高準度語音轉文字"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 10.5v3M9.5 7.5v9M13 5.5v13M16.5 9.5v5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path fill="currentColor" d="M18.6 3.2c.25 1.8 1.55 3.1 3.35 3.35-1.8.25-3.1 1.55-3.35 3.35-.25-1.8-1.55-3.1-3.35-3.35 1.8-.25 3.1-1.55 3.35-3.35z"/></svg></button><button class="account-send" id="account-send-btn" type="submit" aria-label="送出訊息" title="送出訊息"><svg class="account-send-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="account-stop-square" aria-hidden="true"></span></button></div></div></form></div><div class="account-composer-meta"><span id="account-chat-status" role="status" aria-live="polite">雲端同步 · AI 會回覆你</span></div></div>
       <p class="account-workspace-note" id="account-workspace-note">帳戶與對話紀錄安全儲存於 Cloudflare；請勿輸入極度敏感私密資料</p>
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.0.19" defer></script>
+  <script src="/app.js?v=2.1.0" defer></script>
 </body>
 </html>

@@ -11,6 +11,8 @@ export const PAGE_CSP =
   "font-src 'self' https://fonts.gstatic.com data:; " +
   "img-src 'self' data: blob:; " +
   "connect-src 'self'; " +
+  "manifest-src 'self'; " +
+  "worker-src 'self'; " +
   "form-action 'self'; " +
   "frame-ancestors 'none'; " +
   "base-uri 'self'";
