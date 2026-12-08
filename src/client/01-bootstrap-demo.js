@@ -84,12 +84,38 @@
   // =========================================================================
   (function initLandingDemo() {
     const output = q(".reply-text");
+    const replyBox = output?.closest(".reply");
     const field = q("#prompt");
     const composerForm = q(".composer");
     const menu = q(".menu");
     if (composerForm && !composerForm.dataset.chatdogDemoBound) {
       composerForm.dataset.chatdogDemoBound = "1";
       let turn = 0;
+      let demoComposing = false;
+      let demoCompEndAt = 0;
+
+      const ensureDemoUserEcho = () => {
+        if (!replyBox) return null;
+        let wrap = q("#chatdog-demo-user-echo");
+        if (!wrap) {
+          wrap = document.createElement("div");
+          wrap.id = "chatdog-demo-user-echo";
+          wrap.className = "demo-user-echo";
+          wrap.hidden = true;
+          const bubble = document.createElement("div");
+          bubble.className = "demo-user-bubble";
+          const lbl = document.createElement("span");
+          lbl.className = "demo-user-label";
+          lbl.id = "chatdog-demo-user-label";
+          const txt = document.createElement("span");
+          txt.id = "chatdog-demo-user-text";
+          bubble.append(lbl, txt);
+          wrap.append(bubble);
+          replyBox.before(wrap);
+        }
+        return wrap;
+      };
+
       const respond = (text, origPromptKey = "") => {
         const clean = String(text || "").trim();
         if (!clean || !output || !field) return;
@@ -98,12 +124,27 @@
         output.dataset.chatdogDemoTurn = String(turn);
         output.dataset.chatdogDemoPrompt = clean;
         output.dataset.chatdogDemoPromptOrig = origPromptKey || "";
+
+        const echoWrap = ensureDemoUserEcho();
+        if (echoWrap) {
+          const lbl = q("#chatdog-demo-user-label", echoWrap);
+          const txt = q("#chatdog-demo-user-text", echoWrap);
+          if (lbl) lbl.textContent = typeof t === "function" ? t("demoYouLabel") : "YOU ASKED";
+          if (txt) txt.textContent = clean;
+          echoWrap.hidden = false;
+        }
+
         const lang = LANDING_TRANSLATIONS[currentLanguage] ? currentLanguage : "en";
         output.textContent = formatLandingDemoReply(clean, turn, lang);
+        if (replyBox) {
+          replyBox.classList.remove("is-updated");
+          void replyBox.offsetWidth;
+          replyBox.classList.add("is-updated");
+        }
         turn += 1;
         field.value = "";
         field.style.height = "auto";
-        output.closest(".reply")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        (echoWrap || replyBox)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       };
       qa(".prompt-card").forEach(btn => {
         const origKey = btn.dataset.prompt || "";
@@ -115,6 +156,8 @@
         demoLinks[0].addEventListener("click", event => {
           event.preventDefault();
           demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 0));
+          const echoWrap = q("#chatdog-demo-user-echo");
+          if (echoWrap) echoWrap.hidden = true;
           if (output) {
             delete output.dataset.chatdogDemoEdited;
             output.dataset.chatdogDemoState = "welcome";
@@ -130,6 +173,8 @@
         demoLinks[1].addEventListener("click", event => {
           event.preventDefault();
           demoLinks.forEach((link, idx) => link.classList.toggle("active", idx === 1));
+          const echoWrap = q("#chatdog-demo-user-echo");
+          if (echoWrap) echoWrap.hidden = true;
           if (output) {
             output.dataset.chatdogDemoEdited = "1";
             output.dataset.chatdogDemoState = "recent";
@@ -148,9 +193,30 @@
         respond(field ? field.value : "");
       });
       if (field) {
+        field.addEventListener("compositionstart", () => {
+          demoComposing = true;
+        });
+        field.addEventListener("compositionend", () => {
+          demoComposing = false;
+          demoCompEndAt = Date.now();
+        });
         field.addEventListener("input", () => {
           field.style.height = "auto";
           field.style.height = Math.min(field.scrollHeight, 95) + "px";
+        });
+        field.addEventListener("keydown", event => {
+          if (
+            event.key !== "Enter" ||
+            event.shiftKey ||
+            demoComposing ||
+            event.isComposing ||
+            event.keyCode === 229 ||
+            Date.now() - demoCompEndAt < 80
+          ) {
+            return;
+          }
+          event.preventDefault();
+          respond(field.value);
         });
       }
     }

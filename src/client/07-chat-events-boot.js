@@ -75,7 +75,7 @@
     return body;
   }
 
-  async function sendChatStream(payload, signal, onDelta) {
+  async function sendChatStream(payload, signal, onDelta, onStatus = null) {
     const response = await fetch("/api/chat", {
       method: "POST",
       credentials: "same-origin",
@@ -136,6 +136,8 @@
         if (ev?.type === "delta" && typeof ev.text === "string" && ev.text) {
           fullReply += ev.text;
           onDelta(fullReply);
+        } else if (ev?.type === "status" && typeof ev.stage === "string") {
+          onStatus?.(ev.stage);
         } else if (ev?.type === "sources" && Array.isArray(ev.sources)) {
           sources = ev.sources;
         } else if (ev?.type === "done") {
@@ -183,11 +185,17 @@
     editingUserMsgIndex = null;
     const text = String(rawText || "").trim();
     const hasOverrideMessages = Array.isArray(opts?.baseMessagesOverride);
+    const appendIdx = Number.isInteger(opts?.appendToAssistantIndex) ? opts.appendToAssistantIndex : -1;
+    const isContinueAppend =
+      appendIdx >= 0 &&
+      activeConversation &&
+      Array.isArray(activeConversation.messages) &&
+      activeConversation.messages[appendIdx]?.role === "assistant";
     const turnAttachments = isRetry
       ? Array.isArray(retryAttachments)
         ? retryAttachments.slice()
         : []
-      : hasOverrideMessages
+      : hasOverrideMessages || isContinueAppend
         ? []
         : pendingAttachments.slice();
     if (!text && turnAttachments.length === 0) return;
@@ -305,15 +313,52 @@
       }
     };
 
-    const persistTurn = (replyText, { stopped = false, streamedVisibly = false, sources = [] } = {}) => {
+    const persistTurn = (
+      replyText,
+      { stopped = false, streamedVisibly = false, sources = [], truncated = false } = {}
+    ) => {
       const cleanReply = replyText.trim();
       const now = Date.now();
       const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];
-      const userEntry = { role: "user", content: text, at: now };
-      if (storedAttachments.length > 0) userEntry.attachments = storedAttachments;
-      const assistantEntry = { role: "assistant", content: cleanReply, at: Date.now() };
-      if (Array.isArray(sources) && sources.length > 0) assistantEntry.sources = sources;
-      const updatedMessages = existingMessages.concat([userEntry, assistantEntry]);
+      let updatedMessages;
+      if (isContinueAppend && existingMessages[appendIdx]?.role === "assistant") {
+        const prev = existingMessages[appendIdx];
+        const prevText = String(prev.content || "").trimEnd();
+        const needsJoinSpace =
+          prevText &&
+          cleanReply &&
+          /[A-Za-z0-9]$/.test(prevText) &&
+          /^[A-Za-z0-9]/.test(cleanReply);
+        const mergedContent = prevText + (needsJoinSpace ? " " : "") + cleanReply;
+        const mergedSources = [];
+        const seenUrls = new Set();
+        for (const s of [...(Array.isArray(prev.sources) ? prev.sources : []), ...(Array.isArray(sources) ? sources : [])]) {
+          if (s?.url && !seenUrls.has(s.url)) {
+            seenUrls.add(s.url);
+            mergedSources.push(s);
+          }
+        }
+        const nextAssistant = {
+          role: "assistant",
+          content: mergedContent,
+          at: Date.now(),
+          ...(mergedSources.length > 0 ? { sources: mergedSources } : {}),
+          ...(stopped || truncated ? { truncated: true } : {})
+        };
+        updatedMessages = existingMessages.slice();
+        updatedMessages[appendIdx] = nextAssistant;
+      } else {
+        const userEntry = { role: "user", content: text, at: now };
+        if (storedAttachments.length > 0) userEntry.attachments = storedAttachments;
+        const assistantEntry = {
+          role: "assistant",
+          content: cleanReply,
+          at: Date.now(),
+          ...(Array.isArray(sources) && sources.length > 0 ? { sources } : {}),
+          ...(stopped || truncated ? { truncated: true } : {})
+        };
+        updatedMessages = existingMessages.concat([userEntry, assistantEntry]);
+      }
 
       const defaultTitle =
         text || (storedAttachments[0]?.name ? `📎 ${storedAttachments[0].name}` : t("historyFallback"));
@@ -437,6 +482,15 @@
           if (isViewingActiveSend()) {
             scheduleStreamPaint(isFirstDelta);
           }
+        },
+        stage => {
+          if (activeSend !== sendJob || !currentUser) return;
+          const statusMsg = stage === "continuing" ? t("statusContinuing") : stage === "failover" ? t("statusFailover") : "";
+          if (statusMsg && chatStatus) chatStatus.textContent = statusMsg;
+          if (statusMsg && isViewingActiveSend() && threadSection) {
+            const subEl = q('[data-streaming-bubble="true"] .account-wait-label', threadSection);
+            if (subEl) subEl.textContent = statusMsg;
+          }
         }
       );
 
@@ -450,7 +504,8 @@
       persistTurn(answer.reply, {
         stopped: false,
         streamedVisibly: Boolean(sendJob.streamText),
-        sources: Array.isArray(answer.sources) ? answer.sources : []
+        sources: Array.isArray(answer.sources) ? answer.sources : [],
+        truncated: Boolean(answer.truncated)
       });
     } catch (error) {
       cancelPendingStreamRender();

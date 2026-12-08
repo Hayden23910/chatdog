@@ -343,6 +343,12 @@
       settingsCustomHint: "每次對話都會安全附帶此偏好指示（最多 1000 字，僅存於你嘅瀏覽器）。",
       settingsClose: "完成",
       settingsSaved: "設定已自動儲存",
+      truncatedNotice: "此回覆因長度或連線中斷而未完整",
+      continueMsg: "繼續生成",
+      continuePrompt: "請由上一則回覆最後一個字之後無縫繼續寫完，唔好重複前文或重新開頭。",
+      statusFailover: "主通道繁忙，已自動切換高速通道…",
+      statusContinuing: "回覆較長，正在自動續寫剩餘內容…",
+      demoYouLabel: "你剛剛問",
       show: "顯示",
       hide: "隱藏",
       adminCodeLabel: "管理員確認密碼",
@@ -588,6 +594,12 @@
       settingsCustomHint: "每次对话都会安全附带此偏好指令（最多 1000 字，仅保存在本地浏览器）。",
       settingsClose: "完成",
       settingsSaved: "设置已自动保存",
+      truncatedNotice: "此回复因长度或连接中断而未完整",
+      continueMsg: "继续生成",
+      continuePrompt: "请直接从上一条回复最后一个字之后无缝继续写完，不要重复前文或重新开头。",
+      statusFailover: "主通道繁忙，已自动切换高速通道…",
+      statusContinuing: "回复较长，正在自动续写剩余内容…",
+      demoYouLabel: "你刚刚问",
       show: "显示",
       hide: "隐藏",
       adminCodeLabel: "管理员确认密码",
@@ -833,6 +845,12 @@
       settingsCustomHint: "Included safely with each AI request (up to 1000 chars, stored locally in your browser).",
       settingsClose: "Done",
       settingsSaved: "Settings saved automatically",
+      truncatedNotice: "This reply was cut short before finishing",
+      continueMsg: "Continue generating",
+      continuePrompt: "Continue seamlessly from the exact last character of your previous reply without repeating earlier text.",
+      statusFailover: "Primary lane busy — switching to backup lane…",
+      statusContinuing: "Long reply — seamlessly continuing…",
+      demoYouLabel: "YOU ASKED",
       show: "Show",
       hide: "Hide",
       adminCodeLabel: "Admin confirmation password",
@@ -1078,6 +1096,12 @@
       settingsCustomHint: "毎回のリクエストに安全に反映されます（最大 1000 文字、ブラウザに保存）。",
       settingsClose: "完了",
       settingsSaved: "設定を自動保存しました",
+      truncatedNotice: "この返信は長さまたは接続の中断により途中で止まりました",
+      continueMsg: "続きを生成",
+      continuePrompt: "直前の返信の最後の文字から、前文を繰り返さずにそのまま続きを書いて完成させてください。",
+      statusFailover: "回線が混雑しているため高速ルートへ切替中…",
+      statusContinuing: "長文のため自動で続きを生成中…",
+      demoYouLabel: "あなたの質問",
       show: "表示",
       hide: "非表示",
       adminCodeLabel: "管理者確認用パスワード",
@@ -1321,6 +1345,10 @@
       const turnIdx = Number(demoOut.dataset.chatdogDemoTurn || 0);
       if (promptDisplay) {
         demoOut.textContent = formatLandingDemoReply(promptDisplay, turnIdx, langCode);
+        const echoLbl = q("#chatdog-demo-user-label");
+        const echoTxt = q("#chatdog-demo-user-text");
+        if (echoLbl) echoLbl.textContent = t("demoYouLabel");
+        if (echoTxt) echoTxt.textContent = promptDisplay;
       }
     }
 

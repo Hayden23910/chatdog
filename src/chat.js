@@ -11,22 +11,22 @@ import { checkRateLimit } from "./rate-limit.js";
 import { getSessionUser } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
-  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low, 12s 快速切換) -> 3.8-flash (low, 6s) -> 3.5-flash-lite (low 兜底)
+  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low, 12s 快速切換) -> 3.8-flash (low, 4.5s) -> 3.5-flash-lite (low 兜底)
   low: [
     { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 12000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 6000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 4500 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 }
   ],
-  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium, 24s 快速切換) -> 3.8-flash (medium, 8s) -> 3.5-flash-lite (medium 兜底)
+  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium, 24s 快速切換) -> 3.8-flash (medium, 6.5s) -> 3.5-flash-lite (medium 兜底)
   medium: [
     { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 24000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 8000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 6500 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 25000 }
   ],
-  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 75s) -> 3.8-flash (high, 12s) -> 3.5-flash-lite (high, 45s 兜底)
+  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 75s) -> 3.8-flash (high, 9s) -> 3.5-flash-lite (high, 45s 兜底)
   high: [
     { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 75000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 12000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 9000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 45000 }
   ]
 };
@@ -64,17 +64,17 @@ const STREAM_FINAL_RETRY_DELAYS_MS = [180, 750];
 const STREAM_RESCUE_FINAL_RETRY_DELAYS_MS = [900];
 const TRANSIENT_SPIKE_RESCUE_DELAY_MS = 1200;
 const MIN_RESCUE_BUDGET_MS = 12000;
-const BACKUP_DEGRADED_COOLDOWN_MS = 60000;
-const BACKUP_DEGRADED_PROBE_TIMEOUT_MS = 2500;
+const BACKUP_DEGRADED_COOLDOWN_MS = 90000;
+const BACKUP_DEGRADED_PROBE_TIMEOUT_MS = 2200;
 const backupDegradedUntil = new Map();
 const UPSTREAM_TIMEOUT_MS = 12000;
 const STREAM_FIRST_TOKEN_TIMEOUT_MS = 12000;
-const STREAM_CHUNK_TIMEOUT_MS = 20000;
+const STREAM_CHUNK_TIMEOUT_MS = 35000;
 const STREAM_KEEPALIVE_MS = 8000;
 const TOTAL_CHAT_BUDGET_MS = 180000;
 const EFFORT_TIMEOUTS_MS = {
-  low: { connect: 12000, buffered: 20000, budget: 60000 },
-  medium: { connect: 24000, buffered: 34000, budget: 95000 },
+  low: { connect: 12000, buffered: 20000, budget: 85000 },
+  medium: { connect: 24000, buffered: 34000, budget: 110000 },
   high: { connect: 75000, buffered: 90000, budget: 180000 }
 };
 export const MAX_CHAT_BODY_BYTES = 12 * 1024 * 1024;
@@ -94,7 +94,7 @@ const MAX_OUTPUT_TOKENS_BY_LEVEL = {
   high: 32768,
   xhigh: 32768
 };
-const MAX_CONTINUATIONS = 2;
+const MAX_CONTINUATIONS = 3;
 const ANNOUNCEMENT_EASTER_EGG_REPLY = "喂!我聽唔到announcement 啊!";
 const MULTIMODAL_TIMEOUT_BONUS_MS = 6000;
 
@@ -953,9 +953,12 @@ async function handleStreamingChat(
           for (let targetIdx = 0; targetIdx < targets.length; targetIdx += 1) {
             const { model, thinkingLevel, connectTimeoutMs } = targets[targetIdx];
             const isLastTarget = targetIdx === targets.length - 1;
-            // Only clamp intermediate backups (e.g. chronically slow 3.8-flash), NEVER the final safety-net model
-            const isIntermediateBackup = !isRescuePass && targetIdx > 0 && !isLastTarget;
+            // Clamp recently degraded primary/intermediate models during 503 waves, NEVER the final safety-net model
+            const isIntermediateBackup = !isRescuePass && !isLastTarget;
             if (cancelled) return "handled";
+            if (targetIdx > 0 || isRescuePass) {
+              safeEnqueue(encodeSseEvent(encoder, { type: "status", stage: "failover" }));
+            }
             const baseTimeoutMs = connectTimeoutMs
               ? connectTimeoutMs + (hasAttachments ? MULTIMODAL_TIMEOUT_BONUS_MS : 0)
               : firstTokenTimeoutMs;
@@ -1235,43 +1238,99 @@ async function handleStreamingChat(
               continue;
             }
 
-            // First visible token arrived — stream live deltas and handle MAX_TOKENS continuations
+            // First visible token arrived — stream live deltas and handle automatic continuations
             clearBackupModelDegraded(model, isIntermediateBackup, useHealthTrack);
             stopKeepalive();
             let fullReply = firstText;
             let lastTurnText = firstText;
             let finishReason = firstFinishReason;
             let truncated = false;
+            let midStreamFiltered = false;
+            let continuationsUsed = 0;
+
+            const shouldAutoContinue = reason =>
+              reason === "MAX_TOKENS" ||
+              reason === "STREAM_INTERRUPTED" ||
+              reason === "OTHER" ||
+              reason === "FINISH_REASON_UNSPECIFIED" ||
+              reason === null;
+
+            const openContinuationStream = async contContents => {
+              // Try current model first, then downstream healthy fallback targets (skip earlier failed targets)
+              const contCandidates = [
+                { model, thinkingLevel },
+                ...targets
+                  .slice(targetIdx + 1)
+                  .filter(t => t.model !== model)
+                  .map(t => ({ model: t.model, thinkingLevel: t.thinkingLevel }))
+              ];
+              for (let ci = 0; ci < contCandidates.length; ci += 1) {
+                const cand = contCandidates[ci];
+                const openedCont = await openGeminiSseStream(
+                  cand.model,
+                  systemInstruction,
+                  contContents,
+                  env.GEMINI_API_KEY,
+                  fetchImpl,
+                  deadlineAt,
+                  thinkingEffort,
+                  hasAttachments,
+                  cand.thinkingLevel,
+                  streamAbort.signal,
+                  null,
+                  { allowRetry: ci === contCandidates.length - 1 }
+                );
+                if (openedCont?.ok) return openedCont;
+                openedCont?.detachExternal?.();
+                if (cancelled || deadlineAt - Date.now() <= 2000) break;
+              }
+              return null;
+            };
 
             try {
               safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: firstText }));
 
               if (!streamFinishedEarly) {
-                while (!cancelled) {
-                  const next = await activeIterator.next();
-                  if (next.done) break;
-                  const ev = next.value;
-                  if (ev.upstreamError || ev.contentFiltered) {
-                    truncated = true;
-                    break;
+                try {
+                  while (!cancelled) {
+                    const next = await activeIterator.next();
+                    if (next.done) break;
+                    const ev = next.value;
+                    if (ev.contentFiltered) {
+                      midStreamFiltered = true;
+                      truncated = true;
+                      break;
+                    }
+                    if (ev.upstreamError) {
+                      finishReason = "STREAM_INTERRUPTED";
+                      break;
+                    }
+                    if (ev.sources?.length) collectSources(ev.sources);
+                    if (ev.finishReason) finishReason = ev.finishReason;
+                    if (ev.text) {
+                      fullReply += ev.text;
+                      lastTurnText += ev.text;
+                      safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
+                    }
                   }
-                  if (ev.sources?.length) collectSources(ev.sources);
-                  if (ev.finishReason) finishReason = ev.finishReason;
-                  if (ev.text) {
-                    fullReply += ev.text;
-                    lastTurnText += ev.text;
-                    safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
-                  }
+                } catch (readErr) {
+                  if (cancelled) throw readErr;
+                  finishReason = "STREAM_INTERRUPTED";
                 }
               }
 
-              // Seamlessly continue inside the same SSE stream if MAX_TOKENS hit
+              // Seamlessly continue inside the same SSE stream if MAX_TOKENS, premature EOF, or mid-stream drop occurred
               let contents = geminiMessages;
-              for (let cont = 0; cont < MAX_CONTINUATIONS && !cancelled && finishReason === "MAX_TOKENS"; cont += 1) {
-                if (deadlineAt - Date.now() <= 2000) {
+              for (
+                let cont = 0;
+                cont < MAX_CONTINUATIONS && !cancelled && !midStreamFiltered && shouldAutoContinue(finishReason);
+                cont += 1
+              ) {
+                if (deadlineAt - Date.now() <= 3000) {
                   truncated = true;
                   break;
                 }
+                safeEnqueue(encodeSseEvent(encoder, { type: "status", stage: "continuing" }));
                 contents = [
                   ...contents,
                   { role: "model", parts: [{ text: lastTurnText }] },
@@ -1286,23 +1345,13 @@ async function handleStreamingChat(
                 ];
                 detachExternal?.();
                 detachExternal = null;
-                const contOpened = await openGeminiSseStream(
-                  model,
-                  systemInstruction,
-                  contents,
-                  env.GEMINI_API_KEY,
-                  fetchImpl,
-                  deadlineAt,
-                  thinkingEffort,
-                  hasAttachments,
-                  thinkingLevel,
-                  streamAbort.signal
-                );
+                const contOpened = await openContinuationStream(contents);
                 if (!contOpened?.ok) {
                   contOpened?.detachExternal?.();
                   truncated = true;
                   break;
                 }
+                continuationsUsed += 1;
                 finishReason = null;
                 let contAdded = "";
                 if (!contOpened.isSse) {
@@ -1310,6 +1359,7 @@ async function handleStreamingChat(
                   const contCandidate = contOpened.data?.candidates?.[0];
                   const contBlock = contOpened.data?.promptFeedback?.blockReason;
                   if (contBlock || BLOCKED_REASONS.has(contCandidate?.finishReason)) {
+                    midStreamFiltered = true;
                     truncated = true;
                     break;
                   }
@@ -1340,20 +1390,31 @@ async function handleStreamingChat(
                   deadlineAt,
                   firstTokenTimeoutMs
                 );
-                while (!cancelled) {
-                  const next = await activeIterator.next();
-                  if (next.done) break;
-                  const ev = next.value;
-                  if (ev.upstreamError || ev.contentFiltered) {
-                    truncated = true;
-                    break;
+                try {
+                  while (!cancelled) {
+                    const next = await activeIterator.next();
+                    if (next.done) break;
+                    const ev = next.value;
+                    if (ev.contentFiltered) {
+                      midStreamFiltered = true;
+                      truncated = true;
+                      break;
+                    }
+                    if (ev.upstreamError) {
+                      finishReason = "STREAM_INTERRUPTED";
+                      break;
+                    }
+                    if (ev.sources?.length) collectSources(ev.sources);
+                    if (ev.finishReason) finishReason = ev.finishReason;
+                    if (ev.text) {
+                      contAdded += ev.text;
+                      fullReply += ev.text;
+                      safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
+                    }
                   }
-                  if (ev.finishReason) finishReason = ev.finishReason;
-                  if (ev.text) {
-                    contAdded += ev.text;
-                    fullReply += ev.text;
-                    safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: ev.text }));
-                  }
+                } catch (contErr) {
+                  if (cancelled) throw contErr;
+                  finishReason = "STREAM_INTERRUPTED";
                 }
                 if (!contAdded.trim()) {
                   truncated = true;
@@ -1362,7 +1423,7 @@ async function handleStreamingChat(
                 lastTurnText = contAdded;
               }
 
-              if (finishReason === "MAX_TOKENS") truncated = true;
+              if (finishReason !== "STOP") truncated = true;
               if (!cancelled) {
                 console.log(
                   JSON.stringify({
@@ -1373,6 +1434,10 @@ async function handleStreamingChat(
                     model,
                     thinkingEffort,
                     thinkingLevel,
+                    finishReason: finishReason || null,
+                    truncated: truncated || undefined,
+                    continuations: continuationsUsed || undefined,
+                    replyChars: fullReply.length,
                     colo: request.cf?.colo || null,
                     latencyMs: Date.now() - startedAt
                   })

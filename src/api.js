@@ -483,6 +483,9 @@ export async function handleApiRequest(request, env, ctx = null) {
           const safeSources = sanitizeStoredSources(item.sources);
           if (safeSources.length > 0) cleaned.sources = safeSources;
         }
+        if (item?.role === "assistant" && item?.truncated === true) {
+          cleaned.truncated = true;
+        }
         return cleaned;
       });
 

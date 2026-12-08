@@ -3068,6 +3068,140 @@ test("v2.1.0 Architecture & Frontend: PWA manifest/SW, single-source CSS parity,
   assert.ok(PUBLIC_APP_JS.includes("formatLandingDemoReply"));
 });
 
+test("v2.1.2 QA fixes: premature EOF & mid-stream abort seamless continuation with failover, truncated persistence & UI fixes", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "FixQA212", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const makeCustomSse = chunks => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        for (const payload of chunks) {
+          ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        }
+        ctrl.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  };
+
+  // 1) Primary returns 503 (emits failover status), second target streams half a joke then drops with finishReason: null (premature EOF),
+  //    continuation hits 503 on that target and fails over to 3.5-flash-lite to finish seamlessly with STOP!
+  const modelsSeen = [];
+  let flashCalls = 0;
+  const contRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "medium", messages: [{ role: "user", content: "講個長笑話" }] }
+    }),
+    env,
+    async url => {
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      modelsSeen.push(model);
+      if (model === "gemini-4-hydrogen") {
+        return new Response("busy", { status: 503 });
+      }
+      if (model === "gemini-3.8-flash") {
+        flashCalls += 1;
+        if (flashCalls === 1) {
+          // Premature EOF without finishReason (the exact mid-sentence drop defect)
+          return makeCustomSse([
+            { candidates: [{ content: { parts: [{ text: "結果我唔記得咗轉右係" }] } }] }
+          ]);
+        }
+        return new Response("busy", { status: 503 });
+      }
+      if (model === "gemini-3.5-flash-lite") {
+        return makeCustomSse([
+          { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "去邊度，最後搵返屋企！哈哈！" }] } }] }
+        ]);
+      }
+      return new Response("unexpected", { status: 500 });
+    }
+  );
+  assert.equal(contRes.status, 200);
+  const contSse = await contRes.text();
+  assert.ok(contSse.includes('"type":"status","stage":"failover"'));
+  assert.ok(contSse.includes('"type":"status","stage":"continuing"'));
+  assert.ok(contSse.includes("結果我唔記得咗轉右係"));
+  assert.ok(contSse.includes("去邊度，最後搵返屋企！哈哈！"));
+  assert.ok(contSse.includes('"type":"done"'));
+  assert.equal(contSse.includes('"truncated":true'), false);
+  assert.deepEqual(modelsSeen, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+
+  // 2) If all continuation retries fail after partial output, server still returns partial text cleanly WITH truncated: true
+  let truncAttempt = 0;
+  const truncRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "task", stream: true, thinkingEffort: "high", messages: [{ role: "user", content: "深入拆解任務" }] }
+    }),
+    env,
+    async () => {
+      truncAttempt += 1;
+      if (truncAttempt === 1) {
+        return makeCustomSse([
+          { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "### 第 3 節\n" }] } }] }
+        ]);
+      }
+      return new Response("busy", { status: 503 });
+    }
+  );
+  assert.equal(truncRes.status, 200);
+  const truncSse = await truncRes.text();
+  assert.ok(truncSse.includes("### 第 3 節"));
+  assert.ok(truncSse.includes('"truncated":true'));
+
+  // 3) POST /api/conversations preserves truncated: true on assistant messages so 1-click Continue persists across reloads
+  const convId = "trunc-conv-212";
+  const saveRes = await handleFetch(
+    makeReq("/api/conversations", {
+      method: "POST",
+      cookie,
+      body: {
+        id: convId,
+        mode: "task",
+        title: "測試續寫儲存",
+        messages: [
+          { role: "user", content: "請深入拆解", truncated: true },
+          { role: "assistant", content: "### 第 3 節", truncated: true }
+        ]
+      }
+    }),
+    env
+  );
+  assert.equal(saveRes.status, 200);
+  const listRes = await handleFetch(makeReq("/api/conversations?mode=task", { cookie }), env);
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  const savedConv = listJson.conversations.find(c => c.id === convId);
+  assert.ok(savedConv);
+  assert.equal(savedConv.messages[0].truncated, undefined);
+  assert.equal(savedConv.messages[1].truncated, true);
+
+  // 4) Landing CJK typography, #try echo bubble, Edit pill, popover anchoring & sidebar overflow fixes
+  assert.ok(PUBLIC_INDEX_HTML.includes("padding-right:.18em"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("html:lang(zh-Hant) .card h3"));
+  assert.ok(PUBLIC_INDEX_HTML.includes("html:lang(zh-Hant) .about-title .serif"));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".demo-user-echo"));
+  assert.ok(PUBLIC_APP_JS.includes("chatdog-demo-user-echo"));
+  assert.ok(PUBLIC_APP_JS.includes("appendToAssistantIndex"));
+  assert.ok(PUBLIC_APP_JS.includes("account-truncated-banner"));
+  assert.ok(PUBLIC_APP_JS.includes("account-continue-btn"));
+  assert.ok(WORKSPACE_CSS.includes("align-self:flex-end;width:fit-content"));
+  assert.ok(WORKSPACE_CSS.includes(".account-pop-wrap{position:static;flex:none}"));
+  assert.ok(WORKSPACE_CSS.includes(".account-effort-menu{left:48px}"));
+  assert.ok(WORKSPACE_CSS.includes(".account-truncated-banner{"));
+  assert.ok(WORKSPACE_CSS.includes("grid-template-columns:304px minmax(0,1fr)"));
+});
+
 
 
 

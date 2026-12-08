@@ -1699,7 +1699,7 @@
         const editBtn = document.createElement("button");
         editBtn.type = "button";
         editBtn.className = "account-user-edit-btn";
-        editBtn.textContent = t("editMsg");
+        editBtn.textContent = "✎ " + t("editMsg");
         editBtn.setAttribute("aria-label", t("editMsg"));
         editBtn.title = t("editMsg");
         editBtn.addEventListener("click", () => {
@@ -1787,7 +1787,11 @@
       return actions;
     };
 
-    const renderAssistantBubble = (contentNode, withEnter, { sources = null, rawContent = null, msgIndex = null } = {}) => {
+    const renderAssistantBubble = (
+      contentNode,
+      withEnter,
+      { sources = null, rawContent = null, msgIndex = null, truncated = false } = {}
+    ) => {
       const div = document.createElement("div");
       div.className = "account-assistant-message" + (withEnter ? " message-enter" : "");
       const avatar = document.createElement("img");
@@ -1798,6 +1802,27 @@
       const bodyWrap = document.createElement("div");
       bodyWrap.className = "account-assistant-body";
       bodyWrap.append(contentNode);
+
+      if (truncated && msgIndex !== null) {
+        const notice = document.createElement("div");
+        notice.className = "account-truncated-banner";
+        const noteSpan = document.createElement("span");
+        noteSpan.textContent = "⚠ " + t("truncatedNotice");
+        notice.append(noteSpan);
+        if (!effectivePending && !busySending) {
+          const contBtn = document.createElement("button");
+          contBtn.type = "button";
+          contBtn.className = "account-continue-btn";
+          contBtn.textContent = "↳ " + t("continueMsg");
+          contBtn.addEventListener("click", () => {
+            if (isSending) return;
+            stopActiveTts();
+            sendChatMessage(t("continuePrompt"), false, null, { appendToAssistantIndex: msgIndex });
+          });
+          notice.append(contBtn);
+        }
+        bodyWrap.append(notice);
+      }
 
       const sourcesBar = renderSourcesBar(sources);
       if (sourcesBar) bodyWrap.append(sourcesBar);
@@ -1835,7 +1860,8 @@
           renderAssistantBubble(rendered, withEnter, {
             sources: msg?.sources || null,
             rawContent: content,
-            msgIndex: index
+            msgIndex: index,
+            truncated: Boolean(msg?.truncated)
           })
         );
       }
