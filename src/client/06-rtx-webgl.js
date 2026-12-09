@@ -127,6 +127,7 @@ uniform float uEnergy;
 uniform float uWarp;
 uniform float uLight;
 uniform vec2 uPointer;
+uniform float uFocusY;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -210,14 +211,14 @@ vec3 starField3D(vec3 dir, float t, float energy) {
 // =========================================================================
 vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
   vec2 ptr = uPointer * vec2(1.0, -1.0);
-  vec2 rp = rot2(-0.15 + ptr.x * 0.07) * p;
+  vec2 rp = rot2(-0.14 + ptr.x * 0.05) * p;
   float jitter = hash21(gl_FragCoord.xy + fract(t * 7.13));
 
-  // IMAX-framed 3D relativistic camera showing complete Gargantua + Einstein arches + deep space
-  float orbitYaw = ptr.x * 0.34 + sin(t * 0.07) * 0.05;
-  vec3 camPos = vec3(0.0, 1.38 + ptr.y * 0.68 + sin(t * 0.12) * 0.08, -9.15);
+  // IMAX-framed 3D relativistic camera locked squarely onto Gargantua origin (0,0,0) = UI focal center
+  float orbitYaw = ptr.x * 0.30 + sin(t * 0.07) * 0.05;
+  vec3 camPos = vec3(0.0, 1.32 + ptr.y * 0.56 + sin(t * 0.12) * 0.06, -9.65);
   camPos.xz = rot2(orbitYaw) * camPos.xz;
-  vec3 target = vec3(0.0, -0.06, 0.0);
+  vec3 target = vec3(0.0, 0.0, 0.0);
   vec3 fwd = normalize(target - camPos);
   vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
   vec3 up = cross(fwd, right);
@@ -380,7 +381,7 @@ vec3 mapCitadel(vec3 q, float flyZ, float t, float energy) {
   if (dNeon < res.x) res = vec3(dNeon, 3.0, res.z);
 
   // Suspended 3D Quantum Dyson Reactor floating down the vanishing corridor
-  vec3 coreCenter = vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4);
+  vec3 coreCenter = vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4);
   vec3 rp = q - coreCenter;
   float rotSpd = 0.55 + energy * 0.85;
 
@@ -421,7 +422,7 @@ vec3 calcCitadelNormal(vec3 p, float flyZ, float t, float energy) {
 }
 
 vec3 shadeSolidCitadel(vec3 hit, vec3 rd, float matId, float flyZ, float t, float energy) {
-  vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4);
+  vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4);
   if (matId > 4.5) {
     // Low-glare emerald-cyan Quantum Core
     return vec3(0.54, 1.12, 0.94) * (1.05 + energy * 0.42);
@@ -490,7 +491,7 @@ vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
       float pulse = 0.78 + 0.22 * sin(hitP.z * 1.4 - t * (3.2 + energy * 2.5));
       c = mix(vec3(0.08, 1.25, 1.38), vec3(0.24, 1.42, 0.88), pulse) * (1.05 + energy * 0.45);
     } else {
-      vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4);
+      vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4);
       float lDist = length(lightPos - hitP);
       float atten = 1.0 / (1.0 + lDist * lDist * 0.035);
       c = (hitMat > 3.5 ? vec3(0.14, 0.46, 0.52) : vec3(0.05, 0.16, 0.22)) * (0.45 + 1.6 * atten);
@@ -504,9 +505,13 @@ vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
 vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   vec2 ptr = uPointer * vec2(1.0, -1.0);
   float flyZ = t * (1.55 + energy * 1.85);
-  vec3 ro = vec3(ptr.x * 0.75, 0.14 + ptr.y * 0.34 + sin(t * 0.55) * 0.035, flyZ);
-  vec2 cp = rot2(ptr.x * 0.07) * p;
-  vec3 rd = normalize(vec3(cp.x + ptr.x * 0.16, cp.y - 0.02 + ptr.y * 0.12, 1.32));
+  vec3 coreTarget = vec3(0.0, 0.18, flyZ + 7.4);
+  vec3 ro = vec3(ptr.x * 0.42, 0.18 + ptr.y * 0.22 + sin(t * 0.55) * 0.02, flyZ);
+  vec3 fwd = normalize(coreTarget - ro);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+  vec3 up = cross(fwd, right);
+  vec2 cp = rot2(ptr.x * 0.035) * p;
+  vec3 rd = normalize(fwd * 1.32 + right * cp.x + up * cp.y);
 
   // Primary 3D SDF Sphere-Tracing + Volumetric God-Ray Fog Scattering
   float d = 0.0;
@@ -516,7 +521,7 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   for (int i = 0; i < 48; i++) {
     hit = ro + rd * d;
     vec3 h = mapCitadel(hit, flyZ, t, energy);
-    float coreDist = length(hit - vec3(0.0, 0.18 + sin(t * 0.9) * 0.05, flyZ + 7.4));
+    float coreDist = length(hit - vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4));
     volGlow += vec3(0.05, 0.86, 0.92) * (0.011 / (0.14 + coreDist * coreDist * 0.42));
     volGlow += vec3(0.06, 0.92, 0.64) * (0.0042 / (0.07 + h.z * h.z));
     if (h.x < 0.008) {
@@ -594,7 +599,7 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
 
 void main() {
   vec2 uv01 = gl_FragCoord.xy / max(uRes, vec2(1.0));
-  vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / max(min(uRes.x, uRes.y), 1.0);
+  vec2 p = (gl_FragCoord.xy - vec2(0.5, uFocusY) * uRes) / max(min(uRes.x, uRes.y), 1.0);
 
   float wr = length(p);
   vec2 wp = p;
@@ -684,6 +689,7 @@ uniform float uTime;
 uniform float uWarp;
 uniform float uLight;
 uniform float uReading;
+uniform float uFocusY;
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -707,7 +713,7 @@ vec3 unpackHdr(vec3 c) {
 
 void main() {
   // Subtle optical corner chromatic aberration (amplified dynamically during mode warp)
-  vec2 delta = vUv - 0.5;
+  vec2 delta = vUv - vec2(0.5, uFocusY);
   float r2 = dot(delta, delta);
   float ca = (0.0016 + uWarp * 0.015) * r2;
   vec2 dir = delta * ca;
@@ -895,7 +901,8 @@ void main() {
             uEnergy: gl.getUniformLocation(progScene, "uEnergy"),
             uWarp: gl.getUniformLocation(progScene, "uWarp"),
             uLight: gl.getUniformLocation(progScene, "uLight"),
-            uPointer: gl.getUniformLocation(progScene, "uPointer")
+            uPointer: gl.getUniformLocation(progScene, "uPointer"),
+            uFocusY: gl.getUniformLocation(progScene, "uFocusY")
           };
           uBloomH = {
             uTex: gl.getUniformLocation(progBloomH, "uTex"),
@@ -912,7 +919,8 @@ void main() {
             uTime: gl.getUniformLocation(progComp, "uTime"),
             uWarp: gl.getUniformLocation(progComp, "uWarp"),
             uLight: gl.getUniformLocation(progComp, "uLight"),
-            uReading: gl.getUniformLocation(progComp, "uReading")
+            uReading: gl.getUniformLocation(progComp, "uReading"),
+            uFocusY: gl.getUniformLocation(progComp, "uFocusY")
           };
 
           active = true;
@@ -962,7 +970,7 @@ void main() {
         }
       }
 
-      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal) {
+      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl) {
         if (!active || !gl || !fboScene || !fboBloomA || !fboBloomB) return;
 
         // Adaptive dynamic resolution governor (keeps 60fps on phones/laptops, crisp 1.0x on fast GPUs)
@@ -994,6 +1002,7 @@ void main() {
         gl.uniform1f(uScene.uWarp, warpVal);
         gl.uniform1f(uScene.uLight, lightVal);
         gl.uniform2f(uScene.uPointer, ptrX, ptrY);
+        gl.uniform1f(uScene.uFocusY, focusYGl);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         // Pass 2: HDR Bright Extract + Wide Anamorphic Horizontal Lens Streak -> fboBloomA
@@ -1033,6 +1042,7 @@ void main() {
         gl.uniform1f(uComp.uWarp, warpVal);
         gl.uniform1f(uComp.uLight, lightVal);
         gl.uniform1f(uComp.uReading, readingVal);
+        gl.uniform1f(uComp.uFocusY, focusYGl);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
@@ -1058,6 +1068,9 @@ void main() {
     let modeMix = chatMode === "task" ? 1 : 0; // 0 = Chat (Gargantua), 1 = Task (Nexus Citadel)
     let energyBoost = 0;
     let readingFocus = 0;
+    let focusY = 0.44;
+    let targetFocusY = 0.44;
+    let lastHomeVisible = null;
     let targetPx = 0;
     let targetPy = 0;
     let px = 0;
@@ -1146,15 +1159,29 @@ void main() {
       };
     });
 
+    function measureFocusY() {
+      const mainRect = mainEl.getBoundingClientRect();
+      if (mainRect.height > 120 && homeSection && !homeSection.hidden) {
+        const homeRect = homeSection.getBoundingClientRect();
+        if (homeRect.height > 20) {
+          const ratio = (homeRect.top + homeRect.height * 0.5 - mainRect.top) / mainRect.height;
+          return Math.max(0.37, Math.min(0.52, ratio));
+        }
+      }
+      return 0.44;
+    }
+
     function resize() {
       const rect = mainEl.getBoundingClientRect();
       const nextW = Math.max(1, Math.round(rect.width));
       const nextH = Math.max(1, Math.round(rect.height));
       const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      targetFocusY = measureFocusY();
       if (nextW === width && nextH === height && nextDpr === dpr) return;
       width = nextW;
       height = nextH;
       dpr = nextDpr;
+      focusY = targetFocusY;
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1329,8 +1356,8 @@ void main() {
 
       // 3. Precision 3D-Projected Sacred-Geometry Astrolabe (2D fallback; keep 3D Gargantua unobstructed when WebGL active)
       if (!glEngine.active) {
-      const cx = width * 0.5 + parX * 0.38;
-      const cy = height * 0.47 + parY * 0.35;
+      const cx = width * 0.5;
+      const cy = height * focusY;
       const astroR = Math.min(width, height) * 0.36;
       const orbitTilt = 0.46;
 
@@ -1473,9 +1500,9 @@ void main() {
       ctx.globalAlpha = alpha;
       const parX = px * 20;
       const parY = py * 14;
-      const cx = width * 0.5 + parX * 0.4;
-      const cy = height * 0.45 + parY * 0.4;
-      const coreR = Math.min(width, height) * 0.33;
+      const cx = width * 0.5;
+      const cy = height * focusY;
+      const coreR = Math.min(width, height) * 0.31;
       const rotBoost = 1 + energyBoost * 1.45;
 
       // 1. Tactical holographic radar / lidar reticle core (subtle outer framing when 3D Dyson Reactor active)
@@ -1719,7 +1746,7 @@ void main() {
 
       const isToTask = transitionFx.dir === "task";
       const cx = width * 0.5;
-      const cy = height * 0.46;
+      const cy = height * focusY;
       const maxR = Math.hypot(width, height) * 0.64;
       const easeOut3 = v => 1 - Math.pow(1 - Math.max(0, Math.min(1, v)), 3);
       const easeOut4 = v => 1 - Math.pow(1 - Math.max(0, Math.min(1, v)), 4);
@@ -2033,6 +2060,11 @@ void main() {
       const targetMix = chatMode === "task" ? 1 : 0;
       const targetEnergy = isSending ? 1 : 0;
       const targetReading = threadSection && !threadSection.hidden ? 1 : 0;
+      const homeVisible = Boolean(homeSection && !homeSection.hidden);
+      if (homeVisible !== lastHomeVisible) {
+        lastHomeVisible = homeVisible;
+        targetFocusY = measureFocusY();
+      }
       if (dt > 0) {
         elapsed += dt;
         const smooth = Math.min(1, dt * 5.2);
@@ -2041,12 +2073,15 @@ void main() {
         energyBoost += (targetEnergy - energyBoost) * Math.min(1, dt * 3.5);
         readingFocus += (targetReading - readingFocus) * Math.min(1, dt * 4.2);
         if (Math.abs(targetReading - readingFocus) < 0.002) readingFocus = targetReading;
+        focusY += (targetFocusY - focusY) * Math.min(1, dt * 6.0);
+        if (Math.abs(targetFocusY - focusY) < 0.0005) focusY = targetFocusY;
         px += (targetPx - px) * Math.min(1, dt * 3.8);
         py += (targetPy - py) * Math.min(1, dt * 3.8);
       } else {
         modeMix = targetMix;
         energyBoost = targetEnergy;
         readingFocus = targetReading;
+        focusY = targetFocusY;
       }
 
       const isLight =
@@ -2057,7 +2092,7 @@ void main() {
         warpIntensity = Math.sin(Math.min(1, tp / 0.72) * Math.PI) * (tp < 0.72 ? 1 : 0);
       }
       if (glEngine.active) {
-        glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py, dt, readingFocus);
+        glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py, dt, readingFocus, 1 - focusY);
       }
 
       ctx.clearRect(0, 0, width, height);
@@ -2095,8 +2130,10 @@ void main() {
       if (reduceMq.matches) return;
       const isToTask = nextDir === "task";
       if (!width || !height) resize();
+      targetFocusY = measureFocusY();
+      focusY = targetFocusY;
       const cx = (width || 800) * 0.5;
-      const cy = (height || 640) * 0.46;
+      const cy = (height || 640) * focusY;
 
       // 1. Seed AAA Canvas hyperspace burst, iris, hex-wave & embers
       const rayCount = isToTask ? 64 : 52;

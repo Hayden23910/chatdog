@@ -3200,6 +3200,10 @@ test("v2.1.2 QA fixes: premature EOF & mid-stream abort seamless continuation wi
   assert.ok(WORKSPACE_CSS.includes(".account-effort-menu{left:48px}"));
   assert.ok(WORKSPACE_CSS.includes(".account-truncated-banner{"));
   assert.ok(WORKSPACE_CSS.includes("grid-template-columns:304px minmax(0,1fr)"));
+  assert.ok(WORKSPACE_CSS.includes("padding-inline-start:.22em"));
+  assert.ok(WORKSPACE_CSS.includes("padding-inline-start:.12em"));
+  assert.ok(PUBLIC_APP_JS.includes("measureFocusY"));
+  assert.ok(PUBLIC_APP_JS.includes("uFocusY"));
 });
 
 
