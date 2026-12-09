@@ -11,11 +11,11 @@ import { checkRateLimit } from "./rate-limit.js";
 import { getSessionUser } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
-  // 最快檔 (low / DOG Lite)：gemini-4-hydrogen (low, 12s 快速切換) -> 3.8-flash (low, 4.5s) -> 3.5-flash-lite (low 兜底)
+  // 最快檔 (low / DOG Lite)：15-RPM 3.5-flash-lite (low) 打頭陣，把 5-RPM 模型留給 Pro/Ultra -> 3.8-flash (low) -> 4-hydrogen (low 兜底)
   low: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 12000 },
-    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 4500 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 }
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 6500 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 15000 }
   ],
   // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium, 24s 快速切換) -> 3.8-flash (medium, 6.5s) -> 3.5-flash-lite (medium 兜底)
   medium: [
@@ -31,12 +31,12 @@ export const EFFORT_MODEL_CHAINS = {
   ]
 };
 // Phase-2 transient 503/emptyReply high-demand spike rescue chains (strictly $0 Free-Tier models).
-// Only invoked after Phase 1 exhausts with 503/504/emptyReply and ample budget remains.
+// Also supplies untried independent capacity pools (e.g. gemini-3.6-flash) when Phase 1 hits 429.
 export const EFFORT_RESCUE_CHAINS = {
   low: [
-    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 12000 },
     { model: "gemini-3.6-flash", thinkingLevel: "low", connectTimeoutMs: 12000 },
-    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 }
+    { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 },
+    { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 14000 }
   ],
   medium: [
     { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 24000 },
@@ -67,6 +67,8 @@ const MIN_RESCUE_BUDGET_MS = 12000;
 const BACKUP_DEGRADED_COOLDOWN_MS = 90000;
 const BACKUP_DEGRADED_PROBE_TIMEOUT_MS = 2200;
 const backupDegradedUntil = new Map();
+export const RATE_LIMIT_COOLDOWN_MS = 60000;
+const modelRateLimitedUntil = new Map();
 const UPSTREAM_TIMEOUT_MS = 12000;
 const STREAM_FIRST_TOKEN_TIMEOUT_MS = 12000;
 const STREAM_CHUNK_TIMEOUT_MS = 35000;
@@ -358,6 +360,37 @@ function markBackupModelDegraded(model, isBackup, useHealthTrack) {
 function clearBackupModelDegraded(model, isBackup, useHealthTrack) {
   if (!isBackup || !useHealthTrack) return;
   backupDegradedUntil.delete(model);
+}
+
+export function resetModelHealthForTests() {
+  backupDegradedUntil.clear();
+  modelRateLimitedUntil.clear();
+}
+
+export function isModelRateLimited(model, now = Date.now()) {
+  const until = modelRateLimitedUntil.get(model) || 0;
+  if (until > now) return true;
+  if (until) modelRateLimitedUntil.delete(model);
+  return false;
+}
+
+export function markModelRateLimited(model, useHealthTrack, now = Date.now()) {
+  if (!useHealthTrack || !model) return;
+  modelRateLimitedUntil.set(model, now + RATE_LIMIT_COOLDOWN_MS);
+}
+
+export function clearModelRateLimited(model, useHealthTrack) {
+  if (!useHealthTrack || !model) return;
+  modelRateLimitedUntil.delete(model);
+}
+
+export function selectTargetsAvoidingRateLimit(targets, useHealthTrack, now = Date.now()) {
+  if (!useHealthTrack || !Array.isArray(targets) || targets.length <= 1) return targets;
+  const healthy = targets.filter(t => !isModelRateLimited(t.model, now));
+  if (healthy.length > 0) return healthy;
+  return [...targets].sort(
+    (a, b) => (modelRateLimitedUntil.get(a.model) || 0) - (modelRateLimitedUntil.get(b.model) || 0)
+  );
 }
 
 function getEffortTimeouts(thinkingEffort, hasAttachments = false) {
@@ -958,14 +991,15 @@ async function handleStreamingChat(
       let sawEmptyReply = false;
 
       try {
-        const useHealthTrack = fetchImpl === fetch;
+        const useHealthTrack = fetchImpl === fetch || env?.__FORCE_HEALTH_TRACK_FOR_TESTS === true;
         const runTargetPass = async (
           targets,
           { isRescuePass = false, useWebSearch = webSearch, isSearchFallback = false } = {}
         ) => {
-          for (let targetIdx = 0; targetIdx < targets.length; targetIdx += 1) {
-            const { model, thinkingLevel, connectTimeoutMs } = targets[targetIdx];
-            const isLastTarget = targetIdx === targets.length - 1;
+          const orderedTargets = selectTargetsAvoidingRateLimit(targets, useHealthTrack);
+          for (let targetIdx = 0; targetIdx < orderedTargets.length; targetIdx += 1) {
+            const { model, thinkingLevel, connectTimeoutMs } = orderedTargets[targetIdx];
+            const isLastTarget = targetIdx === orderedTargets.length - 1;
             // Clamp recently degraded primary/intermediate models during 503 waves, NEVER the final safety-net model
             const isIntermediateBackup = !isRescuePass && !isLastTarget;
             if (cancelled) return "handled";
@@ -1052,7 +1086,10 @@ async function handleStreamingChat(
                 safeClose();
                 return "handled";
               }
-              if (upstreamStatus === 429) sawRateLimit = true;
+              if (upstreamStatus === 429) {
+                sawRateLimit = true;
+                if (!useWebSearch) markModelRateLimited(model, useHealthTrack);
+              }
               lastFailure = opened || { model };
               continue;
             }
@@ -1085,6 +1122,7 @@ async function handleStreamingChat(
                 lastFailure = { model, emptyReply: true };
                 continue;
               }
+              clearModelRateLimited(model, useHealthTrack);
               stopKeepalive();
               console.log(
                 JSON.stringify({
@@ -1248,7 +1286,10 @@ async function handleStreamingChat(
                   safeClose();
                   return "handled";
                 }
-                if (inlineStatus === 429) sawRateLimit = true;
+                if (inlineStatus === 429) {
+                  sawRateLimit = true;
+                  if (!useWebSearch) markModelRateLimited(model, useHealthTrack);
+                }
                 lastFailure = fakeFail;
               } else {
                 if (!firstStreamError && !firstText) sawEmptyReply = true;
@@ -1259,6 +1300,7 @@ async function handleStreamingChat(
 
             // First visible token arrived — stream live deltas and handle automatic continuations
             clearBackupModelDegraded(model, isIntermediateBackup, useHealthTrack);
+            clearModelRateLimited(model, useHealthTrack);
             stopKeepalive();
             let fullReply = firstText;
             let lastTurnText = firstText;
@@ -1276,13 +1318,16 @@ async function handleStreamingChat(
 
             const openContinuationStream = async contContents => {
               // Try current model first, then downstream healthy fallback targets (skip earlier failed targets)
-              const contCandidates = [
-                { model, thinkingLevel },
-                ...targets
-                  .slice(targetIdx + 1)
-                  .filter(t => t.model !== model)
-                  .map(t => ({ model: t.model, thinkingLevel: t.thinkingLevel }))
-              ];
+              const contCandidates = selectTargetsAvoidingRateLimit(
+                [
+                  { model, thinkingLevel },
+                  ...orderedTargets
+                    .slice(targetIdx + 1)
+                    .filter(t => t.model !== model)
+                    .map(t => ({ model: t.model, thinkingLevel: t.thinkingLevel }))
+                ],
+                useHealthTrack
+              );
               for (let ci = 0; ci < contCandidates.length; ci += 1) {
                 const cand = contCandidates[ci];
                 const openedCont = await openGeminiSseStream(
@@ -1811,6 +1856,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions);
+  const useHealthTrack = fetchImpl === fetch || env?.__FORCE_HEALTH_TRACK_FOR_TESTS === true;
   const bufferedTargets = getModelTargetsForRequest(thinkingEffort);
   const bufferedRescueTargets = EFFORT_RESCUE_CHAINS[thinkingEffort] || EFFORT_RESCUE_CHAINS.low;
   const bufferedPhase1Models = new Set(bufferedTargets.map(t => t.model));
@@ -1819,7 +1865,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   let sawRateLimit = false;
 
   const runBufferedPass = async (targets, { useWebSearch = webSearch, isSearchFallback = false } = {}) => {
-    for (const { model, thinkingLevel, connectTimeoutMs } of targets) {
+    const orderedTargets = selectTargetsAvoidingRateLimit(targets, useHealthTrack);
+    for (const { model, thinkingLevel, connectTimeoutMs } of orderedTargets) {
       const result = await requestCompleteReply(
         model,
         effectiveSystemInstruction,
@@ -1835,6 +1882,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       );
 
       if (result?.completeReply) {
+        clearModelRateLimited(result.model || model, useHealthTrack);
         console.log(
           JSON.stringify({
             level: "info",
@@ -1892,6 +1940,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       if (immediate) return immediate;
       if (upstreamStatus === 429) {
         sawRateLimit = true;
+        if (!useWebSearch) markModelRateLimited(model, useHealthTrack);
       }
 
       lastFailure = result || { model };
@@ -2033,10 +2082,16 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     "請完全保留說話者實際講出嘅語言同中英夾雜用字，加上自然標點；只輸出純轉寫文字，唔好加任何解釋、標題、引號或程式碼框。如果錄音入面冇清晰人聲，請直接輸出空白。";
 
   const deadlineAt = Date.now() + 30000;
+  const useHealthTrack = fetchImpl === fetch || env?.__FORCE_HEALTH_TRACK_FOR_TESTS === true;
   let lastFailure = null;
   let sawRateLimit = false;
 
-  for (const model of CHAT_MODELS) {
+  const orderedTranscribeModels = selectTargetsAvoidingRateLimit(
+    CHAT_MODELS.map(model => ({ model })),
+    useHealthTrack
+  ).map(t => t.model);
+
+  for (const model of orderedTranscribeModels) {
     const config = buildGenerationConfig(model, "low");
     config.temperature = 0.1;
     config.maxOutputTokens = 2048;
@@ -2070,6 +2125,7 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
         .map(part => part.text)
         .join("")
         .trim();
+      clearModelRateLimited(model, useHealthTrack);
       return jsonResponse({ ok: true, text, model });
     }
 
@@ -2088,7 +2144,10 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     );
     const immediate = classifyUpstreamFailure(result);
     if (immediate) return immediate;
-    if (upstreamStatus === 429) sawRateLimit = true;
+    if (upstreamStatus === 429) {
+      sawRateLimit = true;
+      markModelRateLimited(model, useHealthTrack);
+    }
     lastFailure = result || { model };
   }
 

@@ -1179,13 +1179,13 @@ test("Chat handles missing key (503), rate limit (429), 503 failover & continuat
   assert.equal(upstream429.status, 429);
   assert.equal((await upstream429.json()).error.code, "rate_limited");
 
-  // 503 on gemini-4-hydrogen (low) -> retries once then fails over to gemini-3.8-flash and filters part.thought on MAX_TOKENS continuation
+  // 503 on gemini-3.5-flash-lite (low) -> retries once then fails over to gemini-3.8-flash and filters part.thought on MAX_TOKENS continuation
   const seenModels = [];
   let continuationBody = null;
   const failoverAndContinueFetch = async (url, init) => {
     const parsed = JSON.parse(init.body);
-    if (url.includes("/models/gemini-4-hydrogen:generateContent")) {
-      seenModels.push("hydrogen");
+    if (url.includes("/models/gemini-3.5-flash-lite:generateContent")) {
+      seenModels.push("lite");
       assert.equal(parsed.generationConfig.thinkingConfig?.thinkingLevel, "low");
       assert.equal(parsed.generationConfig.maxOutputTokens, 8192);
       return new Response("busy", { status: 503 });
@@ -1242,7 +1242,7 @@ test("Chat handles missing key (503), rate limit (429), 503 failover & continuat
   assert.equal(chatData.model, "gemini-3.8-flash");
   assert.equal(chatData.thinkingLevel, "low");
   assert.equal(chatData.reply, "Part A Part B");
-  assert.deepEqual(seenModels, ["hydrogen", "hydrogen", "3.8", "3.8"]);
+  assert.deepEqual(seenModels, ["lite", "lite", "3.8", "3.8"]);
   const serializedContinuation = JSON.stringify(continuationBody);
   assert.equal(serializedContinuation.includes("internal secret reasoning"), false);
   assert.equal(serializedContinuation.includes("Part A "), true);
@@ -1509,7 +1509,7 @@ test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-co
   assert.equal(eggEvents[0].text, "喂!我聽唔到announcement 啊!");
   assert.equal(eggEvents[1].type, "done");
 
-  // 2) Chat mode (default low) uses gemini-4-hydrogen WITH thinkingLevel: low & strips part.thought
+  // 2) Chat mode (default low) uses 15-RPM gemini-3.5-flash-lite WITH thinkingLevel: low & strips part.thought
   const chatCalls = [];
   const fastChatFetch = async (url, init) => {
     chatCalls.push({ url, body: JSON.parse(init.body) });
@@ -1531,7 +1531,7 @@ test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-co
   assert.equal(chatStreamRes.status, 200);
   const chatEvents = await parseSseEvents(chatStreamRes);
   assert.equal(chatCalls.length, 1);
-  assert.ok(chatCalls[0].url.includes("/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"));
+  assert.ok(chatCalls[0].url.includes("/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse"));
   assert.equal(chatCalls[0].body.generationConfig.thinkingConfig?.thinkingLevel, "low");
   assert.equal(chatCalls[0].body.generationConfig.maxOutputTokens, 8192);
   const chatText = chatEvents
@@ -1541,7 +1541,7 @@ test("Chat SSE streaming: mode-aware fast model order, thought filtering, pre-co
   assert.equal(chatText, "你好，即刻答你！");
   assert.equal(chatText.includes("secret thought"), false);
   const chatDone = chatEvents.find(e => e.type === "done");
-  assert.equal(chatDone?.model, "gemini-4-hydrogen");
+  assert.equal(chatDone?.model, "gemini-3.5-flash-lite");
   assert.equal(chatDone?.thinkingLevel, "low");
 
   // 3) Deep thinking (high) tries gemini-4-hydrogen (thinkingLevel: xhigh), fails over on 503 to gemini-3.8-flash (high), and streams MAX_TOKENS continuation
@@ -1644,7 +1644,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
     assert.equal((await badRes.json()).error.code, "invalid_thinking_effort");
   }
 
-  // 2) low (DOG Lite, plus legacy minimal alias): gemini-4-hydrogen (low) -> fallback gemini-3.8-flash (low) on 429/503
+  // 2) low (DOG Lite, plus legacy minimal alias): 15-RPM gemini-3.5-flash-lite (low) -> fallback gemini-3.8-flash (low) on 429/503
   const minimalCalls = [];
   const minimalFailoverFetch = async (url, init) => {
     minimalCalls.push({ url, config: JSON.parse(init.body).generationConfig });
@@ -1667,7 +1667,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(minimalRes.status, 200);
   const minimalEvents = await parseSseEvents(minimalRes);
   const minimalModels = minimalCalls.map(c => c.url.match(/\/models\/([^:?/]+)/)?.[1]);
-  assert.deepEqual(minimalModels, ["gemini-4-hydrogen", "gemini-3.8-flash"]);
+  assert.deepEqual(minimalModels, ["gemini-3.5-flash-lite", "gemini-3.8-flash"]);
   assert.equal(minimalCalls[0].config.thinkingConfig?.thinkingLevel, "low");
   assert.equal(minimalCalls[1].config.thinkingConfig?.thinkingLevel, "low");
   const minimalDone = minimalEvents.find(e => e.type === "done");
@@ -1675,7 +1675,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(minimalDone?.thinkingEffort, "low");
   assert.equal(minimalDone?.thinkingLevel, "low");
 
-  // 3) low (DOG Lite): gemini-4-hydrogen with thinkingLevel: low
+  // 3) low (DOG Lite): 15-RPM gemini-3.5-flash-lite with thinkingLevel: low
   const lowCalls = [];
   const lowRes = await handleFetch(
     makeReq("/api/chat", {
@@ -1694,9 +1694,9 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.equal(lowRes.status, 200);
   const lowDone = (await parseSseEvents(lowRes)).find(e => e.type === "done");
   assert.equal(lowCalls.length, 1);
-  assert.ok(lowCalls[0].url.includes("/models/gemini-4-hydrogen:"));
+  assert.ok(lowCalls[0].url.includes("/models/gemini-3.5-flash-lite:"));
   assert.equal(lowCalls[0].config.thinkingConfig?.thinkingLevel, "low");
-  assert.equal(lowDone?.model, "gemini-4-hydrogen");
+  assert.equal(lowDone?.model, "gemini-3.5-flash-lite");
   assert.equal(lowDone?.thinkingEffort, "low");
   assert.equal(lowDone?.thinkingLevel, "low");
 
@@ -2202,7 +2202,7 @@ test("Audit hardening: HTML conditional headers, /admin HEAD/405, inline SSE err
     env,
     async url => {
       inlineErrModels.push(url.match(/\/models\/([^:?/]+)/)?.[1]);
-      if (url.includes("/models/gemini-4-hydrogen:")) {
+      if (url.includes("/models/gemini-3.5-flash-lite:")) {
         return sseResponse([{ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota" } }]);
       }
       return sseResponse([{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "rescued" }] } }] }]);
@@ -2210,7 +2210,7 @@ test("Audit hardening: HTML conditional headers, /admin HEAD/405, inline SSE err
   );
   assert.equal(sseInlineErrRes.status, 200);
   const sseInlineRaw = await sseInlineErrRes.text();
-  assert.deepEqual(inlineErrModels, ["gemini-4-hydrogen", "gemini-3.8-flash"]);
+  assert.deepEqual(inlineErrModels, ["gemini-3.5-flash-lite", "gemini-3.8-flash"]);
   assert.ok(sseInlineRaw.includes("rescued"));
 
   const allInline429Res = await handleFetch(
@@ -3598,6 +3598,133 @@ test("v2.2.1 Chat 429 resilience: webSearch 429 auto-fallback, independent 3.6-f
   assert.ok(PUBLIC_APP_JS.includes("errAiQuotaExceeded"));
   assert.ok(PUBLIC_APP_JS.includes("statusSearchFallback"));
   assert.ok(PUBLIC_APP_JS.includes('reason === "upstream_quota"'));
+});
+
+test("v2.2.2 Option A: 15-RPM DOG Lite primary routing & 60-second smart 429 model cooldown", async () => {
+  const {
+    EFFORT_MODEL_CHAINS,
+    RATE_LIMIT_COOLDOWN_MS,
+    isModelRateLimited,
+    markModelRateLimited,
+    resetModelHealthForTests,
+    selectTargetsAvoidingRateLimit
+  } = await import("../src/chat.js");
+
+  resetModelHealthForTests();
+  try {
+    // 1) Option A chain verification: DOG Lite leads with 15-RPM 3.5-flash-lite; Pro & Ultra keep 5-RPM 4-hydrogen
+    assert.equal(EFFORT_MODEL_CHAINS.low[0].model, "gemini-3.5-flash-lite");
+    assert.equal(EFFORT_MODEL_CHAINS.medium[0].model, "gemini-4-hydrogen");
+    assert.equal(EFFORT_MODEL_CHAINS.high[0].model, "gemini-4-hydrogen");
+    assert.equal(RATE_LIMIT_COOLDOWN_MS, 60000);
+
+    const env = makeEnv({ __FORCE_HEALTH_TRACK_FOR_TESTS: true });
+    const regRes = await handleFetch(
+      makeReq("/api/auth/register", { method: "POST", body: { username: "Cooldown222", password: "Password123!" } }),
+      env
+    );
+    assert.equal(regRes.status, 201);
+    const cookie = extractCookie(regRes);
+
+    const makeSse = text => {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream({
+        start(ctrl) {
+          ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text }] } }] })}\n\n`));
+          ctrl.close();
+        }
+      });
+      return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+    };
+
+    // 2) Turn 1 (DOG Pro / medium): gemini-4-hydrogen returns 429 -> fails over to 3.8-flash and puts 4-hydrogen in 60s cooldown
+    const turn1Models = [];
+    const r1 = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie,
+        body: { mode: "chat", stream: true, thinkingEffort: "medium", messages: [{ role: "user", content: "Turn 1" }] }
+      }),
+      env,
+      async url => {
+        const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+        turn1Models.push(model);
+        if (model === "gemini-4-hydrogen") return new Response("rpm hit", { status: 429 });
+        return makeSse("Turn 1 answered by 3.8");
+      }
+    );
+    assert.equal(r1.status, 200);
+    assert.ok((await r1.text()).includes("Turn 1 answered by 3.8"));
+    assert.deepEqual(turn1Models, ["gemini-4-hydrogen", "gemini-3.8-flash"]);
+    assert.equal(isModelRateLimited("gemini-4-hydrogen"), true);
+    assert.equal(isModelRateLimited("gemini-3.8-flash"), false);
+
+    // 3) Turn 2 (immediately after, DOG Pro / medium): skips cooled-down gemini-4-hydrogen completely!
+    const turn2Models = [];
+    const r2 = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie,
+        body: { mode: "chat", stream: true, thinkingEffort: "medium", messages: [{ role: "user", content: "Turn 2" }] }
+      }),
+      env,
+      async url => {
+        const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+        turn2Models.push(model);
+        return makeSse("Turn 2 skipped cooled hydrogen!");
+      }
+    );
+    assert.equal(r2.status, 200);
+    assert.ok((await r2.text()).includes("Turn 2 skipped cooled hydrogen!"));
+    assert.deepEqual(turn2Models, ["gemini-3.8-flash"]);
+
+    // 4) webSearch: true 429 must NOT poison normal text cooldown for healthy models
+    resetModelHealthForTests();
+    const searchTurnCalls = [];
+    const r3 = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie,
+        body: {
+          mode: "chat",
+          stream: true,
+          thinkingEffort: "low",
+          webSearch: true,
+          messages: [{ role: "user", content: "Search quota 429 check" }]
+        }
+      }),
+      env,
+      async (url, init) => {
+        const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+        const hasTools = Boolean(JSON.parse(init.body).tools);
+        searchTurnCalls.push({ model, hasTools });
+        if (hasTools) return new Response("search quota 0", { status: 429 });
+        return makeSse("Recovered cleanly on 15-RPM lite!");
+      }
+    );
+    assert.equal(r3.status, 200);
+    assert.ok((await r3.text()).includes("Recovered cleanly on 15-RPM lite!"));
+    assert.equal(isModelRateLimited("gemini-3.5-flash-lite"), false);
+    assert.deepEqual(searchTurnCalls.at(-1), { model: "gemini-3.5-flash-lite", hasTools: false });
+
+    // 5) When ALL models are in cooldown, selectTargetsAvoidingRateLimit sorts by soonest-expiring cooldown (never empty)
+    resetModelHealthForTests();
+    const t0 = 1_000_000;
+    markModelRateLimited("m-late", true, t0 + 5000);
+    markModelRateLimited("m-early", true, t0 + 1000);
+    markModelRateLimited("m-mid", true, t0 + 3000);
+    const ordered = selectTargetsAvoidingRateLimit(
+      [{ model: "m-late" }, { model: "m-mid" }, { model: "m-early" }],
+      true,
+      t0 + 10000
+    );
+    assert.deepEqual(
+      ordered.map(t => t.model),
+      ["m-early", "m-mid", "m-late"]
+    );
+  } finally {
+    resetModelHealthForTests();
+  }
 });
 
 
