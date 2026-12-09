@@ -825,3 +825,136 @@ export async function updateMemberStatus(db, userId, nextStatus, now = Date.now(
   }
 }
 
+export async function listAdminUsersWithStats(db, now = Date.now()) {
+  const [usersRes, convRes, sessRes] = await db.batch([
+    db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
+    db.prepare(
+      "SELECT user_id, COUNT(*) AS total, " +
+        "SUM(CASE WHEN mode = 'chat' THEN 1 ELSE 0 END) AS chats, " +
+        "SUM(CASE WHEN mode = 'task' THEN 1 ELSE 0 END) AS tasks, " +
+        "MAX(updated_at) AS last_conv_at " +
+        "FROM conversations GROUP BY user_id"
+    ),
+    db
+      .prepare(
+        "SELECT user_id, COUNT(*) AS active_sessions, MAX(created_at) AS last_login_at " +
+          "FROM sessions WHERE expires_at > ? GROUP BY user_id"
+      )
+      .bind(now)
+  ]);
+
+  const convMap = new Map();
+  for (const row of convRes?.results || []) {
+    convMap.set(row.user_id, {
+      total: Number(row.total || 0),
+      chats: Number(row.chats || 0),
+      tasks: Number(row.tasks || 0),
+      lastConvAt: Number(row.last_conv_at || 0)
+    });
+  }
+
+  const sessMap = new Map();
+  for (const row of sessRes?.results || []) {
+    sessMap.set(row.user_id, {
+      activeSessions: Number(row.active_sessions || 0),
+      lastLoginAt: Number(row.last_login_at || 0)
+    });
+  }
+
+  const cutoff7d = now - 7 * 24 * 60 * 60 * 1000;
+  const cutoff24h = now - 24 * 60 * 60 * 1000;
+  let activeUsers = 0;
+  let disabledUsers = 0;
+  let adminUsers = 0;
+  let newUsers7d = 0;
+  let activeUsers24h = 0;
+  let totalConversations = 0;
+  let chatConversations = 0;
+  let taskConversations = 0;
+  let activeSessions = 0;
+
+  const users = (usersRes?.results || []).map(row => {
+    const pub = toPublicUser(row);
+    const conv = convMap.get(row.id) || { total: 0, chats: 0, tasks: 0, lastConvAt: 0 };
+    const sess = sessMap.get(row.id) || { activeSessions: 0, lastLoginAt: 0 };
+    const createdAt = Number(row.created_at || 0);
+    const updatedAt = Number(row.updated_at || createdAt || 0);
+    const lastActiveAt = Math.max(conv.lastConvAt, sess.lastLoginAt, updatedAt, createdAt);
+
+    if (pub.status === "active") activeUsers += 1;
+    else disabledUsers += 1;
+    if (pub.role === "admin") adminUsers += 1;
+    if (createdAt >= cutoff7d) newUsers7d += 1;
+    if (lastActiveAt >= cutoff24h || sess.activeSessions > 0) activeUsers24h += 1;
+    totalConversations += conv.total;
+    chatConversations += conv.chats;
+    taskConversations += conv.tasks;
+    activeSessions += sess.activeSessions;
+
+    return {
+      ...pub,
+      updatedAt,
+      conversationCount: conv.total,
+      chatCount: conv.chats,
+      taskCount: conv.tasks,
+      activeSessions: sess.activeSessions,
+      lastActiveAt
+    };
+  });
+
+  return {
+    users,
+    summary: {
+      totalUsers: users.length,
+      activeUsers,
+      disabledUsers,
+      adminUsers,
+      newUsers7d,
+      activeUsers24h,
+      totalConversations,
+      chatConversations,
+      taskConversations,
+      activeSessions
+    }
+  };
+}
+
+export async function revokeMemberSessions(db, userId) {
+  const target = await db
+    .prepare("SELECT id, username FROM users WHERE id = ? AND role != 'admin' LIMIT 1")
+    .bind(userId)
+    .first();
+  if (!target) {
+    throw new AppError("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
+  }
+  const res = await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId).run();
+  return {
+    id: target.id,
+    username: target.username,
+    revokedSessions: Number(res?.meta?.changes || 0)
+  };
+}
+
+export async function deleteMemberAccount(db, userId) {
+  const target = await db
+    .prepare("SELECT id, username FROM users WHERE id = ? AND role != 'admin' LIMIT 1")
+    .bind(userId)
+    .first();
+  if (!target) {
+    throw new AppError("not_found", "搵唔到可以刪除嘅會員帳戶。", 404);
+  }
+  const results = await db.batch([
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM password_reset_requests WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM conversations WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM users WHERE id = ? AND role != 'admin'").bind(userId)
+  ]);
+  if (!results?.[3]?.meta?.changes) {
+    throw new AppError("not_found", "搵唔到可以刪除嘅會員帳戶。", 404);
+  }
+  return {
+    id: target.id,
+    username: target.username
+  };
+}
+

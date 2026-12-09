@@ -3208,6 +3208,228 @@ test("v2.1.2 QA fixes: premature EOF & mid-stream abort seamless continuation wi
   assert.ok(PUBLIC_APP_JS.includes("uFocusY"));
 });
 
+test("v2.2.0 Admin Studio Command Console: enriched telemetry, revoke-sessions, safe member delete & UI/script integrity", async () => {
+  const env = makeEnv();
+
+  // Register admin Hayden
+  const adminReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword220!", adminCode: "super-secret-admin-pass" }
+    }),
+    env
+  );
+  assert.equal(adminReg.status, 201);
+  const adminData = await adminReg.json();
+  const adminCookie = extractCookie(adminReg);
+
+  // Insert second admin directly to test admin-to-admin protections
+  const now = Date.now();
+  await env.DB.prepare(
+    "INSERT INTO users (id,username,password_salt,password_hash,role,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)"
+  )
+    .bind("admin-second-220", "SecondAdmin220", toBase64(new Uint8Array(32)), toBase64(new Uint8Array(32)), "admin", "active", now - 20 * 86400 * 1000, now - 20 * 86400 * 1000)
+    .run();
+
+  // Register two members (Alice active with 2 sessions + 2 chats + 1 task + reset req; Bob disabled)
+  const aliceReg = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "Alice220", password: "MemberPassword1!" } }),
+    env
+  );
+  assert.equal(aliceReg.status, 201);
+  const aliceData = await aliceReg.json();
+  const aliceCookie1 = extractCookie(aliceReg);
+
+  const aliceLogin2 = await handleFetch(
+    makeReq("/api/auth/login", { method: "POST", body: { username: "Alice220", password: "MemberPassword1!" } }),
+    env
+  );
+  assert.equal(aliceLogin2.status, 200);
+  const aliceCookie2 = extractCookie(aliceLogin2);
+
+  const bobReg = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "Bob220", password: "MemberPassword2!" } }),
+    env
+  );
+  assert.equal(bobReg.status, 201);
+  const bobData = await bobReg.json();
+
+  // Create 2 chat conversations + 1 task conversation for Alice
+  for (const conv of [
+    { id: "c-220-1", mode: "chat", title: "Chat One", messages: [{ role: "user", content: "Hello" }, { role: "assistant", content: "Hi!" }] },
+    { id: "c-220-2", mode: "chat", title: "Chat Two", messages: [{ role: "user", content: "World" }, { role: "assistant", content: "Yo!" }] },
+    { id: "t-220-1", mode: "task", title: "Task One", messages: [{ role: "user", content: "Plan X" }, { role: "assistant", content: "Step 1" }] }
+  ]) {
+    const r = await handleFetch(
+      makeReq("/api/conversations", { method: "POST", cookie: aliceCookie1, body: conv }),
+      env
+    );
+    assert.equal(r.status, 200);
+  }
+
+  // Create a password reset request for Alice
+  const resetReq = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "Alice220", note: "Forgot on new phone" }
+    }),
+    env
+  );
+  assert.equal(resetReq.status, 200);
+
+  // Disable Bob so summary reflects active vs disabled accurately
+  const disableBob = await handleFetch(
+    makeReq(`/api/admin/users/${bobData.user.id}`, {
+      method: "PATCH",
+      cookie: adminCookie,
+      body: { status: "disabled" }
+    }),
+    env
+  );
+  assert.equal(disableBob.status, 200);
+
+  // 1) GET /api/admin/users returns enriched per-user stats + global summary
+  const usersRes = await handleFetch(makeReq("/api/admin/users", { cookie: adminCookie }), env);
+  assert.equal(usersRes.status, 200);
+  const usersJson = await usersRes.json();
+  assert.equal(usersJson.ok, true);
+  assert.equal(usersJson.summary.totalUsers, 4);
+  assert.equal(usersJson.summary.activeUsers, 3);
+  assert.equal(usersJson.summary.disabledUsers, 1);
+  assert.equal(usersJson.summary.adminUsers, 2);
+  assert.equal(usersJson.summary.newUsers7d, 3);
+  assert.equal(usersJson.summary.totalConversations, 3);
+  assert.equal(usersJson.summary.chatConversations, 2);
+  assert.equal(usersJson.summary.taskConversations, 1);
+  assert.equal(usersJson.summary.activeSessions, 3); // Hayden (1) + Alice (2), Bob revoked
+  assert.ok(usersJson.summary.activeUsers24h >= 2);
+
+  const aliceRow = usersJson.users.find(u => u.id === aliceData.user.id);
+  assert.ok(aliceRow);
+  assert.equal(aliceRow.conversationCount, 3);
+  assert.equal(aliceRow.chatCount, 2);
+  assert.equal(aliceRow.taskCount, 1);
+  assert.equal(aliceRow.activeSessions, 2);
+  assert.ok(aliceRow.lastActiveAt >= aliceRow.createdAt);
+
+  // 2) POST /api/admin/users/:id/revoke-sessions protections & behavior
+  const nonAdminRevoke = await handleFetch(
+    makeReq(`/api/admin/users/${bobData.user.id}/revoke-sessions`, { method: "POST", cookie: aliceCookie1, body: {} }),
+    env
+  );
+  assert.equal(nonAdminRevoke.status, 403);
+
+  const selfRevoke = await handleFetch(
+    makeReq(`/api/admin/users/${adminData.user.id}/revoke-sessions`, { method: "POST", cookie: adminCookie, body: {} }),
+    env
+  );
+  assert.equal(selfRevoke.status, 400);
+  assert.equal((await selfRevoke.json()).error.code, "invalid_target");
+
+  const otherAdminRevoke = await handleFetch(
+    makeReq("/api/admin/users/admin-second-220/revoke-sessions", { method: "POST", cookie: adminCookie, body: {} }),
+    env
+  );
+  assert.equal(otherAdminRevoke.status, 404);
+
+  const okRevoke = await handleFetch(
+    makeReq(`/api/admin/users/${aliceData.user.id}/revoke-sessions`, { method: "POST", cookie: adminCookie, body: {} }),
+    env
+  );
+  assert.equal(okRevoke.status, 200);
+  const revokeData = await okRevoke.json();
+  assert.equal(revokeData.revokedSessions, 2);
+  assert.equal(revokeData.username, "Alice220");
+
+  // Both Alice sessions are immediately invalidated, while her account remains active & can re-login
+  assert.equal((await handleFetch(makeReq("/api/auth/me", { cookie: aliceCookie1 }), env)).status, 401);
+  assert.equal((await handleFetch(makeReq("/api/auth/me", { cookie: aliceCookie2 }), env)).status, 401);
+  const aliceRelogin = await handleFetch(
+    makeReq("/api/auth/login", { method: "POST", body: { username: "Alice220", password: "MemberPassword1!" } }),
+    env
+  );
+  assert.equal(aliceRelogin.status, 200);
+  const aliceCookie3 = extractCookie(aliceRelogin);
+
+  // 3) DELETE /api/admin/users/:id protections & atomic cascade deletion
+  const nonAdminDelete = await handleFetch(
+    makeReq(`/api/admin/users/${bobData.user.id}`, { method: "DELETE", cookie: aliceCookie3 }),
+    env
+  );
+  assert.equal(nonAdminDelete.status, 403);
+
+  const selfDelete = await handleFetch(
+    makeReq(`/api/admin/users/${adminData.user.id}`, { method: "DELETE", cookie: adminCookie }),
+    env
+  );
+  assert.equal(selfDelete.status, 400);
+  assert.equal((await selfDelete.json()).error.code, "invalid_target");
+
+  const otherAdminDelete = await handleFetch(
+    makeReq("/api/admin/users/admin-second-220", { method: "DELETE", cookie: adminCookie }),
+    env
+  );
+  assert.equal(otherAdminDelete.status, 404);
+
+  const slashDelete = await handleFetch(
+    makeReq(`/api/admin/users/${encodeURIComponent("bad/id")}`, { method: "DELETE", cookie: adminCookie }),
+    env
+  );
+  assert.equal(slashDelete.status, 400);
+
+  const okDelete = await handleFetch(
+    makeReq(`/api/admin/users/${aliceData.user.id}`, { method: "DELETE", cookie: adminCookie }),
+    env
+  );
+  assert.equal(okDelete.status, 200);
+  const deleteData = await okDelete.json();
+  assert.equal(deleteData.ok, true);
+  assert.equal(deleteData.id, aliceData.user.id);
+  assert.equal(deleteData.username, "Alice220");
+
+  // Verify Alice's session, conversations, and reset requests are completely gone
+  assert.equal((await handleFetch(makeReq("/api/auth/me", { cookie: aliceCookie3 }), env)).status, 401);
+  const afterUsers = await (await handleFetch(makeReq("/api/admin/users", { cookie: adminCookie }), env)).json();
+  assert.equal(afterUsers.summary.totalUsers, 3);
+  assert.equal(afterUsers.summary.totalConversations, 0);
+  assert.equal(afterUsers.users.some(u => u.id === aliceData.user.id), false);
+  const afterResets = await (await handleFetch(makeReq("/api/admin/reset-requests", { cookie: adminCookie }), env)).json();
+  assert.equal(afterResets.requests.some(r => r.userId === aliceData.user.id), false);
+
+  // 4) /admin Studio Command Console HTML + embedded JS syntax verification (modular Worker + Quick Edit bundle)
+  for (const fetcher of [req => handleFetch(req, env), req => quickEditWorker.fetch(req, env)]) {
+    const res = await fetcher(makeReq("/admin", { cookie: adminCookie }));
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.equal(html.includes("innerHTML"), false);
+    assert.ok(html.includes('<a class="btn-link" href="/">← 返回 ChatDOG</a>'));
+    assert.ok(html.includes('id="auto-sync-toggle"'));
+    assert.ok(html.includes('id="theme-toggle"'));
+    assert.ok(html.includes('id="rgb-toggle"'));
+    assert.ok(html.includes('id="metric-convs"'));
+    assert.ok(html.includes('id="metric-sessions"'));
+    assert.ok(html.includes('id="metric-active24"'));
+    assert.ok(html.includes('id="metric-new7d"'));
+    assert.ok(html.includes('id="issued-code-countdown"'));
+    assert.ok(html.includes('id="issued-code-progress"'));
+    assert.ok(html.includes('id="copy-guide-btn"'));
+    assert.ok(html.includes('id="user-sort"'));
+    assert.ok(html.includes('id="export-users-btn"'));
+    assert.ok(html.includes('id="user-detail-dialog"'));
+    assert.ok(html.includes('id="admin-confirm-dialog"'));
+    assert.ok(html.includes('id="admin-toast"'));
+    assert.ok(html.includes("kpi-admins-card"));
+    assert.ok(html.includes('setUserFilter("admin")'));
+
+    // Validate every inline <script> parses cleanly in JS engine
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    assert.ok(scripts.length >= 2, "Expected theme bootstrap + admin client script blocks");
+    for (const [, code] of scripts) {
+      assert.doesNotThrow(() => new Function(code), "Embedded /admin script must have valid JS syntax");
+    }
+  }
+});
+
 
 
 

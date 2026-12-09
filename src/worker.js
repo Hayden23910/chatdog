@@ -2,7 +2,7 @@ import { PAGE_CSP, SECURITY_HEADERS, failResponse, htmlResponse } from "./http.j
 import { getSessionUser, toPublicUser } from "./db.js";
 import { handleChatRequest, handleTranscribeRequest } from "./chat.js";
 import { handleApiRequest } from "./api.js";
-import { renderAdminPage } from "./pages.js";
+import { renderAdminPage } from "./admin-page.js";
 
 // Replaced automatically by scripts/build.mjs when producing dist/quick-edit-worker.js
 const EMBEDDED_APP_JS = null;

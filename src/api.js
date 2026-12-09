@@ -27,14 +27,17 @@ import {
   completePasswordResetWithCode,
   createSession,
   createUserAccount,
+  deleteMemberAccount,
   deleteSessionByRequest,
   getSessionUser,
   importLegacyHistoryForUser,
   issueDirectResetCodeForMember,
+  listAdminUsersWithStats,
   listPasswordResetRequests,
   rejectPasswordResetRequest,
   requireAdminUser,
   requireDb,
+  revokeMemberSessions,
   rotatePasswordAndRevokeState,
   submitPasswordResetRequest,
   toPublicUser,
@@ -586,13 +589,11 @@ export async function handleApiRequest(request, env, ctx = null) {
       return jsonResponse({ ok: true, id });
     }
 
-    // --- Admin: List Users ---
+    // --- Admin: List Users (with per-user activity stats + global summary) ---
     if (path === "/api/admin/users" && request.method === "GET") {
       await requireAdminUser(request, env);
-      const result = await db
-        .prepare("SELECT id, username, role, status, created_at FROM users ORDER BY created_at DESC")
-        .all();
-      return jsonResponse({ ok: true, users: (result.results || []).map(toPublicUser) });
+      const { users, summary } = await listAdminUsersWithStats(db, Date.now());
+      return jsonResponse({ ok: true, users, summary });
     }
 
     // --- Admin: List Password Reset Requests ---
@@ -633,11 +634,37 @@ export async function handleApiRequest(request, env, ctx = null) {
       const userId = decodePathSegment(
         path.slice("/api/admin/users/".length, -"/reset-code".length)
       );
-      if (!userId || userId === admin.id) {
+      if (!userId || userId === admin.id || userId.includes("/")) {
         return failResponse("invalid_target", "無法為呢個帳戶產生重設碼。", 400);
       }
       const issued = await issueDirectResetCodeForMember(db, admin, userId);
       return jsonResponse({ ok: true, ...issued });
+    }
+
+    // --- Admin: Force Revoke All Active Sessions For A Member ---
+    if (path.startsWith("/api/admin/users/") && path.endsWith("/revoke-sessions") && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 60, 60 * 1000);
+      const userId = decodePathSegment(
+        path.slice("/api/admin/users/".length, -"/revoke-sessions".length)
+      );
+      if (!userId || userId === admin.id || userId.includes("/")) {
+        return failResponse("invalid_target", "無法強制登出呢個帳戶。", 400);
+      }
+      const revoked = await revokeMemberSessions(db, userId);
+      return jsonResponse({ ok: true, ...revoked });
+    }
+
+    // --- Admin: Permanently Delete Non-Admin Member Account ---
+    if (path.startsWith("/api/admin/users/") && request.method === "DELETE") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 60, 60 * 1000);
+      const userId = decodePathSegment(path.slice("/api/admin/users/".length));
+      if (!userId || userId === admin.id || userId.includes("/")) {
+        return failResponse("invalid_target", "無法刪除呢個帳戶。", 400);
+      }
+      const deleted = await deleteMemberAccount(db, userId);
+      return jsonResponse({ ok: true, ...deleted });
     }
 
     // --- Admin: Enable / Disable Member (atomic session & reset-code revocation) ---
@@ -646,7 +673,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       enforceRateLimit("admin-patch", admin.id, 60, 60 * 1000);
 
       const id = decodePathSegment(path.slice("/api/admin/users/".length));
-      if (!id || id === admin.id) {
+      if (!id || id === admin.id || id.includes("/")) {
         return failResponse("invalid_target", "無法修改呢個帳戶。", 400);
       }
 
