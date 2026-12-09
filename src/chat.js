@@ -402,10 +402,10 @@ async function readUpstreamError(response) {
         status = parsed.error.status;
       }
       if (typeof parsed?.error?.message === "string") {
-        message = parsed.error.message.trim().slice(0, 240);
+        message = parsed.error.message.trim().slice(0, 640);
       }
     } catch {
-      message = rawText.trim().slice(0, 240);
+      message = rawText.trim().slice(0, 640);
     }
   }
   return { status, message };
@@ -864,7 +864,12 @@ function classifyUpstreamFailure(result) {
 function buildTerminalFailureInfo(lastFailure, sawRateLimit) {
   const status = lastFailure?.response?.status;
   if (status === 429) {
-    return { code: "rate_limited", message: "Gemini 免費額度暫時用完，請稍後再試。", status: 429 };
+    return {
+      code: "rate_limited",
+      reason: "upstream_quota",
+      message: "AI 免費額度暫時已滿（每分鐘或每日上限），請稍候一分鐘或關閉「聯網搜尋」後再試。",
+      status: 429
+    };
   }
   if (status === 503) {
     return { code: "upstream_unavailable", message: "Gemini 服務暫時繁忙，請稍後再試。", status: 503 };
@@ -873,7 +878,12 @@ function buildTerminalFailureInfo(lastFailure, sawRateLimit) {
     return { code: "upstream_timeout", message: "AI 回覆等候太耐，請陣間再試吓。", status: 504 };
   }
   if (sawRateLimit) {
-    return { code: "rate_limited", message: "Gemini 免費額度暫時用完，請稍後再試。", status: 429 };
+    return {
+      code: "rate_limited",
+      reason: "upstream_quota",
+      message: "AI 免費額度暫時已滿（每分鐘或每日上限），請稍候一分鐘或關閉「聯網搜尋」後再試。",
+      status: 429
+    };
   }
   if (lastFailure?.emptyReply) {
     return { code: "empty_reply", message: "Gemini 暫時未有回覆，請稍後再試。", status: 502 };
@@ -949,14 +959,19 @@ async function handleStreamingChat(
 
       try {
         const useHealthTrack = fetchImpl === fetch;
-        const runTargetPass = async (targets, { isRescuePass = false } = {}) => {
+        const runTargetPass = async (
+          targets,
+          { isRescuePass = false, useWebSearch = webSearch, isSearchFallback = false } = {}
+        ) => {
           for (let targetIdx = 0; targetIdx < targets.length; targetIdx += 1) {
             const { model, thinkingLevel, connectTimeoutMs } = targets[targetIdx];
             const isLastTarget = targetIdx === targets.length - 1;
             // Clamp recently degraded primary/intermediate models during 503 waves, NEVER the final safety-net model
             const isIntermediateBackup = !isRescuePass && !isLastTarget;
             if (cancelled) return "handled";
-            if (targetIdx > 0 || isRescuePass) {
+            if (isSearchFallback && targetIdx === 0) {
+              safeEnqueue(encodeSseEvent(encoder, { type: "status", stage: "search_fallback" }));
+            } else if (targetIdx > 0 || isRescuePass) {
               safeEnqueue(encodeSseEvent(encoder, { type: "status", stage: "failover" }));
             }
             const baseTimeoutMs = connectTimeoutMs
@@ -987,7 +1002,7 @@ async function handleStreamingChat(
                 retryDelaysOverride: isRescuePass ? STREAM_RESCUE_FINAL_RETRY_DELAYS_MS : null,
                 precomputedTimeout: true,
                 retryOnGeoFlake: sawReachableUpstream,
-                webSearch
+                webSearch: useWebSearch
               }
             );
 
@@ -1019,6 +1034,8 @@ async function handleStreamingChat(
                   event: "chat_upstream_attempt_failed",
                   stream: true,
                   rescuePass: isRescuePass || undefined,
+                  searchFallback: isSearchFallback || undefined,
+                  webSearch: useWebSearch || undefined,
                   model,
                   thinkingEffort,
                   thinkingLevel,
@@ -1198,7 +1215,7 @@ async function handleStreamingChat(
               const normalizedUpstreamErr = firstUpstreamError
                 ? {
                     status: typeof firstUpstreamError.status === "string" ? firstUpstreamError.status : null,
-                    message: typeof firstUpstreamError.message === "string" ? firstUpstreamError.message.slice(0, 240) : null
+                    message: typeof firstUpstreamError.message === "string" ? firstUpstreamError.message.slice(0, 640) : null
                   }
                 : null;
               console.error(
@@ -1207,6 +1224,8 @@ async function handleStreamingChat(
                   event: "chat_upstream_attempt_failed",
                   stream: true,
                   rescuePass: isRescuePass || undefined,
+                  searchFallback: isSearchFallback || undefined,
+                  webSearch: useWebSearch || undefined,
                   model,
                   thinkingEffort,
                   thinkingLevel,
@@ -1431,6 +1450,8 @@ async function handleStreamingChat(
                     event: "chat_upstream_succeeded",
                     stream: true,
                     rescuePass: isRescuePass || undefined,
+                    searchFallback: isSearchFallback || undefined,
+                    webSearch: useWebSearch || undefined,
                     model,
                     thinkingEffort,
                     thinkingLevel,
@@ -1489,12 +1510,50 @@ async function handleStreamingChat(
           return "continue";
         };
 
-        const phase1Outcome = await runTargetPass(targetsToTry, { isRescuePass: false });
+        const phase1Outcome = await runTargetPass(targetsToTry, {
+          isRescuePass: false,
+          useWebSearch: webSearch,
+          isSearchFallback: false
+        });
         if (phase1Outcome === "handled" || cancelled) return;
 
-        // Phase 2: When transient 503/504 high-demand spikes or thought-only empty replies hit every Phase-1 model,
-        // wait briefly to let the spike clear and try independent Free-Tier capacity pools & stepped-down thinking levels.
         const rescueTargets = EFFORT_RESCUE_CHAINS[thinkingEffort] || EFFORT_RESCUE_CHAINS.low;
+        const phase1ModelSet = new Set(targetsToTry.map(t => t.model));
+        const untriedRescueTargets = rescueTargets.filter(t => !phase1ModelSet.has(t.model));
+
+        // Phase 2A: Google AI Studio Free Tier has separate/restricted Search Grounding quota (often 429 limit: 0).
+        // If webSearch was enabled and Phase 1 failed with 429/503/emptyReply, immediately retry cleanly without search tools.
+        if (
+          webSearch &&
+          (sawRateLimit || sawTransientUnavailable || sawEmptyReply) &&
+          deadlineAt - Date.now() >= 4000
+        ) {
+          const searchFallbackTargets = [...targetsToTry, ...untriedRescueTargets];
+          const searchFallbackOutcome = await runTargetPass(searchFallbackTargets, {
+            isRescuePass: true,
+            useWebSearch: false,
+            isSearchFallback: true
+          });
+          if (searchFallbackOutcome === "handled" || cancelled) return;
+        }
+
+        // Phase 2B: When Phase 1 hit 429 (without webSearch), still try untried independent Free-Tier quota pools (e.g. gemini-3.6-flash).
+        if (
+          !webSearch &&
+          sawRateLimit &&
+          untriedRescueTargets.length > 0 &&
+          deadlineAt - Date.now() >= 4000
+        ) {
+          const quotaRescueOutcome = await runTargetPass(untriedRescueTargets, {
+            isRescuePass: true,
+            useWebSearch: false,
+            isSearchFallback: false
+          });
+          if (quotaRescueOutcome === "handled" || cancelled) return;
+        }
+
+        // Phase 2C: When transient 503/504 high-demand spikes or thought-only empty replies hit every Phase-1 model,
+        // wait briefly to let the spike clear and try independent Free-Tier capacity pools & stepped-down thinking levels.
         if (
           !sawRateLimit &&
           (sawTransientUnavailable || sawEmptyReply) &&
@@ -1506,13 +1565,24 @@ async function handleStreamingChat(
             await waitAbortable(rescueDelay, streamAbort.signal);
           }
           if (cancelled) return;
-          const phase2Outcome = await runTargetPass(rescueTargets, { isRescuePass: true });
+          const phase2Outcome = await runTargetPass(rescueTargets, {
+            isRescuePass: true,
+            useWebSearch: false,
+            isSearchFallback: false
+          });
           if (phase2Outcome === "handled" || cancelled) return;
         }
 
         // All fallback & rescue models failed before producing visible tokens
         const terminal = buildTerminalFailureInfo(lastFailure, sawRateLimit);
-        safeEnqueue(encodeSseEvent(encoder, { type: "error", code: terminal.code, message: terminal.message }));
+        safeEnqueue(
+          encodeSseEvent(encoder, {
+            type: "error",
+            code: terminal.code,
+            ...(terminal.reason ? { reason: terminal.reason } : {}),
+            message: terminal.message
+          })
+        );
         safeClose();
       } finally {
         stopKeepalive();
@@ -1741,86 +1811,120 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions);
+  const bufferedTargets = getModelTargetsForRequest(thinkingEffort);
+  const bufferedRescueTargets = EFFORT_RESCUE_CHAINS[thinkingEffort] || EFFORT_RESCUE_CHAINS.low;
+  const bufferedPhase1Models = new Set(bufferedTargets.map(t => t.model));
+  const bufferedUntriedRescue = bufferedRescueTargets.filter(t => !bufferedPhase1Models.has(t.model));
   let lastFailure = null;
   let sawRateLimit = false;
 
-  for (const { model, thinkingLevel, connectTimeoutMs } of getModelTargetsForRequest(thinkingEffort)) {
-    const result = await requestCompleteReply(
-      model,
-      effectiveSystemInstruction,
-      geminiMessages,
-      env.GEMINI_API_KEY,
-      fetchImpl,
-      deadlineAt,
-      thinkingEffort,
-      hasAttachments,
-      thinkingLevel,
-      connectTimeoutMs || null,
-      { webSearch }
-    );
+  const runBufferedPass = async (targets, { useWebSearch = webSearch, isSearchFallback = false } = {}) => {
+    for (const { model, thinkingLevel, connectTimeoutMs } of targets) {
+      const result = await requestCompleteReply(
+        model,
+        effectiveSystemInstruction,
+        geminiMessages,
+        env.GEMINI_API_KEY,
+        fetchImpl,
+        deadlineAt,
+        thinkingEffort,
+        hasAttachments,
+        thinkingLevel,
+        connectTimeoutMs || null,
+        { webSearch: useWebSearch }
+      );
 
-    if (result?.completeReply) {
-      console.log(
-        JSON.stringify({
-          level: "info",
-          event: "chat_upstream_succeeded",
-          stream: false,
+      if (result?.completeReply) {
+        console.log(
+          JSON.stringify({
+            level: "info",
+            event: "chat_upstream_succeeded",
+            stream: false,
+            searchFallback: isSearchFallback || undefined,
+            model: result.model,
+            thinkingEffort,
+            thinkingLevel,
+            webSearch: useWebSearch || undefined,
+            colo: request.cf?.colo || null,
+            latencyMs: Date.now() - startedAt
+          })
+        );
+        return jsonResponse({
+          ok: true,
+          reply: result.completeReply,
           model: result.model,
           thinkingEffort,
           thinkingLevel,
-          webSearch: webSearch || undefined,
+          ...(result.sources?.length ? { sources: result.sources } : {}),
+          ...(result.truncated ? { truncated: true } : {})
+        });
+      }
+
+      if (result?.contentFiltered) {
+        return failResponse(
+          "content_filtered",
+          "內容可能觸及安全限制，請換個表達方式再試。",
+          400
+        );
+      }
+
+      const upstreamStatus = result?.response?.status;
+      const upstreamErrorStatus = result?.upstreamError?.status || null;
+      const upstreamErrorMessage = result?.upstreamError?.message || null;
+      console.error(
+        JSON.stringify({
+          level: "error",
+          event: "chat_upstream_attempt_failed",
+          stream: false,
+          searchFallback: isSearchFallback || undefined,
+          webSearch: useWebSearch || undefined,
+          model,
           colo: request.cf?.colo || null,
-          latencyMs: Date.now() - startedAt
+          status: upstreamStatus || null,
+          upstreamErrorStatus,
+          upstreamErrorMessage,
+          errorName: result?.error?.name || null,
+          emptyReply: Boolean(result?.emptyReply),
+          incompleteReply: Boolean(result?.incompleteReply)
         })
       );
-      return jsonResponse({
-        ok: true,
-        reply: result.completeReply,
-        model: result.model,
-        thinkingEffort,
-        thinkingLevel,
-        ...(result.sources?.length ? { sources: result.sources } : {}),
-        ...(result.truncated ? { truncated: true } : {})
-      });
-    }
+      const immediate = classifyUpstreamFailure(result);
+      if (immediate) return immediate;
+      if (upstreamStatus === 429) {
+        sawRateLimit = true;
+      }
 
-    if (result?.contentFiltered) {
-      return failResponse(
-        "content_filtered",
-        "內容可能觸及安全限制，請換個表達方式再試。",
-        400
-      );
+      lastFailure = result || { model };
     }
+    return null;
+  };
 
-    const upstreamStatus = result?.response?.status;
-    const upstreamErrorStatus = result?.upstreamError?.status || null;
-    const upstreamErrorMessage = result?.upstreamError?.message || null;
-    console.error(
-      JSON.stringify({
-        level: "error",
-        event: "chat_upstream_attempt_failed",
-        model,
-        colo: request.cf?.colo || null,
-        status: upstreamStatus || null,
-        upstreamErrorStatus,
-        upstreamErrorMessage,
-        errorName: result?.error?.name || null,
-        emptyReply: Boolean(result?.emptyReply),
-        incompleteReply: Boolean(result?.incompleteReply)
-      })
-    );
-    const immediate = classifyUpstreamFailure(result);
-    if (immediate) return immediate;
-    if (upstreamStatus === 429) {
-      sawRateLimit = true;
-    }
+  const pass1Resp = await runBufferedPass(bufferedTargets, { useWebSearch: webSearch, isSearchFallback: false });
+  if (pass1Resp) return pass1Resp;
 
-    lastFailure = result || { model };
+  if (webSearch && (sawRateLimit || lastFailure?.response?.status === 503) && deadlineAt - Date.now() >= 4000) {
+    const fallbackResp = await runBufferedPass([...bufferedTargets, ...bufferedUntriedRescue], {
+      useWebSearch: false,
+      isSearchFallback: true
+    });
+    if (fallbackResp) return fallbackResp;
+  } else if (!webSearch && sawRateLimit && bufferedUntriedRescue.length > 0 && deadlineAt - Date.now() >= 4000) {
+    const quotaRescueResp = await runBufferedPass(bufferedUntriedRescue, {
+      useWebSearch: false,
+      isSearchFallback: false
+    });
+    if (quotaRescueResp) return quotaRescueResp;
   }
 
   const status = lastFailure?.response?.status;
   if (status === 429) {
-    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
+    return failResponse(
+      "rate_limited",
+      "AI 免費額度暫時已滿（每分鐘或每日上限），請稍候一分鐘或關閉「聯網搜尋」後再試。",
+      429,
+      {},
+      { reason: "upstream_quota" }
+    );
   }
   if (status === 503) {
     return failResponse("upstream_unavailable", "Gemini 服務暫時繁忙，請稍後再試。", 503);
@@ -1829,7 +1933,13 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return failResponse("upstream_timeout", "AI 回覆等候太耐，請陣間再試吓。", 504);
   }
   if (sawRateLimit) {
-    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
+    return failResponse(
+      "rate_limited",
+      "AI 免費額度暫時已滿（每分鐘或每日上限），請稍候一分鐘或關閉「聯網搜尋」後再試。",
+      429,
+      {},
+      { reason: "upstream_quota" }
+    );
   }
   if (lastFailure?.emptyReply) {
     return failResponse("empty_reply", "Gemini 暫時未有回覆，請稍後再試。", 502);
@@ -1983,7 +2093,13 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
   }
 
   if (lastFailure?.response?.status === 429 || sawRateLimit) {
-    return failResponse("rate_limited", "Gemini 免費額度暫時用完，請稍後再試。", 429);
+    return failResponse(
+      "rate_limited",
+      "AI 免費額度暫時已滿（每分鐘或每日上限），請稍候一分鐘再試。",
+      429,
+      {},
+      { reason: "upstream_quota" }
+    );
   }
   if (lastFailure?.error?.name === "AbortError" || lastFailure?.response?.status === 504) {
     return failResponse("upstream_timeout", "語音轉文字等候太耐，請再試一次。", 504);

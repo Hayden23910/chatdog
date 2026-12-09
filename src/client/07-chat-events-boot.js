@@ -91,8 +91,10 @@
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       const code = data?.error?.code || "request_failed";
-      const err = new Error(mapServerError(code, data?.error?.message));
+      const reason = data?.error?.reason || "";
+      const err = new Error(mapServerError(code, data?.error?.message, reason));
       err.code = code;
+      err.reason = reason;
       err.status = response.status;
       if ((response.status === 401 || code === "not_signed_in") && currentUser) {
         handleSessionExpired();
@@ -147,8 +149,10 @@
         } else if (ev?.type === "error") {
           if (!fullReply.trim()) {
             const code = ev.code || "upstream_error";
-            const err = new Error(mapServerError(code, ev.message));
+            const reason = ev.reason || "";
+            const err = new Error(mapServerError(code, ev.message, reason));
             err.code = code;
+            err.reason = reason;
             throw err;
           }
           truncated = true;
@@ -485,7 +489,14 @@
         },
         stage => {
           if (activeSend !== sendJob || !currentUser) return;
-          const statusMsg = stage === "continuing" ? t("statusContinuing") : stage === "failover" ? t("statusFailover") : "";
+          const statusMsg =
+            stage === "continuing"
+              ? t("statusContinuing")
+              : stage === "search_fallback"
+                ? t("statusSearchFallback")
+                : stage === "failover"
+                  ? t("statusFailover")
+                  : "";
           if (statusMsg && chatStatus) chatStatus.textContent = statusMsg;
           if (statusMsg && isViewingActiveSend() && threadSection) {
             const subEl = q('[data-streaming-bubble="true"] .account-wait-label', threadSection);

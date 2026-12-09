@@ -36,8 +36,10 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const code = data?.error?.code || "request_failed";
-      const err = new Error(mapServerError(code, data?.error?.message));
+      const reason = data?.error?.reason || "";
+      const err = new Error(mapServerError(code, data?.error?.message, reason));
       err.code = code;
+      err.reason = reason;
       err.status = response.status;
       err.rawMessage = data?.error?.message || "";
       if (
@@ -53,6 +55,10 @@
   }
 
   function mapServerError(code, fallback) {
+    const reason = arguments[2] || "";
+    if (code === "rate_limited" && reason === "upstream_quota") {
+      return t("errAiQuotaExceeded");
+    }
     const map = {
       invalid_credentials: t("errInvalidCredentials"),
       invalid_current_password: t("pwInvalidOld"),

@@ -39,8 +39,11 @@ export function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), { status, headers });
 }
 
-export function failResponse(code, message, status = 400, extraHeaders = {}) {
-  return jsonResponse({ ok: false, error: { code, message } }, status, extraHeaders);
+export function failResponse(code, message, status = 400, extraHeaders = {}, extraError = null) {
+  const errorPayload = extraError && typeof extraError === "object"
+    ? { code, message, ...extraError }
+    : { code, message };
+  return jsonResponse({ ok: false, error: errorPayload }, status, extraHeaders);
 }
 
 export function htmlResponse(html, status = 200, extraHeaders = {}) {

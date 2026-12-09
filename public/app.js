@@ -606,6 +606,7 @@
       continuePrompt: "請由上一則回覆最後一個字之後無縫繼續寫完，唔好重複前文或重新開頭。",
       statusFailover: "主通道繁忙，已自動切換高速通道…",
       statusContinuing: "回覆較長，正在自動續寫剩餘內容…",
+      statusSearchFallback: "聯網搜尋額度暫滿，已自動改用一般模式回覆…",
       demoYouLabel: "你剛剛問",
       show: "顯示",
       hide: "隱藏",
@@ -636,6 +637,7 @@
       errContentFiltered: "AI 回應因安全政策未能顯示，請調整提問再試。",
       errUpstreamTimeout: "AI 回應逾時，請再試一次。",
       errRateLimited: "操作太頻繁，請稍候再試。",
+      errAiQuotaExceeded: "AI 免費額度暫時已滿（每分鐘或每日上限），請稍候一分鐘或關閉「聯網搜尋」後再試。",
       errGeneric: "AI 而家忙緊，陣間再試吓。",
       errOffline: "網絡已中斷，連線後可以再試。",
       errSaveWarning: "已收到 AI 回覆，但雲端儲存暫時失敗。",
@@ -857,6 +859,7 @@
       continuePrompt: "请直接从上一条回复最后一个字之后无缝继续写完，不要重复前文或重新开头。",
       statusFailover: "主通道繁忙，已自动切换高速通道…",
       statusContinuing: "回复较长，正在自动续写剩余内容…",
+      statusSearchFallback: "联网搜索额度暂满，已自动改用常规模式回复…",
       demoYouLabel: "你刚刚问",
       show: "显示",
       hide: "隐藏",
@@ -887,6 +890,7 @@
       errContentFiltered: "由于安全策略未能显示 AI 回复，请调整问题后重试。",
       errUpstreamTimeout: "AI 响应超时，请再试一次。",
       errRateLimited: "操作过于频繁，请稍后再试。",
+      errAiQuotaExceeded: "AI 免费额度暂时已满（每分钟或每日上限），请稍候一分钟或关闭「联网搜索」后再试。",
       errGeneric: "AI 暂时繁忙，请稍后再试。",
       errOffline: "网络已断开，连接后可以重试。",
       errSaveWarning: "已收到 AI 回复，但云端保存暂时失败。",
@@ -1108,6 +1112,7 @@
       continuePrompt: "Continue seamlessly from the exact last character of your previous reply without repeating earlier text.",
       statusFailover: "Primary lane busy — switching to backup lane…",
       statusContinuing: "Long reply — seamlessly continuing…",
+      statusSearchFallback: "Web Search quota reached — continuing in standard mode…",
       demoYouLabel: "YOU ASKED",
       show: "Show",
       hide: "Hide",
@@ -1138,6 +1143,7 @@
       errContentFiltered: "The AI response could not be shown due to safety filters. Please rephrase and try again.",
       errUpstreamTimeout: "The AI took too long to respond. Please try again.",
       errRateLimited: "Too many requests. Please wait a moment and try again.",
+      errAiQuotaExceeded: "AI free-tier quota is temporarily full. Please wait a minute or try turning off Web Search.",
       errGeneric: "ChatDOG is busy right now. Please try again shortly.",
       errOffline: "You appear to be offline. Reconnect and try again.",
       errSaveWarning: "Reply received, but cloud save failed temporarily.",
@@ -1359,6 +1365,7 @@
       continuePrompt: "直前の返信の最後の文字から、前文を繰り返さずにそのまま続きを書いて完成させてください。",
       statusFailover: "回線が混雑しているため高速ルートへ切替中…",
       statusContinuing: "長文のため自動で続きを生成中…",
+      statusSearchFallback: "ウェブ検索の上限に達したため、通常モードで応答中…",
       demoYouLabel: "あなたの質問",
       show: "表示",
       hide: "非表示",
@@ -1389,6 +1396,7 @@
       errContentFiltered: "安全性フィルターにより応答を表示できませんでした。表現を変えてお試しください。",
       errUpstreamTimeout: "AI の応答がタイムアウトしました。もう一度お試しください。",
       errRateLimited: "リクエストが多すぎます。しばらくしてから再試行してください。",
+      errAiQuotaExceeded: "AI の無料枠上限に一時的に達しました。1分ほど待つか「ウェブ検索」をオフにして再試行してください。",
       errGeneric: "AI が混み合っています。しばらくしてからお試しください。",
       errOffline: "オフラインのようです。接続を確認して再試行してください。",
       errSaveWarning: "回答を受信しましたが、クラウド保存に一時的に失敗しました。",
@@ -2829,8 +2837,10 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const code = data?.error?.code || "request_failed";
-      const err = new Error(mapServerError(code, data?.error?.message));
+      const reason = data?.error?.reason || "";
+      const err = new Error(mapServerError(code, data?.error?.message, reason));
       err.code = code;
+      err.reason = reason;
       err.status = response.status;
       err.rawMessage = data?.error?.message || "";
       if (
@@ -2846,6 +2856,10 @@
   }
 
   function mapServerError(code, fallback) {
+    const reason = arguments[2] || "";
+    if (code === "rate_limited" && reason === "upstream_quota") {
+      return t("errAiQuotaExceeded");
+    }
     const map = {
       invalid_credentials: t("errInvalidCredentials"),
       invalid_current_password: t("pwInvalidOld"),
@@ -8745,8 +8759,10 @@ void main() {
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       const code = data?.error?.code || "request_failed";
-      const err = new Error(mapServerError(code, data?.error?.message));
+      const reason = data?.error?.reason || "";
+      const err = new Error(mapServerError(code, data?.error?.message, reason));
       err.code = code;
+      err.reason = reason;
       err.status = response.status;
       if ((response.status === 401 || code === "not_signed_in") && currentUser) {
         handleSessionExpired();
@@ -8801,8 +8817,10 @@ void main() {
         } else if (ev?.type === "error") {
           if (!fullReply.trim()) {
             const code = ev.code || "upstream_error";
-            const err = new Error(mapServerError(code, ev.message));
+            const reason = ev.reason || "";
+            const err = new Error(mapServerError(code, ev.message, reason));
             err.code = code;
+            err.reason = reason;
             throw err;
           }
           truncated = true;
@@ -9139,7 +9157,14 @@ void main() {
         },
         stage => {
           if (activeSend !== sendJob || !currentUser) return;
-          const statusMsg = stage === "continuing" ? t("statusContinuing") : stage === "failover" ? t("statusFailover") : "";
+          const statusMsg =
+            stage === "continuing"
+              ? t("statusContinuing")
+              : stage === "search_fallback"
+                ? t("statusSearchFallback")
+                : stage === "failover"
+                  ? t("statusFailover")
+                  : "";
           if (statusMsg && chatStatus) chatStatus.textContent = statusMsg;
           if (statusMsg && isViewingActiveSend() && threadSection) {
             const subEl = q('[data-streaming-bubble="true"] .account-wait-label', threadSection);

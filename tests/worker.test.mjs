@@ -3430,6 +3430,176 @@ test("v2.2.0 Admin Studio Command Console: enriched telemetry, revoke-sessions, 
   }
 });
 
+test("v2.2.1 Chat 429 resilience: webSearch 429 auto-fallback, independent 3.6-flash quota rescue & upstream_quota reason", async () => {
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "QuotaFix221", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const makeSse = payload => {
+    const enc = new TextEncoder();
+    const stream = new ReadableStream({
+      start(ctrl) {
+        ctrl.enqueue(enc.encode(`data: ${JSON.stringify(payload)}\n\n`));
+        ctrl.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  };
+
+  // 1) Streaming webSearch: true hits 429 RESOURCE_EXHAUSTED on all Phase-1 models when google_search tool is sent ->
+  //    automatically emits search_fallback status and retries cleanly WITHOUT tools to succeed!
+  const sseSearchCalls = [];
+  const sseSearchRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: {
+        mode: "chat",
+        stream: true,
+        thinkingEffort: "high",
+        webSearch: true,
+        messages: [{ role: "user", content: "今日香港天氣點？" }]
+      }
+    }),
+    env,
+    async (url, init) => {
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      const parsed = JSON.parse(init.body);
+      const hasTools = Boolean(parsed.tools);
+      sseSearchCalls.push({ model, hasTools });
+      if (hasTools) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 429,
+              status: "RESOURCE_EXHAUSTED",
+              message: "You exceeded your current quota for google_search_grounding."
+            }
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return makeSse({
+        candidates: [{ finishReason: "STOP", content: { parts: [{ text: "已自動改用一般模式成功回覆！" }] } }]
+      });
+    }
+  );
+  assert.equal(sseSearchRes.status, 200);
+  const sseSearchBody = await sseSearchRes.text();
+  assert.ok(sseSearchBody.includes('"type":"status","stage":"search_fallback"'));
+  assert.ok(sseSearchBody.includes("已自動改用一般模式成功回覆！"));
+  assert.ok(sseSearchBody.includes('"type":"done"'));
+  assert.deepEqual(sseSearchCalls, [
+    { model: "gemini-4-hydrogen", hasTools: true },
+    { model: "gemini-3.8-flash", hasTools: true },
+    { model: "gemini-3.5-flash-lite", hasTools: true },
+    { model: "gemini-4-hydrogen", hasTools: false }
+  ]);
+
+  // 2) Non-streaming webSearch: true hits 429 with google_search -> retries cleanly without tools and returns 200
+  const bufSearchCalls = [];
+  const bufSearchRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: {
+        mode: "chat",
+        stream: false,
+        thinkingEffort: "low",
+        webSearch: true,
+        messages: [{ role: "user", content: "Test buffered search 429 fallback" }]
+      }
+    }),
+    env,
+    async (url, init) => {
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      const hasTools = Boolean(JSON.parse(init.body).tools);
+      bufSearchCalls.push({ model, hasTools });
+      if (hasTools) return new Response("quota exceeded", { status: 429 });
+      return new Response(
+        JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "Buffered no-search ok!" }] } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(bufSearchRes.status, 200);
+  assert.equal((await bufSearchRes.json()).reply, "Buffered no-search ok!");
+  assert.equal(bufSearchCalls.at(-1)?.hasTools, false);
+
+  // 3) Standard webSearch: false hits 429 across all 3 Phase-1 models -> rescues via untried independent pool gemini-3.6-flash!
+  const quotaModels = [];
+  const quotaRescueRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: {
+        mode: "chat",
+        stream: true,
+        thinkingEffort: "high",
+        messages: [{ role: "user", content: "Test independent 3.6-flash quota pool" }]
+      }
+    }),
+    env,
+    async url => {
+      const model = url.match(/\/models\/([^:?/]+)/)?.[1];
+      quotaModels.push(model);
+      if (model === "gemini-3.6-flash") {
+        return makeSse({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: "3.6-flash 獨立免費額度池成功救援！" }] } }]
+        });
+      }
+      return new Response("quota exceeded", { status: 429 });
+    }
+  );
+  assert.equal(quotaRescueRes.status, 200);
+  const quotaRescueBody = await quotaRescueRes.text();
+  assert.ok(quotaRescueBody.includes("3.6-flash 獨立免費額度池成功救援！"));
+  assert.deepEqual(quotaModels, [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash"
+  ]);
+
+  // 4) When ALL Free-Tier models genuinely return 429 -> includes reason: "upstream_quota" (distinct from local rate limit)
+  const all429SseRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: true, thinkingEffort: "low", messages: [{ role: "user", content: "All 429 SSE" }] }
+    }),
+    env,
+    async () => new Response("quota exceeded", { status: 429 })
+  );
+  assert.equal(all429SseRes.status, 200);
+  const all429SseText = await all429SseRes.text();
+  assert.ok(all429SseText.includes('"code":"rate_limited"'));
+  assert.ok(all429SseText.includes('"reason":"upstream_quota"'));
+
+  const all429JsonRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", stream: false, thinkingEffort: "low", messages: [{ role: "user", content: "All 429 JSON" }] }
+    }),
+    env,
+    async () => new Response("quota exceeded", { status: 429 })
+  );
+  assert.equal(all429JsonRes.status, 429);
+  const all429Json = await all429JsonRes.json();
+  assert.equal(all429Json.error.code, "rate_limited");
+  assert.equal(all429Json.error.reason, "upstream_quota");
+
+  // Frontend i18n & error mapping markers built into public/app.js
+  assert.ok(PUBLIC_APP_JS.includes("errAiQuotaExceeded"));
+  assert.ok(PUBLIC_APP_JS.includes("statusSearchFallback"));
+  assert.ok(PUBLIC_APP_JS.includes('reason === "upstream_quota"'));
+});
+
 
 
 
