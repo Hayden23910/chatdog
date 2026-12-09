@@ -216,7 +216,7 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
 
   // IMAX-framed 3D relativistic camera locked squarely onto Gargantua origin (0,0,0) = UI focal center
   float orbitYaw = ptr.x * 0.30 + sin(t * 0.07) * 0.05;
-  vec3 camPos = vec3(0.0, 1.32 + ptr.y * 0.56 + sin(t * 0.12) * 0.06, -9.65);
+  vec3 camPos = vec3(0.0, 1.32 + ptr.y * 0.56 + sin(t * 0.12) * 0.06, -10.25);
   camPos.xz = rot2(orbitYaw) * camPos.xz;
   vec3 target = vec3(0.0, 0.0, 0.0);
   vec3 fwd = normalize(target - camPos);
