@@ -485,10 +485,12 @@
   @media(max-width:520px){.account-websearch-btn span{display:none}.account-websearch-btn{padding:0 9px}}
 
   .account-assistant-body{min-width:0;flex:1;display:grid;gap:10px}
-  .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:2px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12)}
-  .account-msg-act-btn{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:8px;border:1px solid rgba(148,163,184,.16);background:rgba(255,255,255,.04);color:#94a3b8;font:500 12px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,border-color .15s ease}
-  .account-msg-act-btn:hover{background:rgba(129,140,248,.16);border-color:rgba(129,140,248,.38);color:#f1f5f9}
-  .account-msg-act-btn.is-active{background:rgba(52,211,153,.18);border-color:rgba(52,211,153,.48);color:#a7f3d0}
+  .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;padding-top:6px}
+  .account-msg-act-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#a1a1aa;font:500 12.5px/1 var(--sans);cursor:pointer;transition:all .18s ease;backdrop-filter:blur(4px)}
+  .account-msg-act-btn:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);color:#f4f4f5;transform:translateY(-1px)}
+  .account-msg-act-btn:active{transform:translateY(0)}
+  .account-msg-act-btn.is-active{background:rgba(16,185,129,.15);border-color:rgba(16,185,129,.4);color:#6ee7b7}
+  .account-msg-act-btn svg{flex-shrink:0;opacity:.85}
 
   .account-user-message{position:relative}
   .account-user-edit-btn{align-self:flex-end;width:fit-content;max-width:max-content;flex:none;display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:3px 10px;border-radius:999px;border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#cbd5e1;font:500 11.5px/1.25 var(--sans);cursor:pointer;opacity:.82;transition:opacity .15s ease,background .15s ease,border-color .15s ease,color .15s ease}
@@ -630,9 +632,9 @@
     .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}
     .account-websearch-btn[aria-pressed="true"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1;box-shadow:none}
     .account-msg-actions{border-top-color:rgba(15,23,42,.09)}
-    .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}
-    .account-msg-act-btn:hover{background:rgba(99,102,241,.12);color:#1e1b4b}
-    .account-msg-act-btn.is-active{background:rgba(16,185,129,.14);border-color:rgba(5,150,105,.38);color:#047857}
+    .account-msg-act-btn{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.1);color:#64748b}
+    .account-msg-act-btn:hover{background:rgba(99,102,241,.1);border-color:rgba(99,102,241,.3);color:#1e1b4b}
+    .account-msg-act-btn.is-active{background:rgba(16,185,129,.12);border-color:rgba(5,150,105,.35);color:#047857}
     .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}
     .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{background:rgba(99,102,241,.14);border-color:rgba(99,102,241,.36);color:#1e1b4b}
     .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}
