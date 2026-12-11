@@ -9,7 +9,7 @@
     const packed = [latestTurn];
     const encoder = new TextEncoder();
     const history = Array.isArray(baseMessages) ? baseMessages.slice() : (activeConversation?.messages || []).slice();
-    const maxContextMessages = effort === "high" ? MAX_CONTEXT_MESSAGES : effort === "medium" ? 16 : 12;
+    const maxContextMessages = Math.min(36, effort === "high" ? MAX_CONTEXT_MESSAGES : effort === "medium" ? 16 : 12);
     const maxPayloadBytes = effort === "high" ? 48 * 1024 : effort === "medium" ? 36 * 1024 : 28 * 1024;
     const OLD_ASSISTANT_TRIM_CHARS = 2000;
     let pairsAdded = 0;
