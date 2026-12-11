@@ -474,7 +474,8 @@
         thinkingEffort: requestEffort,
         messages: payloadMessages,
         ...(webSearchEnabled ? { webSearch: true } : {}),
-        ...(customInstructionsText.trim() ? { customInstructions: customInstructionsText.trim() } : {})
+        ...(customInstructionsText.trim() ? { customInstructions: customInstructionsText.trim() } : {}),
+        replyLang: currentLanguage
       };
       const answer = await sendChatStream(
         chatRequestBody,

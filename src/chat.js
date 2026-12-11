@@ -86,7 +86,7 @@ export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 export const MAX_TOTAL_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 export const MAX_ATTACHMENT_TEXT_CHARS = 40000;
 export const MAX_MESSAGES = 20;
-export const MAX_USER_MESSAGE_CHARS = 800;
+export const MAX_USER_MESSAGE_CHARS = 7000;
 export const MAX_ASSISTANT_MESSAGE_CHARS = 32000;
 export const MAX_CUSTOM_INSTRUCTIONS_CHARS = 1000;
 const MAX_OUTPUT_TOKENS = 8192;
@@ -268,11 +268,17 @@ const SYSTEM_INSTRUCTIONS = {
   task: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）回答，直接回應問題；遇到唔確定嘅資料要坦白講。用分步驟方式協助用戶完成任務，先用清晰的編號清單（1. 2. 3.）或清單項目（- [ ]）列出具體可執行步驟，再補充必要提示。"
 };
 
-function buildEffectiveSystemInstruction(mode, customInstructions = "") {
+function buildEffectiveSystemInstruction(mode, customInstructions = "", replyLang = "zh-Hant") {
   const base = SYSTEM_INSTRUCTIONS[mode] || SYSTEM_INSTRUCTIONS.chat;
+  let langHint = "";
+  if (replyLang === "en") langHint = "Please reply in English.";
+  else if (replyLang === "zh-Hans") langHint = "请用简体中文回答。";
+  else if (replyLang === "ja") langHint = "日本語で回答してください。";
+  else langHint = "請用繁體中文（廣東話書面語）回答。";
+  const withLang = `${base} ${langHint}`;
   const cleaned = typeof customInstructions === "string" ? customInstructions.trim() : "";
-  if (!cleaned) return base;
-  return `${base}\n\n[用戶個人偏好與背景指示 — 請在遵守基本原則下優先配合]\n${cleaned}`;
+  if (!cleaned) return withLang;
+  return `${withLang}\n\n[用戶個人偏好與背景指示 — 請在遵守基本原則下優先配合]\n${cleaned}`;
 }
 
 function extractGroundingSources(candidate, seenUrls = new Set()) {
@@ -933,12 +939,12 @@ async function handleStreamingChat(
   fetchImpl,
   deadlineAt,
   hasAttachments = false,
-  { webSearch = false, customInstructions = "" } = {}
+  { webSearch = false, customInstructions = "", replyLang = "zh-Hant" } = {}
 ) {
   const startedAt = Date.now();
   const encoder = new TextEncoder();
   const targetsToTry = getModelTargetsForRequest(thinkingEffort);
-  const systemInstruction = buildEffectiveSystemInstruction(mode, customInstructions);
+  const systemInstruction = buildEffectiveSystemInstruction(mode, customInstructions, replyLang);
   const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
 
   const streamAbort = new AbortController();
@@ -1814,7 +1820,13 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     customInstructions = trimmedInstructions;
   }
 
-  const wantsStream =
+  let replyLang = "zh-Hant";
+  if (typeof body.replyLang === "string") {
+    const allowed = ["zh-Hant", "zh-Hans", "en", "ja"];
+    if (allowed.includes(body.replyLang)) replyLang = body.replyLang;
+  }
+
+    const wantsStream =
     body.stream === true || (request.headers.get("Accept") || "").toLowerCase().includes("text/event-stream");
 
   const latestUserMessage =
@@ -1851,11 +1863,11 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       fetchImpl,
       deadlineAt,
       hasAttachments,
-      { webSearch, customInstructions }
+      { webSearch, customInstructions, replyLang }
     );
   }
 
-  const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions);
+  const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions, replyLang);
   const useHealthTrack = fetchImpl === fetch || env?.__FORCE_HEALTH_TRACK_FOR_TESTS === true;
   const bufferedTargets = getModelTargetsForRequest(thinkingEffort);
   const bufferedRescueTargets = EFFORT_RESCUE_CHAINS[thinkingEffort] || EFFORT_RESCUE_CHAINS.low;

@@ -15,7 +15,7 @@
   const CHAT_TIMEOUT_MS = 190000;
   const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;
   const MAX_CONTEXT_MESSAGES = 20;
-  const MAX_USER_CHARS = 800;
+  const MAX_USER_CHARS = 7000;
   const MAX_ATTACHMENTS = 5;
   const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
   const MAX_TOTAL_ATTACHMENT_BYTES = 8 * 1024 * 1024;
@@ -2799,6 +2799,26 @@
     if (typeof fn === "function") fn();
   });
   toastCloseBtn.addEventListener("click", hideToast);
+
+
+  // Char counter for composer
+  if (promptInput) {
+    const counter = document.createElement("span");
+    counter.id = "account-char-counter";
+    counter.className = "account-char-counter";
+    counter.style.cssText = "font-size:11px;color:#888;margin-left:auto;padding:0 8px;pointer-events:none;";
+    counter.textContent = `0 / ${MAX_USER_CHARS}`;
+    const shell = promptInput.closest(".account-composer-shell") || promptInput.parentElement;
+    if (shell) shell.appendChild(counter);
+    const updateCounter = () => {
+      const len = [...promptInput.value].length;
+      counter.textContent = `${len} / ${MAX_USER_CHARS}`;
+      counter.style.color = len > MAX_USER_CHARS * 0.9 ? "#e55" : "#888";
+    };
+    promptInput.addEventListener("input", updateCounter);
+    promptInput.maxLength = MAX_USER_CHARS;
+    updateCounter();
+  }
   // =========================================================================
   // 6. API Helper
   // =========================================================================
@@ -9142,7 +9162,8 @@ void main() {
         thinkingEffort: requestEffort,
         messages: payloadMessages,
         ...(webSearchEnabled ? { webSearch: true } : {}),
-        ...(customInstructionsText.trim() ? { customInstructions: customInstructionsText.trim() } : {})
+        ...(customInstructionsText.trim() ? { customInstructions: customInstructionsText.trim() } : {}),
+        replyLang: currentLanguage
       };
       const answer = await sendChatStream(
         chatRequestBody,
