@@ -745,3 +745,80 @@
   html[data-theme="dark"] .account-continue-btn{background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));border-color:rgba(251,191,36,.56);color:#fef3c7}
   html[data-theme="dark"] .account-profile-actions .account-signout{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.18);color:#cbd5e1}
   @media(hover:hover) and (pointer:fine){html[data-theme="dark"] .account-history-actions{background:rgba(20,22,28,.95);border-color:rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(14,16,23,.94)}}
+
+/* ========== Optimized Interface Animations (v2.4) ========== */
+@media (prefers-reduced-motion: no-preference) {
+  .message-enter {
+    animation: chatdog-msg-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .account-user-message.message-enter {
+    animation-name: chatdog-msg-enter-user;
+  }
+  .account-assistant-message.message-enter {
+    animation-name: chatdog-msg-enter-assistant;
+  }
+}
+
+@keyframes chatdog-msg-enter-user {
+  from { opacity: 0; transform: translate3d(12px, 8px, 0) scale(0.97); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes chatdog-msg-enter-assistant {
+  from { opacity: 0; transform: translate3d(-8px, 6px, 0) scale(0.98); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Smooth hover & interaction polish */
+.account-msg-act-btn,
+.account-user-edit-btn,
+.account-send,
+.account-tool-btn,
+.account-history button,
+.account-new-chat {
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+  will-change: transform;
+}
+.account-msg-act-btn:hover,
+.account-user-edit-btn:hover {
+  transform: translateY(-1px);
+}
+.account-send.is-ready:hover,
+.account-tool-btn:hover {
+  transform: scale(1.05);
+}
+.account-send:active,
+.account-msg-act-btn:active,
+.account-user-edit-btn:active {
+  transform: scale(0.96);
+}
+
+/* Composer focus glow */
+.account-composer-shell {
+  transition: border-color 0.22s ease, box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.account-composer-shell:focus-within {
+  border-color: rgba(129, 140, 248, 0.45);
+  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15), 0 16px 42px rgba(0, 0, 0, 0.52);
+}
+
+/* Sidebar & dialog polish */
+.account-sidebar {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+}
+#account-delete-dialog,
+.account-popover,
+.account-effort-menu {
+  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Reduced motion fallback */
+@media (prefers-reduced-motion: reduce) {
+  .message-enter,
+  .account-msg-act-btn,
+  .account-send,
+  .account-sidebar,
+  #account-delete-dialog {
+    animation: none !important;
+    transition: none !important;
+  }
+}
