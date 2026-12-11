@@ -1,6 +1,19 @@
   // =========================================================================
   // 9. UI Synchronization (Translations + Mode Labels)
   // =========================================================================
+  // Play enter animation if returning from Admin
+  if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("chatdog-from-admin") === "1") {
+    sessionStorage.removeItem("chatdog-from-admin");
+    const enterOverlay = document.createElement("div");
+    enterOverlay.style.cssText = "position:fixed;inset:0;z-index:9998;background:#000;pointer-events:none;opacity:1;transform:scale(1.03);transition:opacity .5s cubic-bezier(.25,.1,.25,1),transform .6s cubic-bezier(.25,.1,.25,1);";
+    document.body.appendChild(enterOverlay);
+    requestAnimationFrame(() => {
+      enterOverlay.style.opacity = "0";
+      enterOverlay.style.transform = "scale(1)";
+    });
+    setTimeout(() => enterOverlay.remove(), 600);
+  }
+
   function updateAdminFieldVisibility() {
     if (!adminCodeRow) return;
     const isHayden = (usernameInput?.value || "").trim().toLowerCase() === "hayden";
@@ -2585,23 +2598,18 @@
     }
 
     function playAppleTransition(callback) {
-      const overlay = document.createElement("div");
-      overlay.id = "apple-transition-overlay";
-      overlay.style.cssText = `
-        position: fixed; inset: 0; z-index: 9999;
-        background: #000; pointer-events: none;
-        opacity: 0; transform: scale(1.04);
-        transition: opacity 0.45s cubic-bezier(0.25, 0.1, 0.25, 1),
-                    transform 0.55s cubic-bezier(0.25, 0.1, 0.25, 1);
-      `;
-      document.body.appendChild(overlay);
+      const main = document.querySelector(".account-workspace") || document.body;
+      main.style.transition = "transform 0.48s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.4s ease";
+      main.style.willChange = "transform, opacity";
       requestAnimationFrame(() => {
-        overlay.style.opacity = "1";
-        overlay.style.transform = "scale(1)";
+        main.style.transform = "translateX(-30%) scale(0.96)";
+        main.style.opacity = "0.4";
       });
-      setTimeout(() => {
-        if (callback) callback();
-      }, 380);
+      const overlay = document.createElement("div");
+      overlay.style.cssText = "position:fixed;inset:0;z-index:9998;background:#050609;opacity:0;transition:opacity .4s ease;pointer-events:none;";
+      document.body.appendChild(overlay);
+      requestAnimationFrame(() => overlay.style.opacity = "1");
+      setTimeout(() => callback && callback(), 420);
     }
 
     updateWorkspaceCopy();

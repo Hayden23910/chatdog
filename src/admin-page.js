@@ -1391,25 +1391,28 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   }
   returnBtn.addEventListener("click", (e) => {
     e.preventDefault();
-    playAppleReturn(() => { location.href = returnBtn.href; });
+    playAppleReturn(() => { sessionStorage.setItem("chatdog-from-admin", "1"); location.href = returnBtn.href; });
   });
 
   function playAppleReturn(callback) {
+    const shell = document.querySelector(".shell") || document.body;
+    shell.style.transition = "transform 0.48s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.4s ease";
+    shell.style.willChange = "transform, opacity";
+    requestAnimationFrame(() => {
+      shell.style.transform = "translateX(28%) scale(0.96)";
+      shell.style.opacity = "0.35";
+    });
     const overlay = document.createElement("div");
     overlay.style.position = "fixed";
     overlay.style.inset = "0";
-    overlay.style.zIndex = "9999";
-    overlay.style.background = "#000";
-    overlay.style.pointerEvents = "none";
+    overlay.style.zIndex = "9998";
+    overlay.style.background = "#050609";
     overlay.style.opacity = "0";
-    overlay.style.transform = "scale(0.96)";
-    overlay.style.transition = "opacity 0.4s cubic-bezier(0.25, 0.1, 0.25, 1), transform 0.5s cubic-bezier(0.25, 0.1, 0.25, 1)";
+    overlay.style.transition = "opacity .4s ease";
+    overlay.style.pointerEvents = "none";
     document.body.appendChild(overlay);
-    requestAnimationFrame(() => {
-      overlay.style.opacity = "1";
-      overlay.style.transform = "scale(1)";
-    });
-    setTimeout(() => callback && callback(), 360);
+    requestAnimationFrame(() => overlay.style.opacity = "1");
+    setTimeout(() => callback && callback(), 420);
   }
 
   logoutBtn.addEventListener("click", async () => {
