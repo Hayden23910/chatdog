@@ -1378,6 +1378,40 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     }
   });
 
+  
+  // Apple-style return transition
+  const returnBtn = document.createElement("a");
+  returnBtn.href = location.pathname.startsWith("/api/") ? "/api/app/" : "/";
+  returnBtn.className = "btn btn-secondary";
+  returnBtn.textContent = "返回主畫面";
+  returnBtn.style.marginRight = "8px";
+  const topActions = document.querySelector(".top-row .btn-group") || document.querySelector(".top-row");
+  if (topActions && logoutBtn) {
+    topActions.insertBefore(returnBtn, logoutBtn);
+  }
+  returnBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    playAppleReturn(() => { location.href = returnBtn.href; });
+  });
+
+  function playAppleReturn(callback) {
+    const overlay = document.createElement("div");
+    overlay.style.position = "fixed";
+    overlay.style.inset = "0";
+    overlay.style.zIndex = "9999";
+    overlay.style.background = "#000";
+    overlay.style.pointerEvents = "none";
+    overlay.style.opacity = "0";
+    overlay.style.transform = "scale(0.96)";
+    overlay.style.transition = "opacity 0.4s cubic-bezier(0.25, 0.1, 0.25, 1), transform 0.5s cubic-bezier(0.25, 0.1, 0.25, 1)";
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => {
+      overlay.style.opacity = "1";
+      overlay.style.transform = "scale(1)";
+    });
+    setTimeout(() => callback && callback(), 360);
+  }
+
   logoutBtn.addEventListener("click", async () => {
     logoutBtn.disabled = true;
     await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
@@ -2425,7 +2459,7 @@ export function renderAdminPage(backHref = "/") {
           </button>
           <button id="refresh" class="btn-secondary" type="button">重新整理</button>
           <a class="btn-link" href="${safeHref}">← 返回 ChatDOG</a>
-          <button id="logout" class="btn-logout" type="button">登出</button>
+          <button id="logout" style="margin-left:8px;" class="btn-logout" type="button">登出</button>
         </div>
       </div>
       <p class="lead-copy">集中管理 Cloudflare D1 雲端帳戶、活躍數據、裝置工作階段與一次性密碼重設申請；所有高風險操作均設二次確認保護。</p>

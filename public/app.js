@@ -6438,6 +6438,36 @@
       adminLink.remove();
     }
 
+    
+    // Apple-style page transition for Admin
+    if (adminLink) {
+      adminLink.addEventListener("click", (e) => {
+        e.preventDefault();
+        const href = adminLink.href;
+        playAppleTransition(() => { location.href = href; });
+      });
+    }
+
+    function playAppleTransition(callback) {
+      const overlay = document.createElement("div");
+      overlay.id = "apple-transition-overlay";
+      overlay.style.cssText = `
+        position: fixed; inset: 0; z-index: 9999;
+        background: #000; pointer-events: none;
+        opacity: 0; transform: scale(1.04);
+        transition: opacity 0.45s cubic-bezier(0.25, 0.1, 0.25, 1),
+                    transform 0.55s cubic-bezier(0.25, 0.1, 0.25, 1);
+      `;
+      document.body.appendChild(overlay);
+      requestAnimationFrame(() => {
+        overlay.style.opacity = "1";
+        overlay.style.transform = "scale(1)";
+      });
+      setTimeout(() => {
+        if (callback) callback();
+      }, 380);
+    }
+
     updateWorkspaceCopy();
     syncSciFiBackdrop();
     renderThread();
