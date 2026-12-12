@@ -1,17 +1,16 @@
   // =========================================================================
   // 9. UI Synchronization (Translations + Mode Labels)
   // =========================================================================
-  // Play enter animation if returning from Admin
-  if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("chatdog-from-admin") === "1") {
-    sessionStorage.removeItem("chatdog-from-admin");
-    const enterOverlay = document.createElement("div");
-    enterOverlay.style.cssText = "position:fixed;inset:0;z-index:9998;background:#000;pointer-events:none;opacity:1;transform:scale(1.03);transition:opacity .5s cubic-bezier(.25,.1,.25,1),transform .6s cubic-bezier(.25,.1,.25,1);";
-    document.body.appendChild(enterOverlay);
-    requestAnimationFrame(() => {
-      enterOverlay.style.opacity = "0";
-      enterOverlay.style.transform = "scale(1)";
-    });
-    setTimeout(() => enterOverlay.remove(), 600);
+  // Reveal the workspace after the shared admin-return curtain has covered the initial paint.
+  if (document.documentElement.dataset.chatdogRouteTransition === "admin-return") {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.documentElement.dataset.chatdogRouteTransition = "admin-return-ready";
+      setTimeout(() => {
+        if (document.documentElement.dataset.chatdogRouteTransition === "admin-return-ready") {
+          delete document.documentElement.dataset.chatdogRouteTransition;
+        }
+      }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 20 : 540);
+    }));
   }
 
   function updateAdminFieldVisibility() {
@@ -2589,27 +2588,19 @@
 
     
     // Apple-style page transition for Admin
-    if (adminLink) {
+    if (adminLink && adminLink.dataset.transitionReady !== "true") {
+      adminLink.dataset.transitionReady = "true";
       adminLink.addEventListener("click", (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
+        if (document.documentElement.dataset.chatdogRouteTransition === "admin-leaving") return;
         const href = adminLink.href;
-        playAppleTransition(() => { location.href = href; });
+        document.documentElement.dataset.chatdogRouteTransition = "admin-leaving";
+        setTimeout(() => {
+          try { sessionStorage.setItem("chatdog-admin-transition", "1"); } catch {}
+          location.assign(href);
+        }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 20 : 430);
       });
-    }
-
-    function playAppleTransition(callback) {
-      const main = document.querySelector(".account-workspace") || document.body;
-      main.style.transition = "transform 0.48s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.4s ease";
-      main.style.willChange = "transform, opacity";
-      requestAnimationFrame(() => {
-        main.style.transform = "translateX(-30%) scale(0.96)";
-        main.style.opacity = "0.4";
-      });
-      const overlay = document.createElement("div");
-      overlay.style.cssText = "position:fixed;inset:0;z-index:9998;background:#050609;opacity:0;transition:opacity .4s ease;pointer-events:none;";
-      document.body.appendChild(overlay);
-      requestAnimationFrame(() => overlay.style.opacity = "1");
-      setTimeout(() => callback && callback(), 420);
     }
 
     updateWorkspaceCopy();

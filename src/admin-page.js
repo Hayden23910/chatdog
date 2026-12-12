@@ -110,6 +110,23 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   let activeDetailUserId = "";
   let pendingConfirmAction = null;
   let pendingConfirmMatch = "";
+  let adminRouteFailSafeTimer = 0;
+
+  function finishAdminEntryTransition() {
+    const root = document.documentElement;
+    if (root.dataset.adminRouteTransition !== "loading") return;
+    if (adminRouteFailSafeTimer) clearTimeout(adminRouteFailSafeTimer);
+    root.dataset.adminRouteTransition = "revealing";
+    setTimeout(() => {
+      if (root.dataset.adminRouteTransition === "revealing") {
+        delete root.dataset.adminRouteTransition;
+      }
+    }, prefersReducedMotion() ? 30 : 560);
+  }
+
+  if (document.documentElement.dataset.adminRouteTransition === "loading") {
+    adminRouteFailSafeTimer = setTimeout(finishAdminEntryTransition, 15000);
+  }
 
   const prefersReducedMotion = () =>
     Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -265,6 +282,13 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
       applyRgbMode(current === "flow" ? "static" : "flow");
     });
   }
+
+  function syncRgbAnimationVisibility() {
+    if (document.hidden) document.body.setAttribute("data-rgb-paused", "true");
+    else document.body.removeAttribute("data-rgb-paused");
+  }
+  document.addEventListener("visibilitychange", syncRgbAnimationVisibility);
+  syncRgbAnimationVisibility();
 
   // --- Auto-Sync (30s) ---
   function isAnyModalOpen() {
@@ -1366,6 +1390,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
       return false;
     } finally {
       if (!silent) refreshBtn.disabled = false;
+      finishAdminEntryTransition();
     }
   }
 
@@ -1382,30 +1407,16 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   // Apple-style return transition
   const returnBtn = document.querySelector(".top-row .actions .btn-link");
   if (returnBtn) returnBtn.addEventListener("click", (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    playAppleReturn(() => { sessionStorage.setItem("chatdog-from-admin", "1"); location.href = returnBtn.href; });
+    const root = document.documentElement;
+    if (root.dataset.adminRouteTransition === "leaving") return;
+    root.dataset.adminRouteTransition = "leaving";
+    setTimeout(() => {
+      try { sessionStorage.setItem("chatdog-from-admin", "1"); } catch {}
+      location.assign(returnBtn.href);
+    }, prefersReducedMotion() ? 20 : 430);
   });
-
-  function playAppleReturn(callback) {
-    const shell = document.querySelector(".shell") || document.body;
-    shell.style.transition = "transform 0.48s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.4s ease";
-    shell.style.willChange = "transform, opacity";
-    requestAnimationFrame(() => {
-      shell.style.transform = "translateX(28%) scale(0.96)";
-      shell.style.opacity = "0.35";
-    });
-    const overlay = document.createElement("div");
-    overlay.style.position = "fixed";
-    overlay.style.inset = "0";
-    overlay.style.zIndex = "9998";
-    overlay.style.background = "#050609";
-    overlay.style.opacity = "0";
-    overlay.style.transition = "opacity .4s ease";
-    overlay.style.pointerEvents = "none";
-    document.body.appendChild(overlay);
-    requestAnimationFrame(() => overlay.style.opacity = "1");
-    setTimeout(() => callback && callback(), 420);
-  }
 
   logoutBtn.addEventListener("click", async () => {
     logoutBtn.disabled = true;
@@ -1443,6 +1454,7 @@ export function renderAdminPage(backHref = "/") {
   <title>ChatDOG 管理後台 // Studio Command Console</title>
   <link rel="icon" type="image/jpeg" href="/avatar.jpg">
   <script>(function(){try{var t=localStorage.getItem("chatdog.theme.v1");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <script>(function(){try{if(sessionStorage.getItem("chatdog-admin-transition")==="1"){sessionStorage.removeItem("chatdog-admin-transition");document.documentElement.dataset.adminRouteTransition="loading";}}catch(e){}})();</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
@@ -1585,6 +1597,10 @@ export function renderAdminPage(backHref = "/") {
         radial-gradient(560px circle at 52% 94%, rgba(16,185,129,.11), transparent 62%);
       filter:blur(28px);
     }
+    body[data-rgb="flow"] .ambient-backdrop::before{
+      animation:rgbAuroraDrift 24s ease-in-out infinite alternate;
+      will-change:transform,opacity;
+    }
     .ambient-backdrop::after{
       content:"";
       position:absolute;
@@ -1599,6 +1615,11 @@ export function renderAdminPage(backHref = "/") {
       0%{background-position:0% 50%, 0% 50%}
       50%{background-position:0% 50%, 100% 50%}
       100%{background-position:0% 50%, 0% 50%}
+    }
+    @keyframes rgbAuroraDrift{
+      0%{transform:translate3d(-1.2%,-.5%,0) scale(1.02);opacity:.78}
+      50%{transform:translate3d(.8%,1%,0) scale(1.08);opacity:.98}
+      100%{transform:translate3d(1.2%,-.7%,0) scale(1.04);opacity:.86}
     }
     @keyframes beamRun{
       0%{background-position:0% 50%}
@@ -1622,11 +1643,12 @@ export function renderAdminPage(backHref = "/") {
       border-color:transparent;
       background-image:
         linear-gradient(180deg, var(--surface), var(--surface)),
-        linear-gradient(125deg, rgba(129,140,248,.42) 0%, rgba(56,189,248,.42) 34%, rgba(52,211,153,.42) 68%, rgba(217,241,108,.36) 100%);
+        linear-gradient(125deg, rgba(129,140,248,.40) 0%, rgba(56,189,248,.32) 38%, rgba(52,211,153,.30) 72%, rgba(129,140,248,.36) 100%);
       background-origin:border-box;
       background-clip:padding-box, border-box;
-      background-size:100% 100%, 240% 240%;
-      animation:auraShift 14s ease infinite;
+      background-size:100% 100%, 220% 220%;
+      animation:auraShift 22s ease-in-out infinite;
+      box-shadow:0 18px 48px rgba(2,6,23,.34),0 0 0 1px rgba(129,140,248,.12),0 0 28px rgba(56,189,248,.08);
     }
 
     .shell{
@@ -1645,13 +1667,13 @@ export function renderAdminPage(backHref = "/") {
     .hero-laser{
       position:absolute;
       top:0;left:0;right:0;
-      height:2.5px;
-      background:linear-gradient(90deg, var(--indigo), var(--cyan), var(--emerald), var(--lime), var(--indigo));
+      height:2px;
+      background:linear-gradient(90deg, var(--indigo), var(--cyan), var(--emerald), var(--cyan), var(--indigo));
       background-size:220% 100%;
-      opacity:.9;
+      opacity:.68;
     }
     body[data-rgb="flow"] .hero-laser{
-      animation:beamRun 6.5s linear infinite;
+      animation:beamRun 14s linear infinite;
     }
 
     .top-row{
@@ -1675,12 +1697,9 @@ export function renderAdminPage(backHref = "/") {
       flex:none;
       display:grid;
       place-items:center;
-      background:linear-gradient(135deg, var(--indigo), var(--cyan), var(--emerald), var(--lime));
-      background-size:220% 220%;
-      box-shadow:0 6px 20px rgba(56,189,248,.22);
-    }
-    body[data-rgb="flow"] .brand-icon-wrap{
-      animation:beamRun 7s linear infinite;
+      background:linear-gradient(135deg, rgba(129,140,248,.82), rgba(56,189,248,.72), rgba(52,211,153,.62));
+      background-size:100% 100%;
+      box-shadow:0 5px 16px rgba(56,189,248,.18),0 0 18px rgba(129,140,248,.11);
     }
     .brand-icon{
       width:100%;
@@ -1705,7 +1724,7 @@ export function renderAdminPage(backHref = "/") {
       padding:2px 10px;
       border-radius:999px;
       font:700 10.5px/1.4 var(--font-mono);
-      letter-spacing:.08em;
+      letter-spacing:.065em;
       color:var(--muted);
       background:rgba(129,140,248,.1);
       border:1px solid var(--border);
@@ -1715,10 +1734,10 @@ export function renderAdminPage(backHref = "/") {
       height:7px;
       border-radius:999px;
       background:var(--emerald);
-      box-shadow:0 0 10px var(--emerald);
+      box-shadow:0 0 7px rgba(52,211,153,.62);
     }
     body[data-rgb="flow"] .live-dot{
-      animation:pulseDot 2.1s ease-in-out infinite;
+      animation:pulseDot 3.2s ease-in-out infinite;
     }
     .sync-pill{
       font:500 11.5px/1.4 var(--font-mono);
@@ -1731,6 +1750,8 @@ export function renderAdminPage(backHref = "/") {
       font-weight:700;
       letter-spacing:-.02em;
     }
+    .admin-title-brand{color:var(--text);font-weight:750}
+    .admin-title-label{color:var(--muted);font-weight:600}
     .lead-copy{
       margin:10px 0 0;
       color:var(--muted);
@@ -1816,58 +1837,81 @@ export function renderAdminPage(backHref = "/") {
       width:9px;
       height:9px;
       border-radius:999px;
-      background:conic-gradient(from 0deg, var(--indigo), var(--cyan), var(--emerald), var(--lime), var(--indigo));
-      box-shadow:0 0 8px rgba(56,189,248,.48);
+      border:1px solid rgba(255,255,255,.48);
+      background:conic-gradient(from 0deg, var(--indigo), var(--cyan), var(--emerald), var(--indigo));
+      box-shadow:0 0 8px rgba(56,189,248,.38),0 0 15px rgba(129,140,248,.20);
       flex:none;
     }
     
-    body[data-rgb="flow"] .rgb-orb{animation:spinOrb 3.8s linear infinite}
+    body[data-rgb="flow"] .rgb-orb{animation:spinOrb 10s linear infinite}
 
-    /* === Stronger RGB / Neon enhancements === */
+    /* Soft spectral detail: keep text calm and confine motion to surfaces. */
     body[data-rgb="flow"] .studio-frame,
-    body[data-rgb="flow"] .card,
     body[data-rgb="flow"] .kpi-card {
       position: relative;
-      overflow: hidden;
     }
     body[data-rgb="flow"] .studio-frame::before,
-    body[data-rgb="flow"] .card::before,
     body[data-rgb="flow"] .kpi-card::before {
       content: "";
       position: absolute;
-      inset: -2px;
+      inset: -1px;
       border-radius: inherit;
-      padding: 2px;
-      background: linear-gradient(90deg, #6366f1, #22d3ee, #10b981, #a3e635, #6366f1);
-      background-size: 300% 100%;
+      padding: 1px;
+      background: linear-gradient(100deg, rgba(129,140,248,.72), rgba(56,189,248,.58), rgba(52,211,153,.52), rgba(129,140,248,.72));
+      background-size: 240% 100%;
       -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
       -webkit-mask-composite: xor;
       mask-composite: exclude;
-      animation: rgbBorder 6s linear infinite;
+      animation: rgbBorder 16s linear infinite, rgbBorderPulse 9s ease-in-out infinite;
       pointer-events: none;
-      opacity: 0.7;
+      opacity: 0.42;
     }
     @keyframes rgbBorder {
-      to { background-position: 300% 0; }
+      to { background-position: 240% 0; }
+    }
+    @keyframes rgbBorderPulse {
+      0%,100% { opacity:.28; }
+      50% { opacity:.55; }
+    }
+    body[data-rgb="flow"] .kpi-card::after {
+      content:"";
+      position:absolute;
+      top:1px;
+      left:-55%;
+      width:38%;
+      height:1px;
+      border-radius:999px;
+      background:linear-gradient(90deg,transparent,rgba(255,255,255,.78),rgba(56,189,248,.58),transparent);
+      box-shadow:0 0 8px rgba(56,189,248,.34);
+      pointer-events:none;
+      opacity:0;
+      animation:rgbGlint 12s cubic-bezier(.22,1,.36,1) infinite;
+    }
+    @keyframes rgbGlint {
+      0%,18%,100% { transform:translate3d(0,0,0); opacity:0; }
+      28% { opacity:.52; }
+      48% { transform:translate3d(390%,0,0); opacity:0; }
     }
 
-    body[data-rgb="flow"] .brand-text h1,
-    body[data-rgb="flow"] .eyebrow-pill,
     body[data-rgb="flow"] .kpi-value {
-      background: linear-gradient(90deg, #818cf8, #22d3ee, #34d399, #a3e635);
-      background-size: 200% auto;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-      animation: rgbText 8s linear infinite;
+      color:var(--text);
+      text-shadow:0 0 18px rgba(129,140,248,.14);
     }
-    @keyframes rgbText {
-      to { background-position: 200% center; }
+
+    body[data-rgb="flow"] .kpi-card {
+      box-shadow:var(--shadow-lg),0 0 18px rgba(56,189,248,.055);
+    }
+    body[data-rgb="flow"] .kpi-card:hover {
+      border-color:rgba(56,189,248,.46);
+      box-shadow:0 14px 34px rgba(2,6,23,.34),0 0 0 1px rgba(56,189,248,.16),0 0 22px rgba(99,102,241,.12);
+    }
+    body[data-rgb="flow"] .studio-frame:hover {
+      box-shadow:0 20px 54px rgba(2,6,23,.38),0 0 0 1px rgba(56,189,248,.12),0 0 30px rgba(56,189,248,.10);
     }
 
     body[data-rgb="flow"] .btn-primary,
     body[data-rgb="flow"] .btn-toggle.is-on {
-      box-shadow: 0 0 20px rgba(99,102,241,.4), 0 0 40px rgba(34,211,238,.2);
+      box-shadow:0 0 16px rgba(99,102,241,.28),0 0 28px rgba(34,211,238,.14);
     }
     body[data-rgb="flow"] .hero-laser {
       height: 3px;
@@ -1876,6 +1920,58 @@ export function renderAdminPage(backHref = "/") {
     }
     
     @keyframes spinOrb{to{transform:rotate(360deg)}}
+
+    body[data-rgb="flow"][data-rgb-paused="true"] *,
+    body[data-rgb="flow"][data-rgb-paused="true"] *::before,
+    body[data-rgb="flow"][data-rgb-paused="true"] *::after{
+      animation-play-state:paused !important;
+    }
+
+    .route-transition{
+      position:fixed;
+      inset:0;
+      z-index:10000;
+      display:none;
+      place-items:center;
+      overflow:hidden;
+      color:#f8fafc;
+      background:#070b13;
+      pointer-events:auto;
+      will-change:transform;
+    }
+    .route-transition::before{
+      content:"";
+      position:absolute;
+      inset:-22%;
+      background:radial-gradient(ellipse at 28% 38%,rgba(99,102,241,.18),transparent 48%),radial-gradient(ellipse at 72% 66%,rgba(34,211,238,.11),transparent 46%);
+    }
+    .route-transition__card{
+      position:relative;
+      width:min(360px,calc(100% - 40px));
+      padding:25px 27px 23px;
+      border:1px solid rgba(203,213,225,.14);
+      border-radius:22px;
+      background:rgba(12,17,29,.92);
+      box-shadow:0 24px 80px rgba(0,0,0,.34);
+    }
+    .route-transition__eyebrow{margin:0 0 14px;color:#9ba8bc;font:600 10px/1.3 var(--font-mono);letter-spacing:.13em}
+    .route-transition__title{margin:0;color:#f8fafc;font-size:20px;font-weight:650;letter-spacing:-.025em}
+    .route-transition__detail{margin:6px 0 18px;color:#9ba8bc;font-size:13px}
+    .route-transition__track{height:2px;overflow:hidden;border-radius:999px;background:rgba(148,163,184,.18)}
+    .route-transition__track span{display:block;width:38%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#818cf8,#38bdf8,#34d399);animation:routeProgress 1.35s cubic-bezier(.45,0,.55,1) infinite}
+    @keyframes routeProgress{0%{transform:translateX(-110%)}100%{transform:translateX(370%)}}
+    html[data-admin-route-transition="loading"] .route-transition,
+    html[data-admin-route-transition="leaving"] .route-transition,
+    html[data-admin-route-transition="revealing"] .route-transition{display:grid}
+    html[data-admin-route-transition="leaving"] .route-transition{animation:adminCurtainIn .42s cubic-bezier(.22,1,.36,1) both}
+    html[data-admin-route-transition="revealing"] .route-transition{animation:adminCurtainOut .52s cubic-bezier(.22,1,.36,1) both}
+    html[data-admin-route-transition="leaving"] .shell{transform:translateX(5%) scale(.985);opacity:.56}
+    .shell{transition:transform .42s cubic-bezier(.22,1,.36,1),opacity .36s ease}
+    @keyframes adminCurtainIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}
+    @keyframes adminCurtainOut{from{transform:translateX(0)}to{transform:translateX(100%)}}
+    html[data-admin-route-transition="leaving"] .route-transition__enter{display:none}
+    html[data-admin-route-transition="loading"] .route-transition__return,
+    html[data-admin-route-transition="revealing"] .route-transition__return{display:none}
 
     .sync-dot{
       width:7px;
@@ -2421,6 +2517,14 @@ export function renderAdminPage(backHref = "/") {
   </style>
 </head>
 <body data-rgb="flow">
+  <div class="route-transition" id="admin-route-transition" role="status" aria-live="polite">
+    <section class="route-transition__card">
+      <p class="route-transition__eyebrow">CHATDOG · STUDIO</p>
+      <h2 class="route-transition__title"><span class="route-transition__enter">正在載入管理後台</span><span class="route-transition__return">正在返回 ChatDOG</span></h2>
+      <p class="route-transition__detail"><span class="route-transition__enter">同步雲端資料，請稍候</span><span class="route-transition__return">正在切換工作空間</span></p>
+      <div class="route-transition__track" aria-hidden="true"><span></span></div>
+    </section>
+  </div>
   <div class="ambient-backdrop" aria-hidden="true"></div>
 
   <main class="shell">
@@ -2436,7 +2540,7 @@ export function renderAdminPage(backHref = "/") {
               <span class="eyebrow-pill"><span class="live-dot" aria-hidden="true"></span>CLOUDFLARE D1 // STUDIO ADMIN</span>
               <span id="sync-meta" class="sync-pill">連線中…</span>
             </div>
-            <h1>ChatDOG 管理後台</h1>
+            <h1><span class="admin-title-brand">ChatDOG</span> <span class="admin-title-label">管理後台</span></h1>
           </div>
         </div>
 
