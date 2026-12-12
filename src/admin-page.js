@@ -1380,16 +1380,8 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
   
   // Apple-style return transition
-  const returnBtn = document.createElement("a");
-  returnBtn.href = location.pathname.startsWith("/api/") ? "/api/app/" : "/";
-  returnBtn.className = "btn btn-secondary";
-  returnBtn.textContent = "返回主畫面";
-  returnBtn.style.marginRight = "8px";
-  const topActions = document.querySelector(".top-row .btn-group") || document.querySelector(".top-row");
-  if (topActions && logoutBtn) {
-    topActions.insertBefore(returnBtn, logoutBtn);
-  }
-  returnBtn.addEventListener("click", (e) => {
+  const returnBtn = document.querySelector(".top-row .actions .btn-link");
+  if (returnBtn) returnBtn.addEventListener("click", (e) => {
     e.preventDefault();
     playAppleReturn(() => { sessionStorage.setItem("chatdog-from-admin", "1"); location.href = returnBtn.href; });
   });

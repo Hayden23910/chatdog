@@ -434,17 +434,30 @@ test("Chat endpoint: enforces auth, allows >800 char assistant history, handles 
   assert.equal((await multiTurnRes.json()).reply, "收到你嘅跟進問題！");
   assert.equal(upstreamCalls, 1);
 
-  // 4. User message > 800 chars still rejected with 400
+  // 4. A 7,000-character user message is accepted; 7,001 is rejected
+  const maxUserRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      body: { mode: "chat", messages: [{ role: "user", content: "問".repeat(7000) }] }
+    }),
+    env,
+    mockFetch
+  );
+  assert.equal(maxUserRes.status, 200);
+  assert.equal((await maxUserRes.json()).reply, "收到你嘅跟進問題！");
+
   const longUserRes = await handleFetch(
     makeReq("/api/chat", {
       method: "POST",
       cookie,
-      body: { mode: "chat", messages: [{ role: "user", content: "問".repeat(801) }] }
+      body: { mode: "chat", messages: [{ role: "user", content: "問".repeat(7001) }] }
     }),
     env,
     mockFetch
   );
   assert.equal(longUserRes.status, 400);
+  assert.equal(upstreamCalls, 2);
 
   // 5. Upstream 401 stops immediately on first model instead of retrying all 3 models
   let keyErrorCalls = 0;
