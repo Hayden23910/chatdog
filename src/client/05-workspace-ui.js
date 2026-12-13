@@ -3,6 +3,8 @@
   // =========================================================================
   const ADMIN_FONT_HREF =
     "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap";
+  const ADMIN_ENTER_VIDEO_HOLD_MS = 4200;
+  const ADMIN_EXIT_VIDEO_HOLD_MS = 3800;
   let adminOverlayHost = null;
   let adminOverlayController = null;
   let adminMountPromise = null;
@@ -324,7 +326,7 @@
       } catch {}
     }
 
-    await delayMs(reduced ? 0 : 420);
+    await delayMs(reduced ? 0 : ADMIN_ENTER_VIDEO_HOLD_MS);
     docEl.dataset.chatdogRouteTransition = "admin-entered-reveal";
     controller.revealStudio();
 
@@ -348,7 +350,7 @@
       docEl.toggleAttribute("data-studio-static", localStorage.getItem("chatdog_admin_rgb") === "static");
     } catch {}
 
-    playRouteTransitionVideo({ restart: true });
+    playRouteTransitionVideo({ restart: false });
     docEl.dataset.chatdogRouteTransition = "admin-exiting";
 
     await waitForCurtainAnimation(curtainEl, 620);
@@ -399,7 +401,7 @@
       syncSciFiBackdrop();
     }
 
-    await delayMs(reduced ? 0 : 380);
+    await delayMs(reduced ? 0 : ADMIN_EXIT_VIDEO_HOLD_MS);
     docEl.dataset.chatdogRouteTransition = "admin-exited-reveal";
 
     await waitForCurtainAnimation(curtainEl, 640);
@@ -421,10 +423,11 @@
     }
   });
 
-  // Reveal the workspace after a standalone admin-return curtain has covered the initial paint.
+  // Reveal the workspace after a standalone admin-return curtain has showcased the transition video.
   if (document.documentElement.dataset.chatdogRouteTransition === "admin-return") {
     playRouteTransitionVideo({ restart: false });
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+    const returnHold = isReducedMotion() ? 0 : ADMIN_EXIT_VIDEO_HOLD_MS;
+    setTimeout(() => {
       if (document.documentElement.dataset.chatdogRouteTransition !== "admin-return") return;
       document.documentElement.dataset.chatdogRouteTransition = "admin-return-ready";
       setTimeout(() => {
@@ -433,7 +436,7 @@
         }
         pauseRouteTransitionVideo();
       }, isReducedMotion() ? 0 : 450);
-    }));
+    }, returnHold);
   }
 
   window.addEventListener("pageshow", event => {

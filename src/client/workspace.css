@@ -959,7 +959,7 @@ html[data-chatdog-route-transition="admin-exited-reveal"] #chatdog-route-transit
   pointer-events: none;
 }
 html[data-chatdog-route-transition="admin-return"] #chatdog-route-transition {
-  animation: chatdogRouteFailsafe 2.4s cubic-bezier(.22, 1, .36, 1) both;
+  animation: chatdogRouteFailsafe 6.8s cubic-bezier(.22, 1, .36, 1) both;
 }
 html[data-chatdog-route-transition="admin-return-ready"] #chatdog-route-transition {
   animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;

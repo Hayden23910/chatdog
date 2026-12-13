@@ -126,6 +126,9 @@ export function createChatdogAdminConsole(opts) {
   let pendingConfirmAction = null;
   let pendingConfirmMatch = "";
   let adminRouteFailSafeTimer = 0;
+  let adminRevealDelayTimer = 0;
+  const ADMIN_STANDALONE_HOLD_MS = 4200;
+  const adminEntryStartedAt = Date.now();
 
   const prefersReducedMotion = () =>
     Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -174,6 +177,10 @@ export function createChatdogAdminConsole(opts) {
   const onPageShow = (event) => {
     if (isEmbedded) return;
     if (event.persisted) {
+      if (adminRevealDelayTimer) {
+        clearTimeout(adminRevealDelayTimer);
+        adminRevealDelayTimer = 0;
+      }
       delete htmlEl.dataset.adminRouteTransition;
       syncStandaloneTransitionVideo(false, false);
     }
@@ -182,12 +189,15 @@ export function createChatdogAdminConsole(opts) {
     window.addEventListener("pageshow", onPageShow);
   }
 
-  function finishAdminEntryTransition() {
-    if (isEmbedded) return;
+  function revealStandaloneAdminNow() {
     if (htmlEl.dataset.adminRouteTransition !== "loading") return;
     if (adminRouteFailSafeTimer) {
       clearTimeout(adminRouteFailSafeTimer);
       adminRouteFailSafeTimer = 0;
+    }
+    if (adminRevealDelayTimer) {
+      clearTimeout(adminRevealDelayTimer);
+      adminRevealDelayTimer = 0;
     }
     htmlEl.dataset.adminRouteTransition = "revealing";
     setTimeout(() => {
@@ -199,9 +209,23 @@ export function createChatdogAdminConsole(opts) {
     revealStudio();
   }
 
+  function finishAdminEntryTransition() {
+    if (isEmbedded) return;
+    if (htmlEl.dataset.adminRouteTransition !== "loading") return;
+    if (adminRevealDelayTimer) return;
+    const remaining = prefersReducedMotion()
+      ? 0
+      : Math.max(0, ADMIN_STANDALONE_HOLD_MS - (Date.now() - adminEntryStartedAt));
+    if (remaining > 0) {
+      adminRevealDelayTimer = setTimeout(revealStandaloneAdminNow, remaining);
+      return;
+    }
+    revealStandaloneAdminNow();
+  }
+
   if (!isEmbedded && htmlEl.dataset.adminRouteTransition === "loading") {
     syncStandaloneTransitionVideo(true, false);
-    adminRouteFailSafeTimer = setTimeout(finishAdminEntryTransition, 2200);
+    adminRouteFailSafeTimer = setTimeout(revealStandaloneAdminNow, 6800);
   }
 
   function smoothScrollTo(el, block) {
@@ -1650,6 +1674,10 @@ export function createChatdogAdminConsole(opts) {
       if (adminRouteFailSafeTimer) {
         clearTimeout(adminRouteFailSafeTimer);
         adminRouteFailSafeTimer = 0;
+      }
+      if (adminRevealDelayTimer) {
+        clearTimeout(adminRevealDelayTimer);
+        adminRevealDelayTimer = 0;
       }
       document.removeEventListener("visibilitychange", onVisibilityChange);
       document.removeEventListener("keydown", onKeydown);

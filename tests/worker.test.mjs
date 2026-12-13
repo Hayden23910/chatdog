@@ -3766,10 +3766,13 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   assert.ok(PUBLIC_INDEX_HTML.includes('src="/admin-transition-bg.mp4"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('poster="/admin-transition-poster.jpg"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__scrim"'));
-  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.8.0" defer></script>'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.8.1" defer></script>'));
 
   for (const marker of [
     "function createChatdogAdminConsole(",
+    "ADMIN_ENTER_VIDEO_HOLD_MS = 4200",
+    "ADMIN_EXIT_VIDEO_HOLD_MS = 3800",
+    "ADMIN_STANDALONE_HOLD_MS = 4200",
     "attachShadow",
     "chatdog-admin-open",
     "admin-entering",
