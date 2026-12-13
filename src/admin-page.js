@@ -1112,7 +1112,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
   // --- Table Renderers ---
   function renderResetRequests() {
-    resetRows.replaceChildren();
+    const fragment = document.createDocumentFragment();
     const q = (reqSearch ? reqSearch.value : "").trim().toLowerCase();
     const filtered = cachedRequests.filter((item) => {
       if (reqFilter === "pending" && item.status !== "pending") return false;
@@ -1132,7 +1132,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
         ? "目前無符合篩選或搜尋條件的申請紀錄。"
         : "目前未有會員提交忘記密碼申請。";
       tr.append(td);
-      resetRows.append(tr);
+      resetRows.replaceChildren(tr);
       return;
     }
 
@@ -1269,12 +1269,13 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
       }
 
       tr.append(nameTd, noteTd, statusTd, timeTd, actionTd);
-      resetRows.append(tr);
+      fragment.append(tr);
     }
+    resetRows.replaceChildren(fragment);
   }
 
   function renderUsers() {
-    userRows.replaceChildren();
+    const fragment = document.createDocumentFragment();
     const filtered = getFilteredSortedUsers();
 
     if (!filtered.length) {
@@ -1284,7 +1285,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
       td.className = "empty-cell";
       td.textContent = cachedUsers.length ? "目前無符合篩選或搜尋條件的帳戶。" : "目前未有帳戶。";
       tr.append(td);
-      userRows.append(tr);
+      userRows.replaceChildren(tr);
       return;
     }
 
@@ -1358,8 +1359,9 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
       actionTd.append(btnGroup);
       tr.append(nameTd, roleStatusTd, activityTd, timeTd, actionTd);
-      userRows.append(tr);
+      fragment.append(tr);
     }
+    userRows.replaceChildren(fragment);
   }
 
   function handleApiError(err) {
@@ -1374,11 +1376,12 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     showToast(text, "error");
   }
 
-  async function loadResetRequests() {
+  async function loadResetRequests(deferRender = false) {
     const seq = ++resetReqSeq;
     const data = await api("/api/admin/reset-requests");
     if (seq !== resetReqSeq) return;
     cachedRequests = data.requests || [];
+    if (deferRender) return true;
     updateKpis();
     renderResetRequests();
     updateSyncTime();
@@ -1390,10 +1393,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     if (seq !== usersReqSeq) return;
     cachedUsers = data.users || [];
     cachedSummary = data.summary || null;
-    updateKpis();
-    renderUsers();
-    renderResetRequests();
-    updateSyncTime();
+    return true;
   }
 
   async function loadAll(opts) {
@@ -1401,7 +1401,15 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     pendingRefreshes++;
     if (!silent) refreshBtn.disabled = true;
     try {
-      await Promise.all([loadResetRequests(), loadUsers()]);
+      const [requests, users] = await Promise.allSettled([loadResetRequests(true), loadUsers()]);
+      if (requests.value || users.value) {
+        updateKpis();
+        if (users.value) renderUsers();
+        renderResetRequests();
+        updateSyncTime();
+      }
+      if (requests.status === "rejected") throw requests.reason;
+      if (users.status === "rejected") throw users.reason;
       if (activeDetailUserId && detailDialog && detailDialog.open) {
         renderUserDetailModal(activeDetailUserId);
       }
@@ -1967,6 +1975,12 @@ export function renderAdminPage(backHref = "/") {
       animation-play-state:paused !important;
     }
 
+    /* Freeze costly border paints only while the full-screen slide is active. */
+    html[data-admin-route-transition] :is(.shell,.ambient-backdrop),
+    html[data-admin-route-transition] .shell *,
+    html[data-admin-route-transition] .shell *::before,
+    html[data-admin-route-transition] .shell *::after,
+    html[data-admin-route-transition] .ambient-backdrop::before{animation-play-state:paused!important}
     .route-transition{
       position:fixed;
       inset:0;
@@ -2045,14 +2059,17 @@ html[data-admin-route-transition] .route-transition__card::before,html[data-admi
   content:"";display:block;border-radius:50%;pointer-events:none;
 }
 html[data-admin-route-transition] .route-transition__card::before{
-  width:86px;height:86px;margin:0 auto 24px;
+  width:88px;height:88px;margin:0 auto 24px;
   background:conic-gradient(from 30deg,#5af5ff,#666bff 27%,#ff65cd 48%,#754aff 65%,#3fffc2 88%,#5af5ff);
-  box-shadow:0 0 26px #37caff40,0 0 74px #8761ff4d;
+  box-shadow:0 0 0 1px #ffffff24,0 0 16px #37caff45,0 0 46px #8761ff50;
 }
 html[data-admin-route-transition] .route-transition__card::after{
-  position:absolute;top:35px;left:50%;margin-left:-40px;width:80px;height:80px;
-  background:#0c1221 url("/chatdog-mark.png") center/54px 54px no-repeat;
-  box-shadow:inset 0 0 18px #6178ff30;
+  position:absolute;top:35px;left:50%;margin-left:-41px;width:82px;height:82px;
+  box-sizing:border-box;border:4px solid #0c1221;
+  background:linear-gradient(160deg,#fff2,transparent 35%,transparent 74%,#0a102433),
+             #0c1221 url("/chatdog-mark.png") center/cover no-repeat;
+  background-clip:padding-box;
+  box-shadow:inset 0 0 0 1px #ffffff80,inset 0 -3px 7px #070b1326,0 0 0 1px #ffffff36;
 }
 html[data-admin-route-transition] .route-transition__eyebrow{color:#96dfff;letter-spacing:.23em;margin:0 0 10px;font:600 10px/1.3 ui-monospace,monospace}
 html[data-admin-route-transition] .route-transition__title{font:650 21px/1.4 system-ui,sans-serif}
@@ -2641,13 +2658,13 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     }
 
     body[data-rgb="flow"] .ambient-backdrop::before {
-      inset: -26%;
+      inset: -12%;
       background:
         radial-gradient(42rem circle at 12% 10%, rgba(129,140,248,.24), transparent 64%),
         radial-gradient(38rem circle at 88% 15%, rgba(34,211,238,.19), transparent 66%),
         radial-gradient(35rem circle at 58% 92%, rgba(52,211,153,.15), transparent 67%),
         radial-gradient(28rem circle at 52% 48%, rgba(244,114,182,.08), transparent 70%);
-      filter: blur(38px) saturate(130%);
+      filter: blur(24px) saturate(130%);
       animation: rgbAuroraDrift 26s ease-in-out infinite alternate;
       opacity: .86;
       will-change: transform, opacity;

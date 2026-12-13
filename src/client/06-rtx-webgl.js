@@ -862,6 +862,8 @@ void main() {
           destroyFbo(fboBloomA);
           destroyFbo(fboBloomB);
           fboScene = fboBloomA = fboBloomB = null;
+          active = false;
+          bgRoot.classList.remove("has-webgl");
           return false;
         }
         sceneW = nextSW;
@@ -964,10 +966,7 @@ void main() {
         glH = nextH;
         glCanvas.width = glW;
         glCanvas.height = glH;
-        if (!rebuildFbos()) {
-          active = false;
-          bgRoot.classList.remove("has-webgl");
-        }
+        rebuildFbos();
       }
 
       function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl) {
@@ -979,11 +978,11 @@ void main() {
           if (avgFrameMs > 28 && renderScale > 0.62) {
             renderScale = Math.max(0.62, renderScale - 0.08);
             avgFrameMs = 18;
-            rebuildFbos();
+            if (!rebuildFbos()) return;
           } else if (avgFrameMs < 14 && renderScale < 1.0) {
             renderScale = Math.min(1.0, renderScale + 0.06);
             avgFrameMs = 17;
-            rebuildFbos();
+            if (!rebuildFbos()) return;
           }
         }
 
@@ -1076,6 +1075,8 @@ void main() {
     let px = 0;
     let py = 0;
     let pointerActive = false;
+    let pointerDirty = false;
+    let pointerX = 0, pointerY = 0;
     let cursorScreenX = 0;
     let cursorScreenY = 0;
     let hudClearTimer = null;
@@ -1159,8 +1160,7 @@ void main() {
       };
     });
 
-    function measureFocusY() {
-      const mainRect = mainEl.getBoundingClientRect();
+    function measureFocusY(mainRect = mainEl.getBoundingClientRect()) {
       if (mainRect.height > 120 && homeSection && !homeSection.hidden) {
         const homeRect = homeSection.getBoundingClientRect();
         if (homeRect.height > 20) {
@@ -1176,7 +1176,7 @@ void main() {
       const nextW = Math.max(1, Math.round(rect.width));
       const nextH = Math.max(1, Math.round(rect.height));
       const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
-      targetFocusY = measureFocusY();
+      targetFocusY = measureFocusY(rect);
       if (nextW === width && nextH === height && nextDpr === dpr) return;
       width = nextW;
       height = nextH;
@@ -2104,6 +2104,18 @@ void main() {
     function loop(ts) {
       rafId = 0;
       if (workspace.hidden || document.hidden || reduceMq.matches || bgQualityPreference === "minimal") return;
+      if (document.documentElement.dataset.chatdogRouteTransition === "admin-leaving") {
+        lastTs = 0;
+        return;
+      }
+      if (pointerDirty) {
+        pointerDirty = false;
+        const rect = mainEl.getBoundingClientRect();
+        cursorScreenX = pointerX - rect.left;
+        cursorScreenY = pointerY - rect.top;
+        targetPx = Math.max(-0.5, Math.min(0.5, cursorScreenX / Math.max(1, rect.width) - 0.5));
+        targetPy = Math.max(-0.5, Math.min(0.5, cursorScreenY / Math.max(1, rect.height) - 0.5));
+      }
       const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 0.016;
       lastTs = ts;
       drawFrame(dt);
@@ -2230,11 +2242,9 @@ void main() {
       "pointermove",
       event => {
         if (!width || !height) return;
-        const rect = mainEl.getBoundingClientRect();
-        cursorScreenX = event.clientX - rect.left;
-        cursorScreenY = event.clientY - rect.top;
-        targetPx = Math.max(-0.5, Math.min(0.5, cursorScreenX / Math.max(1, rect.width) - 0.5));
-        targetPy = Math.max(-0.5, Math.min(0.5, cursorScreenY / Math.max(1, rect.height) - 0.5));
+        pointerX = event.clientX;
+        pointerY = event.clientY;
+        pointerDirty = true;
         pointerActive = true;
       },
       { passive: true }
@@ -2243,20 +2253,28 @@ void main() {
       "pointerleave",
       () => {
         pointerActive = false;
+        pointerDirty = false;
         targetPx = 0;
         targetPy = 0;
       },
       { passive: true }
     );
 
-    if (typeof ResizeObserver === "function") {
-      const ro = new ResizeObserver(() => {
-        if (!workspace.hidden) resize();
+    let resizeFrame = 0;
+    function queueResize() {
+      if (resizeFrame || workspace.hidden || document.hidden) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        if (!workspace.hidden && !document.hidden && bgQualityPreference !== "minimal") resize();
       });
+    }
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(queueResize);
       ro.observe(mainEl);
     }
-    window.addEventListener("resize", () => {
-      if (!workspace.hidden) resize();
+    window.addEventListener("resize", queueResize);
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) sync();
     });
     document.addEventListener("visibilitychange", () => sync());
     lightMq.addEventListener?.("change", () => {
