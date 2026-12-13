@@ -13,6 +13,10 @@
     }));
   }
 
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) delete document.documentElement.dataset.chatdogRouteTransition;
+  });
+
   function updateAdminFieldVisibility() {
     if (!adminCodeRow) return;
     const isHayden = (usernameInput?.value || "").trim().toLowerCase() === "hayden";
@@ -2595,11 +2599,15 @@
         e.preventDefault();
         if (document.documentElement.dataset.chatdogRouteTransition === "admin-leaving") return;
         const href = adminLink.href;
+        document.documentElement.style.setProperty("--orbit-offset", -(Date.now() % 1800) + "ms");
+        try {
+          document.documentElement.toggleAttribute("data-studio-static", localStorage.getItem("chatdog_admin_rgb") === "static");
+        } catch {}
         document.documentElement.dataset.chatdogRouteTransition = "admin-leaving";
         setTimeout(() => {
           try { sessionStorage.setItem("chatdog-admin-transition", "1"); } catch {}
           location.assign(href);
-        }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 20 : 430);
+        }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 290);
       });
     }
 
