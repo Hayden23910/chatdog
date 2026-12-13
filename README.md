@@ -69,3 +69,7 @@ npm test        # 執行完整自動化測試（涵蓋認證、保安、管理�
 - **P1 密碼升級保安加強**：`/api/auth/upgrade/challenge` 改用 HMAC 假鹽值防止枚舉舊帳戶；`/api/auth/upgrade` 驗證簽名 challengeToken、由伺服器生成全新 32-byte salt，並於全站補齊密碼 1024 字元上限。
 - **P1 批次匯入修復**：修復所有 2 參數 `chatdogFail` 呼叫、補齊管理員 Session 驗證、改用 `DB.batch()` 原子寫入並保留停用狀態。
 - **前端體驗全面修正**：移除鎖死未登入首頁捲動嘅 `chatdog-ui-open`、補回安全 DOM Markdown 渲染與錯誤「再試一次」按鈕、修復中文/日文輸入法 Enter 誤送、修復「任務」模式切換文案、改為本機即時全文搜尋（唔再每打一個字打 API）、新增刪除對話功能、移除會改壞聊天文字與錯誤訊息嘅 `MutationObserver`、修復淺色模式語言選單樣式及 CSS `--green`／`.account-account-note` 錯字。
+
+## License
+
+MIT © Hayden Chow
