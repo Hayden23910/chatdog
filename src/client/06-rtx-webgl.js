@@ -770,7 +770,38 @@ void main() {
       let lastCssW = 0;
       let lastCssH = 0;
       let renderScale = 1.0;
-      let avgFrameMs = 16.6;
+      // Observe the browser cadence, including ProMotion and capped tabs.
+      const intervals = new Float32Array(60);
+      const rates = [60, 90, 120, 144, 165];
+      let samples = 0, windowMs = 0, stableMs = 0, slowWindows = 0;
+
+      function adaptResolution(ms) {
+        if (ms < 4 || ms > 50) return true;
+        intervals[samples++] = ms;
+        windowMs += ms;
+        if (samples < intervals.length) return true;
+
+        // The fast quartile ignores occasional missed frames and timestamp jitter.
+        const fast = intervals.sort()[15];
+        let budget = 1000 / 60;
+        for (const hz of rates) {
+          const candidate = 1000 / hz;
+          if (Math.abs(candidate - fast) < Math.abs(budget - fast)) budget = candidate;
+        }
+        const ratio = windowMs / samples / budget;
+        stableMs = ratio < 1.06 ? stableMs + windowMs : 0;
+        slowWindows = ratio > 1.18 ? slowWindows + 1 : 0;
+        samples = windowMs = 0;
+        const cap = bgQualityPreference === "balanced" ? 0.72 : 1;
+        const current = Math.min(cap, renderScale);
+        if (slowWindows >= 2 && current > 0.62) {
+          renderScale = Math.max(0.62, current - 0.08);
+        } else if (stableMs >= 4000 && current < cap) {
+          renderScale = Math.min(cap, current + 0.04);
+        } else return true;
+        slowWindows = stableMs = 0;
+        return rebuildFbos();
+      }
 
       let lastGlErr = "";
       function compile(type, src, label) {
@@ -870,6 +901,19 @@ void main() {
         sceneH = nextSH;
         bloomW = nextBW;
         bloomH = nextBH;
+        // Size and sampler bindings stay constant between framebuffer rebuilds.
+        gl.useProgram(progScene);
+        gl.uniform2f(uScene.uRes, sceneW, sceneH);
+        gl.useProgram(progBloomH);
+        gl.uniform1i(uBloomH.uTex, 0);
+        gl.uniform2f(uBloomH.uTexel, 1 / bloomW, 1 / bloomH);
+        gl.useProgram(progBloomV);
+        gl.uniform1i(uBloomV.uTex, 0);
+        gl.uniform2f(uBloomV.uTexel, 1 / bloomW, 1 / bloomH);
+        gl.useProgram(progComp);
+        gl.uniform1i(uComp.uScene, 0);
+        gl.uniform1i(uComp.uBloom, 1);
+        gl.uniform1i(uComp.uFlare, 2);
         return true;
       }
 
@@ -972,19 +1016,7 @@ void main() {
       function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl) {
         if (!active || !gl || !fboScene || !fboBloomA || !fboBloomB) return;
 
-        // Adaptive dynamic resolution governor (keeps 60fps on phones/laptops, crisp 1.0x on fast GPUs)
-        if (dtSec > 0) {
-          avgFrameMs = avgFrameMs * 0.92 + Math.min(80, dtSec * 1000) * 0.08;
-          if (avgFrameMs > 28 && renderScale > 0.62) {
-            renderScale = Math.max(0.62, renderScale - 0.08);
-            avgFrameMs = 18;
-            if (!rebuildFbos()) return;
-          } else if (avgFrameMs < 14 && renderScale < 1.0) {
-            renderScale = Math.min(1.0, renderScale + 0.06);
-            avgFrameMs = 17;
-            if (!rebuildFbos()) return;
-          }
-        }
+        if (dtSec > 0 && !adaptResolution(dtSec * 1000)) return;
 
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.enableVertexAttribArray(0);
@@ -994,7 +1026,6 @@ void main() {
         gl.bindFramebuffer(gl.FRAMEBUFFER, fboScene.fb);
         gl.viewport(0, 0, sceneW, sceneH);
         gl.useProgram(progScene);
-        gl.uniform2f(uScene.uRes, sceneW, sceneH);
         gl.uniform1f(uScene.uTime, t);
         gl.uniform1f(uScene.uMode, modeVal);
         gl.uniform1f(uScene.uEnergy, energyVal);
@@ -1010,8 +1041,6 @@ void main() {
         gl.useProgram(progBloomH);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, fboScene.tex);
-        gl.uniform1i(uBloomH.uTex, 0);
-        gl.uniform2f(uBloomH.uTexel, 1 / bloomW, 1 / bloomH);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         // Pass 3: Vertical Volumetric Gaussian Bloom -> fboBloomB
@@ -1020,8 +1049,6 @@ void main() {
         gl.useProgram(progBloomV);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, fboBloomA.tex);
-        gl.uniform1i(uBloomV.uTex, 0);
-        gl.uniform2f(uBloomV.uTexel, 1 / bloomW, 1 / bloomH);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         // Pass 4: Final Full-Res Composite (Chromatic Aberration + Bloom + Anamorphic Flare + ACES)
@@ -1030,13 +1057,10 @@ void main() {
         gl.useProgram(progComp);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, fboScene.tex);
-        gl.uniform1i(uComp.uScene, 0);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, fboBloomB.tex);
-        gl.uniform1i(uComp.uBloom, 1);
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, fboBloomA.tex);
-        gl.uniform1i(uComp.uFlare, 2);
         gl.uniform1f(uComp.uTime, t);
         gl.uniform1f(uComp.uWarp, warpVal);
         gl.uniform1f(uComp.uLight, lightVal);

@@ -2781,6 +2781,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       background-size: 50% 100%;
       box-shadow: 0 0 12px rgba(56,189,248,.55), 0 0 26px rgba(129,140,248,.25);
       filter: none;
+      will-change: transform;
       animation: rgbLaserTravel 8s linear infinite;
     }
     body[data-rgb="flow"] .hero-laser::after {
