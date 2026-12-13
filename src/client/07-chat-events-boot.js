@@ -117,6 +117,7 @@
     let buffer = "";
     let fullReply = "";
     let model = null;
+    let receivedDone = false;
     let truncated = false;
     let sources = [];
 
@@ -143,6 +144,7 @@
         } else if (ev?.type === "sources" && Array.isArray(ev.sources)) {
           sources = ev.sources;
         } else if (ev?.type === "done") {
+          receivedDone = true;
           if (ev.model) model = ev.model;
           if (ev.truncated) truncated = true;
           if (Array.isArray(ev.sources) && ev.sources.length) sources = ev.sources;
@@ -162,7 +164,11 @@
 
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await reader.read().catch(error => {
+          if (signal?.aborted || !fullReply.trim()) throw error;
+          truncated = true;
+          return { done: true };
+        });
         if (done) break;
         if (value) {
           buffer += decoder.decode(value, { stream: true });
@@ -175,7 +181,7 @@
       reader.cancel().catch(() => {});
     }
 
-    return { reply: fullReply, model, truncated, sources };
+    return { reply: fullReply, model, truncated: truncated || !receivedDone, sources };
   }
 
   async function sendChatMessage(rawText, isRetry = false, retryAttachments = null, opts = {}) {
@@ -1135,6 +1141,11 @@
     if (signoutBtn.disabled) return;
     signoutBtn.disabled = true;
     try {
+      const result = await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => null);
+      if (result?.ok !== true) {
+        showToast(t("signoutFailed"));
+        return;
+      }
       currentUser = null;
       stopAllVoice({ cancel: true });
       closeComposerPopovers();
@@ -1148,7 +1159,6 @@
       if (settingsDialog.open) settingsDialog.close();
       forceCloseDeleteDialog();
       hideToast();
-      await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => {});
       resetSessionWorkspaceState();
       closeDrawer(false);
       openAuthOverlay("login", t("signedOutNotice"), { restoreFocus: false });

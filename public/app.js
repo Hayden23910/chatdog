@@ -641,6 +641,7 @@
       errGeneric: "AI 而家忙緊，陣間再試吓。",
       errOffline: "網絡已中斷，連線後可以再試。",
       errSaveWarning: "已收到 AI 回覆，但雲端儲存暫時失敗。",
+      signoutFailed: "未能確認登出，請檢查網絡並重試。",
       signedOutNotice: "你已登出；帳戶與紀錄安全儲存在 Cloudflare。",
       upgradePrefix: "此帳戶需先升級密碼，",
       upgradeLink: "立即升級密碼",
@@ -894,6 +895,7 @@
       errGeneric: "AI 暂时繁忙，请稍后再试。",
       errOffline: "网络已断开，连接后可以重试。",
       errSaveWarning: "已收到 AI 回复，但云端保存暂时失败。",
+      signoutFailed: "未能确认退出登录，请检查网络后重试。",
       signedOutNotice: "你已退出登录；账户与记录安全保存在 Cloudflare。",
       upgradePrefix: "此账户需先升级密码，",
       upgradeLink: "立即升级密码",
@@ -1147,6 +1149,7 @@
       errGeneric: "ChatDOG is busy right now. Please try again shortly.",
       errOffline: "You appear to be offline. Reconnect and try again.",
       errSaveWarning: "Reply received, but cloud save failed temporarily.",
+      signoutFailed: "Sign-out could not be confirmed. Check your connection and try again.",
       signedOutNotice: "You have signed out. Your account and conversations remain safe in Cloudflare.",
       upgradePrefix: "This account requires a password upgrade. ",
       upgradeLink: "Upgrade password now",
@@ -1400,6 +1403,7 @@
       errGeneric: "AI が混み合っています。しばらくしてからお試しください。",
       errOffline: "オフラインのようです。接続を確認して再試行してください。",
       errSaveWarning: "回答を受信しましたが、クラウド保存に一時的に失敗しました。",
+      signoutFailed: "ログアウトを確認できませんでした。接続を確認して再試行してください。",
       signedOutNotice: "ログアウトしました。アカウントと履歴は Cloudflare に安全に保存されています。",
       upgradePrefix: "このアカウントはパスワードの更新が必要です。",
       upgradeLink: "今すぐ更新",
@@ -8864,6 +8868,7 @@ void main() {
     let buffer = "";
     let fullReply = "";
     let model = null;
+    let receivedDone = false;
     let truncated = false;
     let sources = [];
 
@@ -8890,6 +8895,7 @@ void main() {
         } else if (ev?.type === "sources" && Array.isArray(ev.sources)) {
           sources = ev.sources;
         } else if (ev?.type === "done") {
+          receivedDone = true;
           if (ev.model) model = ev.model;
           if (ev.truncated) truncated = true;
           if (Array.isArray(ev.sources) && ev.sources.length) sources = ev.sources;
@@ -8909,7 +8915,11 @@ void main() {
 
     try {
       while (true) {
-        const { value, done } = await reader.read();
+        const { value, done } = await reader.read().catch(error => {
+          if (signal?.aborted || !fullReply.trim()) throw error;
+          truncated = true;
+          return { done: true };
+        });
         if (done) break;
         if (value) {
           buffer += decoder.decode(value, { stream: true });
@@ -8922,7 +8932,7 @@ void main() {
       reader.cancel().catch(() => {});
     }
 
-    return { reply: fullReply, model, truncated, sources };
+    return { reply: fullReply, model, truncated: truncated || !receivedDone, sources };
   }
 
   async function sendChatMessage(rawText, isRetry = false, retryAttachments = null, opts = {}) {
@@ -9882,6 +9892,11 @@ void main() {
     if (signoutBtn.disabled) return;
     signoutBtn.disabled = true;
     try {
+      const result = await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => null);
+      if (result?.ok !== true) {
+        showToast(t("signoutFailed"));
+        return;
+      }
       currentUser = null;
       stopAllVoice({ cancel: true });
       closeComposerPopovers();
@@ -9895,7 +9910,6 @@ void main() {
       if (settingsDialog.open) settingsDialog.close();
       forceCloseDeleteDialog();
       hideToast();
-      await apiRequest("/api/auth/logout", { method: "POST", body: "{}", suppressSessionRedirect: true }).catch(() => {});
       resetSessionWorkspaceState();
       closeDrawer(false);
       openAuthOverlay("login", t("signedOutNotice"), { restoreFocus: false });

@@ -39,7 +39,8 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   const kpiDisabledSub = document.getElementById("kpi-disabled-sub");
 
   const metricConvs = document.getElementById("metric-convs");
-  const metricConvsSub = document.getElementById("metric-convs-sub");
+  const chatCount = document.getElementById("metric-chat-count");
+  const taskCount = document.getElementById("metric-task-count");
   const metricChatBar = document.getElementById("metric-chat-bar");
   const metricTaskBar = document.getElementById("metric-task-bar");
   const metricSessions = document.getElementById("metric-sessions");
@@ -105,6 +106,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   let resetReqSeq = 0;
   let usersReqSeq = 0;
   let autoSyncEnabled = false;
+  let pendingRefreshes = 0;
   let autoSyncTimerId = 0;
   let toastTimerId = 0;
   let activeDetailUserId = "";
@@ -307,7 +309,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     if (!autoSyncEnabled) return;
     autoSyncTimerId = setInterval(() => {
       if (document.hidden || isAnyModalOpen()) return;
-      loadAll({ silent: true });
+      if (!pendingRefreshes) loadAll({ silent: true });
     }, 30000);
   }
 
@@ -345,7 +347,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && autoSyncEnabled && !isAnyModalOpen()) {
-      loadAll({ silent: true });
+      if (!pendingRefreshes) loadAll({ silent: true });
     }
   });
 
@@ -672,10 +674,11 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     if (kpiDisabledSub) kpiDisabledSub.textContent = "已停用 " + disabledUsers + " 戶";
 
     if (metricConvs) metricConvs.textContent = String(totalConvs);
-    if (metricConvsSub) metricConvsSub.textContent = "對話 " + chatConvs + " · 任務 " + taskConvs;
+    if (chatCount) chatCount.textContent = String(chatConvs);
+    if (taskCount) taskCount.textContent = String(taskConvs);
     if (metricChatBar && metricTaskBar) {
-      const chatPct = totalConvs > 0 ? (chatConvs / totalConvs) * 100 : 50;
-      const taskPct = totalConvs > 0 ? (taskConvs / totalConvs) * 100 : 50;
+      const chatPct = totalConvs > 0 ? (chatConvs / totalConvs) * 100 : 0;
+      const taskPct = totalConvs > 0 ? (taskConvs / totalConvs) * 100 : 0;
       metricChatBar.style.width = chatPct.toFixed(1) + "%";
       metricTaskBar.style.width = taskPct.toFixed(1) + "%";
     }
@@ -1378,6 +1381,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
   async function loadAll(opts) {
     const silent = Boolean(opts && opts.silent);
+    pendingRefreshes++;
     if (!silent) refreshBtn.disabled = true;
     try {
       await Promise.all([loadResetRequests(), loadUsers()]);
@@ -1389,6 +1393,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
       handleApiError(err);
       return false;
     } finally {
+      pendingRefreshes--;
       if (!silent) refreshBtn.disabled = false;
       finishAdminEntryTransition();
     }
@@ -1420,7 +1425,14 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
 
   logoutBtn.addEventListener("click", async () => {
     logoutBtn.disabled = true;
-    await api("/api/auth/logout", { method: "POST", body: "{}" }).catch(() => {});
+    try {
+      const result = await api("/api/auth/logout", { method: "POST", body: "{}" });
+      if (result.ok !== true) throw new Error();
+    } catch {
+      logoutBtn.disabled = false;
+      setStatus("未能確認登出，請檢查網絡並重試。", "error");
+      return;
+    }
     location.href = location.pathname.startsWith("/api/") ? "/api/app/" : "/";
   });
 
@@ -2122,6 +2134,11 @@ export function renderAdminPage(backHref = "/") {
     .tele-value-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
     .tele-val{font:700 19px/1.15 var(--font-mono);color:var(--text)}
     .tele-sub{font:500 11.5px/1.2 var(--font-mono);color:var(--dim)}
+    .metric-key{display:inline-flex;align-items:center;gap:5px;font:600 12px var(--font-sans);color:var(--muted)}
+    .metric-key b{color:var(--text);font-variant-numeric:tabular-nums}
+    .metric-key::before{content:"";width:8px;height:8px;border-radius:50%;background:#38bdf8}
+    .metric-key + .metric-key::before{background:#10b981}
+    #metric-convs{font-size:24px;margin-right:4px}
     .split-bar{
       height:5px;
       border-radius:999px;
@@ -2907,9 +2924,10 @@ export function renderAdminPage(backHref = "/") {
         <span class="tele-label">雲端對話與任務總量</span>
         <div class="tele-value-row">
           <span id="metric-convs" class="tele-val">—</span>
-          <span id="metric-convs-sub" class="tele-sub">對話 — · 任務 —</span>
+          <span class="metric-key">對話 <b id="metric-chat-count">—</b></span>
+          <span class="metric-key">任務 <b id="metric-task-count">—</b></span>
         </div>
-        <div class="split-bar" aria-hidden="true"><span id="metric-chat-bar" style="width:50%"></span><span id="metric-task-bar" style="width:50%"></span></div>
+        <div class="split-bar" aria-hidden="true"><span id="metric-chat-bar" style="width:0%"></span><span id="metric-task-bar" style="width:0%"></span></div>
       </div>
       <div class="tele-item">
         <span class="tele-label"><span class="online-dot" aria-hidden="true"></span>目前在線工作階段</span>

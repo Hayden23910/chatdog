@@ -22,7 +22,7 @@ self.addEventListener("activate", event => {
   event.waitUntil(
     caches
       .keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith("chatdog-static-") && k !== CACHE_NAME).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -35,29 +35,15 @@ self.addEventListener("fetch", event => {
   // Never intercept API, Auth, SSE streams, or Admin portal
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/admin")) return;
 
-  // Static media & manifest: stale-while-revalidate / cache-first
-  if (/\.(?:png|jpg|jpeg|webp|svg|ico|webmanifest)$/i.test(url.pathname)) {
-    event.respondWith(
-      caches.match(req).then(cached => {
-        const net = fetch(req)
-          .then(res => {
-            if (res && res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || net;
-      })
-    );
-    return;
-  }
-
-  // HTML / JS: always network-first so fresh deployments and authenticated boot hydration take effect immediately
-  if (req.mode === "navigate" || url.pathname === "/app.js") {
-    event.respondWith(
-      fetch(req).catch(() => caches.match(req))
-    );
-  }
+  // Only store the known public assets. Let navigations and app.js use the network directly.
+  if (!PRECACHE_ASSETS.includes(url.pathname) || url.search) return;
+  const cache = caches.open(CACHE_NAME).catch(() => null);
+  const cached = cache.then(store => store?.match(req)).catch(() => null);
+  const network = fetch(req);
+  event.waitUntil(network.then(async response => {
+    if (!response.ok || response.redirected) return;
+    const copy = response.clone();
+    await (await cache)?.put(req, copy);
+  }).catch(() => {}));
+  event.respondWith(cached.then(hit => hit || network));
 });

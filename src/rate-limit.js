@@ -10,7 +10,7 @@ export function checkRateLimit(bucketName, key, limit, windowMs) {
     buckets.set(bucketName, store);
   }
 
-  if (store.size >= MAX_KEYS_PER_BUCKET) {
+  if (store.size >= MAX_KEYS_PER_BUCKET && !store.has(key)) {
     for (const [k, entry] of store.entries()) {
       if (entry.resetAt <= now) store.delete(k);
     }
