@@ -1,23 +1,44 @@
 import { htmlResponse } from "./http.js";
 import { createChatdogAdminConsole } from "./admin-runtime.js";
 
-const ADMIN_CLIENT_SCRIPT = `(${createChatdogAdminConsole.toString()})();`;
+let cachedAdminClientScript = null;
+function getAdminClientScript() {
+  if (!cachedAdminClientScript) {
+    cachedAdminClientScript = `(${createChatdogAdminConsole.toString()})();`;
+  }
+  return cachedAdminClientScript;
+}
 
-export function renderAdminPage(backHref = "/") {
+export function renderAdminPage(backHref = "/", { fragment = false } = {}) {
   const safeHref = backHref === "/api/app/" ? "/api/app/" : "/";
+  const routeCurtainHtml = fragment
+    ? ""
+    : `  <div class="route-transition" id="admin-route-transition" role="status" aria-live="polite">
+    <video class="route-transition__video" src="/admin-transition-bg.mp4" poster="/admin-transition-poster.jpg" muted loop playsinline preload="none" aria-hidden="true"></video>
+    <div class="route-transition__scrim" aria-hidden="true"></div>
+    <section class="route-transition__card">
+      <p class="route-transition__eyebrow">CHATDOG · STUDIO</p>
+      <h2 class="route-transition__title"><span class="route-transition__enter">正在進入管理後台</span><span class="route-transition__return">正在返回 ChatDOG</span></h2>
+      <p class="route-transition__detail"><span class="route-transition__enter">切換至 Studio 管理空間</span><span class="route-transition__return">切換回 AI 對話工作區</span></p>
+      <div class="route-transition__track" aria-hidden="true"><span></span></div>
+    </section>
+  </div>\n`;
+  const clientScriptTag = fragment ? "" : `  <script>${getAdminClientScript()}</script>\n`;
+  const standaloneHeadTags = fragment
+    ? ""
+    : `  <link rel="icon" type="image/jpeg" href="/avatar.jpg">
+  <script>(function(){try{var t=localStorage.getItem("chatdog.theme.v1");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <script>(function(){try{if(sessionStorage.getItem("chatdog-admin-transition")==="1"){sessionStorage.removeItem("chatdog-admin-transition");document.documentElement.dataset.adminRouteTransition="loading";}}catch(e){}})();</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">\n`;
   const html = `<!doctype html>
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>ChatDOG 管理後台 // Studio Command Console</title>
-  <link rel="icon" type="image/jpeg" href="/avatar.jpg">
-  <script>(function(){try{var t=localStorage.getItem("chatdog.theme.v1");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
-  <script>(function(){try{if(sessionStorage.getItem("chatdog-admin-transition")==="1"){sessionStorage.removeItem("chatdog-admin-transition");document.documentElement.dataset.adminRouteTransition="loading";}}catch(e){}})();</script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
-  <style>
+${standaloneHeadTags}  <style>
     :root{
       color-scheme:dark light;
       --bg:#050812;
@@ -1139,7 +1160,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       *,*::before,*::after{animation:none !important;transition-duration:.01ms !important}
     }
 
-    /* Keep gradients fixed on large surfaces. Only move narrow light strips or fade cached layers. */
+    /* Unified GPU-composited RGB studio system (single clean layer, zero drop-shadow repaints). */
     @keyframes rgbLaserTravel {
       from { transform: translate3d(-50%,0,0); }
       to { transform: translate3d(0,0,0); }
@@ -1153,9 +1174,10 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       48% { transform: translate3d(280%,0,0) skewX(-18deg); opacity: 0; }
     }
     @keyframes rgbPrismPulse {
-      0%, 100% { opacity: .48; }
-      50% { opacity: .78; }
+      0%, 100% { opacity: .58; }
+      50% { opacity: .88; }
     }
+    @keyframes rgbMeterPulse { to { opacity: .78; } }
 
     body[data-rgb="flow"] .ambient-backdrop::before {
       inset: -12%;
@@ -1164,15 +1186,10 @@ html[data-admin-route-transition] .route-transition__track{display:none}
         radial-gradient(38rem circle at 88% 15%, rgba(34,211,238,.19), transparent 66%),
         radial-gradient(35rem circle at 58% 92%, rgba(52,211,153,.15), transparent 67%),
         radial-gradient(28rem circle at 52% 48%, rgba(244,114,182,.08), transparent 70%);
-      filter: blur(24px) saturate(130%);
+      filter: blur(24px) saturate(128%);
       animation: rgbAuroraDrift 26s ease-in-out infinite alternate;
       opacity: .86;
       will-change: transform, opacity;
-    }
-    @keyframes rgbAuroraDrift {
-      0% { transform: translate3d(-1.7%,-.8%,0) scale(1.01); opacity: .7; }
-      50% { transform: translate3d(.7%,1.2%,0) scale(1.075); opacity: .96; }
-      100% { transform: translate3d(1.6%,-.6%,0) scale(1.035); opacity: .78; }
     }
 
     body[data-rgb="flow"] .studio-frame {
@@ -1181,17 +1198,17 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       background-image:
         linear-gradient(180deg, var(--surface), var(--surface)),
         conic-gradient(from 0deg,
-          rgba(129,140,248,.78), rgba(56,189,248,.72), rgba(52,211,153,.63),
-          rgba(217,241,108,.48), rgba(244,114,182,.54), rgba(129,140,248,.78));
+          rgba(129,140,248,.8), rgba(56,189,248,.74), rgba(52,211,153,.64),
+          rgba(217,241,108,.5), rgba(244,114,182,.56), rgba(129,140,248,.8));
       background-origin: border-box;
       background-clip: padding-box, border-box;
       background-size: 100% 100%;
       box-shadow:
         var(--shadow-lg),
-        0 0 0 1px rgba(129,140,248,.08),
-        0 0 24px rgba(56,189,248,.085),
-        0 0 46px rgba(129,140,248,.045);
-      transition: transform .34s cubic-bezier(.22,1,.36,1), box-shadow .34s ease;
+        0 0 0 1px rgba(56,189,248,.22),
+        0 0 28px rgba(56,189,248,.18),
+        0 0 56px rgba(129,140,248,.14);
+      transition: transform .3s cubic-bezier(.22,1,.36,1), box-shadow .3s ease;
     }
     body[data-rgb="flow"] .studio-frame::before {
       content: "";
@@ -1205,7 +1222,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       -webkit-mask-composite: xor;
       mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
       mask-composite: exclude;
-      opacity: .64;
+      opacity: .78;
       animation: rgbPrismPulse 5.5s ease-in-out infinite;
       pointer-events: none;
     }
@@ -1213,26 +1230,42 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       transform: translateY(-1px);
       box-shadow:
         var(--shadow-lg),
-        0 0 0 1px rgba(56,189,248,.18),
-        0 0 30px rgba(56,189,248,.13),
-        0 0 58px rgba(129,140,248,.08);
+        0 0 0 1px rgba(56,189,248,.32),
+        0 0 34px rgba(56,189,248,.22),
+        0 0 64px rgba(129,140,248,.16);
+    }
+    body[data-rgb="flow"] .topbar {
+      box-shadow:
+        var(--shadow-lg),
+        inset 0 0 22px rgba(56,189,248,.07),
+        0 0 26px rgba(129,140,248,.14);
+    }
+    body[data-rgb="flow"] .studio-frame h1 {
+      text-shadow: 0 0 18px rgba(56,189,248,.20), 0 0 32px rgba(129,140,248,.14);
     }
 
     body[data-rgb="flow"] .telemetry-strip,
+    body[data-rgb="flow"] .health-strip,
     body[data-rgb="flow"] #status-bar {
       border: 1px solid transparent;
       background-image:
-        linear-gradient(var(--status-fill, var(--surface)), var(--status-fill, var(--surface))),
+        linear-gradient(var(--status-fill, var(--surface-solid)), var(--status-fill, var(--surface-solid))),
         conic-gradient(from 0deg,
-          rgba(129,140,248,.7), rgba(56,189,248,.66), rgba(52,211,153,.55),
-          rgba(244,114,182,.48), rgba(129,140,248,.7));
+          rgba(129,140,248,.72), rgba(56,189,248,.68), rgba(52,211,153,.58),
+          rgba(244,114,182,.5), rgba(129,140,248,.72));
       background-origin: border-box;
       background-clip: padding-box, border-box;
-      box-shadow: var(--shadow-lg), 0 0 24px rgba(56,189,248,.055);
+      box-shadow:
+        var(--shadow-lg),
+        0 0 0 1px rgba(56,189,248,.18),
+        0 0 26px rgba(56,189,248,.14);
     }
-    body[data-rgb="flow"] #status-bar[data-tone="ok"] { --status-fill: rgba(16,185,129,.10); }
-    body[data-rgb="flow"] #status-bar[data-tone="error"] { --status-fill: rgba(225,29,72,.10); }
-    body[data-rgb="flow"] #status-bar[data-tone="info"] { --status-fill: rgba(14,165,233,.10); }
+    body[data-rgb="flow"] #status-bar[data-tone="ok"] { --status-fill: color-mix(in srgb, var(--emerald) 14%, var(--surface-solid)); }
+    body[data-rgb="flow"] #status-bar[data-tone="error"] { --status-fill: color-mix(in srgb, var(--rose) 14%, var(--surface-solid)); }
+    body[data-rgb="flow"] #status-bar[data-tone="info"] { --status-fill: color-mix(in srgb, var(--cyan) 14%, var(--surface-solid)); }
+    body[data-rgb="flow"] .telemetry-strip .tele-val {
+      text-shadow: 0 0 16px rgba(56,189,248,.28), 0 0 28px rgba(129,140,248,.18);
+    }
 
     body[data-rgb="flow"] .kpi-card {
       isolation: isolate;
@@ -1240,22 +1273,22 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       background-image:
         linear-gradient(var(--surface), var(--surface)),
         conic-gradient(from 0deg,
-          rgba(129,140,248,.72), rgba(56,189,248,.68), rgba(52,211,153,.56),
-          rgba(217,241,108,.40), rgba(244,114,182,.46), rgba(129,140,248,.72));
+          rgba(129,140,248,.74), rgba(56,189,248,.7), rgba(52,211,153,.58),
+          rgba(217,241,108,.42), rgba(244,114,182,.48), rgba(129,140,248,.74));
       background-origin: border-box;
       background-clip: padding-box, border-box;
-      box-shadow: var(--shadow-lg), 0 0 22px var(--kpi-glow, rgba(56,189,248,.08));
-      transition: transform .28s cubic-bezier(.22,1,.36,1), box-shadow .32s ease;
+      box-shadow: var(--shadow-lg), 0 0 26px var(--kpi-glow, rgba(56,189,248,.2)), 0 0 46px rgba(56,189,248,.1);
+      transition: transform .26s cubic-bezier(.22,1,.36,1), box-shadow .28s ease;
     }
-    body[data-rgb="flow"] .kpi-amber { --kpi-glow: rgba(251,191,36,.12); }
-    body[data-rgb="flow"] .kpi-cyan { --kpi-glow: rgba(56,189,248,.12); }
-    body[data-rgb="flow"] .kpi-violet { --kpi-glow: rgba(129,140,248,.13); }
-    body[data-rgb="flow"] .kpi-lime { --kpi-glow: rgba(52,211,153,.12); }
+    body[data-rgb="flow"] .kpi-amber { --kpi-glow: rgba(251,191,36,.22); }
+    body[data-rgb="flow"] .kpi-cyan { --kpi-glow: rgba(56,189,248,.22); }
+    body[data-rgb="flow"] .kpi-violet { --kpi-glow: rgba(129,140,248,.24); }
+    body[data-rgb="flow"] .kpi-lime { --kpi-glow: rgba(52,211,153,.22); }
     body[data-rgb="flow"] .kpi-card::before {
       inset: 0 0 auto;
       top: 0;
       left: 0;
-      height: 2px;
+      height: 3px;
       z-index: 2;
       padding: 0;
       border-radius: inherit;
@@ -1265,7 +1298,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       animation: rgbAccentSlide 5.5s ease-in-out alternate infinite;
       -webkit-mask: none;
       mask: none;
-      opacity: .95;
+      opacity: .96;
     }
     body[data-rgb="flow"] .kpi-card::after {
       content: "";
@@ -1275,29 +1308,26 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       width: 58%;
       height: 100%;
       border-radius: inherit;
-      background: linear-gradient(108deg, transparent 10%, rgba(255,255,255,.015) 35%, rgba(255,255,255,.12) 50%, rgba(56,189,248,.10) 58%, transparent 82%);
-      box-shadow: 0 0 22px rgba(56,189,248,.08);
+      background: linear-gradient(108deg, transparent 10%, rgba(255,255,255,.02) 35%, rgba(255,255,255,.16) 50%, rgba(56,189,248,.14) 58%, transparent 82%);
       pointer-events: none;
       opacity: 0;
-      animation: rgbCardSweep 13s cubic-bezier(.22,1,.36,1) infinite;
+      animation: rgbCardSweep 10s cubic-bezier(.22,1,.36,1) infinite;
     }
-    body[data-rgb="flow"] .kpi-card > * {
-      position: relative;
-      z-index: 1;
-    }
+    body[data-rgb="flow"] .kpi-card > * { position: relative; z-index: 1; }
     body[data-rgb="flow"] .kpi-card:hover {
       transform: translateY(-3px);
-      box-shadow: var(--shadow-lg), 0 0 28px var(--kpi-glow, rgba(56,189,248,.12)), 0 0 44px rgba(129,140,248,.07);
+      box-shadow: var(--shadow-lg), 0 0 30px var(--kpi-glow, rgba(56,189,248,.24)), 0 0 50px rgba(129,140,248,.12);
     }
     body[data-rgb="flow"] .kpi-value {
       color: var(--text);
-      text-shadow: 0 0 18px rgba(129,140,248,.19), 0 0 32px rgba(56,189,248,.08);
+      text-shadow: 0 0 20px rgba(129,140,248,.24), 0 0 34px rgba(56,189,248,.12);
     }
 
     body[data-rgb="flow"] .brand-icon-wrap {
       position: relative;
       overflow: hidden;
       isolation: isolate;
+      box-shadow: 0 0 18px rgba(56,189,248,.22), 0 0 30px rgba(129,140,248,.12);
     }
     body[data-rgb="flow"] .brand-icon-wrap::before {
       content: "";
@@ -1306,9 +1336,6 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       z-index: -1;
       animation: spinOrb 14s linear infinite;
       background: conic-gradient(from 0deg, #818cf8, #38bdf8, #34d399, #d9f16c, #f472b6, #818cf8);
-    }
-    body[data-rgb="flow"] .brand-icon-wrap {
-      box-shadow: 0 0 18px rgba(56,189,248,.22), 0 0 30px rgba(129,140,248,.12);
     }
     body[data-rgb="flow"] .eyebrow-pill {
       border-color: rgba(56,189,248,.28);
@@ -1324,16 +1351,6 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       will-change: transform;
       animation: rgbLaserTravel 8s linear infinite;
     }
-    body[data-rgb="flow"] .hero-laser::after {
-      content: "";
-      position: absolute;
-      inset: -3px 0;
-      background: inherit;
-      filter: blur(5px);
-      opacity: .52;
-      pointer-events: none;
-    }
-
     body[data-rgb="flow"] .rgb-orb {
       animation: spinOrb 8s linear infinite;
       box-shadow: 0 0 10px rgba(56,189,248,.48), 0 0 20px rgba(129,140,248,.23);
@@ -1342,73 +1359,9 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     body[data-rgb="flow"] .btn-toggle.is-on {
       box-shadow: 0 0 18px rgba(99,102,241,.30), 0 0 30px rgba(34,211,238,.16);
     }
-    body[data-rgb="flow"] .btn-toggle.is-on {
-      border-color: rgba(56,189,248,.58);
-    }
+    body[data-rgb="flow"] .btn-toggle.is-on { border-color: rgba(56,189,248,.58); }
     body[data-rgb="flow"] #metric-chat-bar,
-    body[data-rgb="flow"] #metric-task-bar {
-      animation: rgbMeterPulse 3s ease-in-out infinite alternate;
-    }
-    @keyframes rgbMeterPulse { to { opacity: .76; } }
-
-
-    /* High-intensity RGB pass for the complete admin dashboard. */
-    body[data-rgb="flow"] .studio-frame {
-      box-shadow:
-        var(--shadow-lg),
-        0 0 0 1px rgba(56,189,248,.26),
-        0 0 32px rgba(56,189,248,.24),
-        0 0 68px rgba(129,140,248,.18),
-        0 0 100px rgba(244,114,182,.12);
-    }
-    body[data-rgb="flow"] .studio-frame::before {
-      opacity: .94;
-      filter: drop-shadow(0 0 8px rgba(56,189,248,.72)) drop-shadow(0 0 18px rgba(129,140,248,.42));
-    }
-    body[data-rgb="flow"] .topbar {
-      box-shadow:
-        inset 0 0 22px rgba(56,189,248,.07),
-        0 0 24px rgba(129,140,248,.12);
-    }
-    body[data-rgb="flow"] .studio-frame h1 {
-      text-shadow: 0 0 18px rgba(56,189,248,.20), 0 0 32px rgba(129,140,248,.14);
-    }
-
-    body[data-rgb="flow"] .telemetry-strip,
-    body[data-rgb="flow"] #status-bar {
-      box-shadow:
-        var(--shadow-lg),
-        0 0 0 1px rgba(56,189,248,.20),
-        0 0 30px rgba(56,189,248,.20),
-        0 0 58px rgba(129,140,248,.14);
-    }
-    body[data-rgb="flow"] .telemetry-strip .tele-val {
-      text-shadow: 0 0 16px rgba(56,189,248,.32), 0 0 28px rgba(129,140,248,.20);
-    }
-
-    body[data-rgb="flow"] .kpi-card {
-      box-shadow:
-        var(--shadow-lg),
-        0 0 30px var(--kpi-glow, rgba(56,189,248,.22)),
-        0 0 54px rgba(56,189,248,.13);
-    }
-    body[data-rgb="flow"] .kpi-amber { --kpi-glow: rgba(251,191,36,.23); }
-    body[data-rgb="flow"] .kpi-cyan { --kpi-glow: rgba(56,189,248,.24); }
-    body[data-rgb="flow"] .kpi-violet { --kpi-glow: rgba(129,140,248,.25); }
-    body[data-rgb="flow"] .kpi-lime { --kpi-glow: rgba(52,211,153,.23); }
-    body[data-rgb="flow"] .kpi-card::before {
-      height: 3px;
-      filter: drop-shadow(0 0 7px rgba(56,189,248,.78)) drop-shadow(0 0 14px rgba(129,140,248,.40));
-      animation-duration: 5.5s;
-    }
-    body[data-rgb="flow"] .kpi-card::after {
-      background: linear-gradient(108deg, transparent 10%, rgba(255,255,255,.025) 35%, rgba(255,255,255,.20) 50%, rgba(56,189,248,.16) 58%, transparent 82%);
-      box-shadow: 0 0 30px rgba(56,189,248,.20), 0 0 50px rgba(129,140,248,.12);
-      animation-duration: 10s;
-    }
-    body[data-rgb="flow"] .kpi-value {
-      text-shadow: 0 0 22px rgba(129,140,248,.26), 0 0 36px rgba(56,189,248,.14);
-    }
+    body[data-rgb="flow"] #metric-task-bar { animation: rgbMeterPulse 3s ease-in-out infinite alternate; }
     body[data-rgb="flow"] .studio-frame .btn-secondary,
     body[data-rgb="flow"] .studio-frame .btn-toggle {
       border-color: rgba(129,140,248,.30);
@@ -1420,28 +1373,122 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       box-shadow: inset 0 0 16px rgba(56,189,248,.10), 0 0 22px rgba(56,189,248,.20), 0 0 36px rgba(129,140,248,.13);
     }
 
+    /* v2.9.0 Flagship Studio: System Health Strip, Bulk Bar, Audit Log & Sticky Mobile Column */
+    .health-strip{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:12px;
+      flex-wrap:wrap;
+      padding:12px 16px;
+      border-radius:14px;
+      background:var(--surface);
+      border:1px solid var(--border);
+      font-size:12.5px;
+    }
+    .health-metrics,.health-pools,.health-right{
+      display:flex;
+      align-items:center;
+      gap:8px;
+      flex-wrap:wrap;
+    }
+    .health-chip{
+      display:inline-flex;
+      align-items:center;
+      gap:6px;
+      padding:4px 9px;
+      border-radius:8px;
+      background:var(--surface-2);
+      border:1px solid var(--border);
+      font:600 11.5px/1.2 var(--font-mono);
+      color:var(--muted);
+      white-space:nowrap;
+    }
+    .health-chip b{color:var(--text)}
+    .pool-pill{
+      display:inline-flex;
+      align-items:center;
+      gap:5px;
+      padding:4px 9px;
+      border-radius:999px;
+      font:600 11px/1.2 var(--font-mono);
+      border:1px solid var(--border);
+      background:var(--surface-2);
+      color:var(--text);
+    }
+    .pool-dot{width:7px;height:7px;border-radius:50%;background:var(--emerald);box-shadow:0 0 8px var(--emerald)}
+    .pool-pill[data-state="cooldown"] .pool-dot{background:var(--amber);box-shadow:0 0 8px var(--amber)}
+    .pool-pill[data-state="degraded"] .pool-dot{background:var(--rose);box-shadow:0 0 8px var(--rose)}
+    .users-filtered-meta{
+      font:500 12px/1.2 var(--font-mono);
+      color:var(--dim);
+    }
+    .bulk-bar{
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:10px;
+      flex-wrap:wrap;
+      padding:10px 14px;
+      border-radius:12px;
+      background:color-mix(in srgb, var(--indigo) 14%, var(--surface-solid));
+      border:1px solid rgba(129,140,248,.45);
+    }
+    .bulk-bar[hidden]{display:none}
+    .bulk-count{font:700 13px/1.2 var(--font-sans);color:var(--text)}
+    .bulk-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+    .col-check{width:38px;text-align:center;padding-right:4px!important}
+    .user-select-cb{
+      width:16px;
+      height:16px;
+      accent-color:var(--cyan);
+      cursor:pointer;
+      vertical-align:middle;
+    }
+    .audit-list{
+      display:grid;
+      gap:8px;
+      max-height:320px;
+      overflow-y:auto;
+    }
+    .audit-row{
+      display:grid;
+      grid-template-columns:auto 1fr auto;
+      align-items:center;
+      gap:10px;
+      padding:10px 12px;
+      border-radius:11px;
+      background:var(--surface-2);
+      border:1px solid var(--border);
+      font-size:12.5px;
+    }
+    .audit-main{min-width:0;display:grid;gap:2px}
+    .audit-headline{color:var(--text);font-weight:600;overflow-wrap:anywhere}
+    .audit-detail{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+    .audit-time{font:500 11.5px/1.2 var(--font-mono);color:var(--dim);white-space:nowrap}
+
     @media (max-width: 640px) {
       body[data-rgb="flow"] .ambient-backdrop::before {
         inset: -16%;
         filter: blur(25px) saturate(118%);
       }
       body[data-rgb="flow"] .studio-frame:hover { transform: none; }
+      .table-wrap th:first-child,
+      .table-wrap td:first-child {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        background: var(--surface-solid);
+        box-shadow: 6px 0 12px -6px rgba(0,0,0,.35);
+      }
+      .table-wrap thead th:first-child { background: var(--table-head); z-index: 3; }
+      .audit-row{grid-template-columns:1fr;gap:6px}
     }
 
   </style>
 </head>
 <body data-rgb="flow">
-  <div class="route-transition" id="admin-route-transition" role="status" aria-live="polite">
-    <video class="route-transition__video" src="/admin-transition-bg.mp4" poster="/admin-transition-poster.jpg" muted loop playsinline preload="auto" aria-hidden="true"></video>
-    <div class="route-transition__scrim" aria-hidden="true"></div>
-    <section class="route-transition__card">
-      <p class="route-transition__eyebrow">CHATDOG · STUDIO</p>
-      <h2 class="route-transition__title"><span class="route-transition__enter">正在進入管理後台</span><span class="route-transition__return">正在返回 ChatDOG</span></h2>
-      <p class="route-transition__detail"><span class="route-transition__enter">切換至 Studio 管理空間</span><span class="route-transition__return">切換回 AI 對話工作區</span></p>
-      <div class="route-transition__track" aria-hidden="true"><span></span></div>
-    </section>
-  </div>
-  <div class="ambient-backdrop" aria-hidden="true"></div>
+${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
 
   <main class="shell">
     <header class="topbar studio-frame">
@@ -1474,7 +1521,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
           </button>
           <button id="refresh" class="btn-secondary" type="button">重新整理</button>
           <a class="btn-link" href="${safeHref}">← 返回 ChatDOG</a>
-          <button id="logout" style="margin-left:8px;" class="btn-logout" type="button">登出</button>
+          <button id="logout" class="btn-logout" type="button">登出</button>
         </div>
       </div>
       <p class="lead-copy">集中管理 Cloudflare D1 雲端帳戶、活躍數據、裝置工作階段與一次性密碼重設申請；所有高風險操作均設二次確認保護。</p>
@@ -1541,6 +1588,19 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       </div>
     </section>
 
+    <section class="health-strip" aria-label="雲端系統與 AI 模型池健康狀態">
+      <div class="health-metrics">
+        <span class="health-chip">EDGE <b id="health-colo">—</b></span>
+        <span class="health-chip">D1 RTT <b id="health-latency">—</b></span>
+        <span class="health-chip">儲存空間 <b id="health-storage">—</b></span>
+        <span class="health-chip">過期階段 <b id="health-expired">—</b></span>
+      </div>
+      <div id="health-pools" class="health-pools" aria-label="DOG AI 模型池狀態"></div>
+      <div class="health-right">
+        <button id="housekeeping-btn" class="btn-secondary btn-compact" type="button" title="清理過期登入工作階段與 7 日前已失效重設紀錄">清理過期階段</button>
+      </div>
+    </section>
+
     <section id="issued-code-box" hidden aria-live="polite">
       <div class="vault-head">
         <div class="vault-head-left">
@@ -1596,8 +1656,9 @@ html[data-admin-route-transition] .route-transition__track{display:none}
           <div class="section-title-row">
             <h2>管理帳戶</h2>
             <span id="users-count" class="badge badge-cyan">載入中…</span>
+            <span id="users-filtered-meta" class="users-filtered-meta"></span>
           </div>
-          <p class="section-desc">點擊任何帳戶或「詳情」可檢視對話統計、強制登出全部裝置或安全刪除會員；管理員帳戶受系統保護。</p>
+          <p class="section-desc">點擊任何帳戶或「詳情」可檢視對話統計、空間用量與安全操作；勾選多位會員可執行原子批次管理。</p>
         </div>
         <button id="export-users-btn" class="btn-secondary" type="button">↓ 匯出 CSV</button>
       </div>
@@ -1605,6 +1666,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       <div class="toolbar">
         <div class="filter-pills" role="group" aria-label="帳戶類別篩選">
           <button class="filter-pill is-active" type="button" data-user-filter="all" aria-pressed="true">全部</button>
+          <button class="filter-pill" type="button" data-user-filter="online" aria-pressed="false">在線中</button>
           <button class="filter-pill" type="button" data-user-filter="member" aria-pressed="false">會員</button>
           <button class="filter-pill" type="button" data-user-filter="admin" aria-pressed="false">管理員</button>
           <button class="filter-pill" type="button" data-user-filter="disabled" aria-pressed="false">已停用</button>
@@ -1614,20 +1676,47 @@ html[data-admin-route-transition] .route-transition__track{display:none}
             <option value="created">排序：最新建立</option>
             <option value="active">排序：最近活躍</option>
             <option value="conversations">排序：對話數最多</option>
+            <option value="storage">排序：儲存空間最大</option>
             <option value="name">排序：名稱 A → Z</option>
           </select>
           <input id="user-search" class="search-input" type="search" placeholder="搜尋帳戶用戶名或 ID…" aria-label="搜尋帳戶">
         </div>
       </div>
 
+      <div id="bulk-action-bar" class="bulk-bar" hidden role="region" aria-label="批次會員管理">
+        <span id="bulk-count" class="bulk-count">已選取 0 位會員</span>
+        <div class="bulk-actions">
+          <button id="bulk-revoke-btn" class="btn-secondary btn-compact" type="button">批次強制登出</button>
+          <button id="bulk-disable-btn" class="btn-danger-ghost btn-compact" type="button">批次停用</button>
+          <button id="bulk-enable-btn" class="btn-lime btn-compact" type="button">批次啟用</button>
+          <button id="bulk-clear-btn" class="btn-secondary btn-compact" type="button">取消選取</button>
+        </div>
+      </div>
+
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>用戶名</th><th>角色與狀態</th><th>雲端活動</th><th>活躍與建立時間</th><th>操作</th></tr>
+            <tr>
+              <th class="col-check"><input id="select-all-users" class="user-select-cb" type="checkbox" aria-label="全選目前篩選會員"></th>
+              <th>用戶名</th><th>角色與狀態</th><th>雲端活動</th><th>活躍與建立時間</th><th>操作</th>
+            </tr>
           </thead>
           <tbody id="users"></tbody>
         </table>
       </div>
+    </section>
+
+    <section id="audit-section" class="panel studio-frame">
+      <div class="panel-header">
+        <div>
+          <div class="section-title-row">
+            <h2>近期管理操作日誌</h2>
+            <span id="audit-count" class="badge badge-muted">0 筆紀錄</span>
+          </div>
+          <p class="section-desc">每項核碼、停用、強制登出、批次管理與資料庫清理操作均會與 D1 交易原子同步記錄。</p>
+        </div>
+      </div>
+      <div id="audit-logs" class="audit-list"></div>
     </section>
 
     <footer class="shortcut-footer">
@@ -1665,6 +1754,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       <div class="detail-meta-grid">
         <div>建立時間：<strong id="detail-created">—</strong></div>
         <div>最後活躍：<strong id="detail-last-active">—</strong></div>
+        <div>雲端對話空間：<strong id="detail-storage">0 B</strong></div>
       </div>
 
       <div class="detail-section-label">近期密碼重設紀錄</div>
@@ -1697,8 +1787,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     <span id="admin-toast-text"></span>
   </div>
 
-  <script>${ADMIN_CLIENT_SCRIPT}</script>
-</body>
+${clientScriptTag}</body>
 </html>`;
   return htmlResponse(html);
 }

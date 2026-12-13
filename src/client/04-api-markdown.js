@@ -82,6 +82,7 @@
       forbidden_origin: t("errBadRequest"),
       method_not_allowed: t("errBadRequest"),
       invalid_request: t("errBadRequest"),
+      invalid_action: t("errBadRequest"),
       invalid_json: t("errBadRequest"),
       unsupported_media_type: t("errBadRequest"),
       request_too_large: t("errBadRequest"),
@@ -194,7 +195,6 @@
 
   sidebarBackdrop?.addEventListener("click", () => closeDrawer(true));
   narrowScreen.addEventListener("change", () => closeDrawer(false));
-  window.addEventListener("resize", syncSidebar);
   window.addEventListener("pageshow", syncSidebar);
   syncSidebar();
 
@@ -900,7 +900,6 @@
 
       if (activeCode) {
         codeLines.push(line);
-        activeCode.codeEl.textContent = codeLines.join("\n");
         continue;
       }
 

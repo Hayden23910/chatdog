@@ -981,7 +981,14 @@ void main() {
         }
       }
 
-      initContext();
+      // Lazy-init WebGL2: never compile shaders or allocate GPU VRAM on the signed-out landing page!
+      let initAttempted = false;
+      function ensureInit() {
+        if (active) return true;
+        if (initAttempted) return false;
+        initAttempted = true;
+        return initContext();
+      }
 
       glCanvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
@@ -997,9 +1004,8 @@ void main() {
         }
       });
 
-      function resize(cssW, cssH) {
-        lastCssW = cssW;
-        lastCssH = cssH;
+      let glResizeTimer = 0;
+      function applyGlResize(cssW, cssH) {
         if (!active || !gl) return;
         const maxDpr = cssW > 1800 ? 1.25 : 1.5;
         const scale = Math.min(window.devicePixelRatio || 1, maxDpr);
@@ -1011,6 +1017,25 @@ void main() {
         glCanvas.width = glW;
         glCanvas.height = glH;
         rebuildFbos();
+      }
+
+      function resize(cssW, cssH, { immediate = false } = {}) {
+        lastCssW = cssW;
+        lastCssH = cssH;
+        if (!active || !gl) return;
+        if (immediate || !fboScene || !glW || !glH) {
+          if (glResizeTimer) {
+            clearTimeout(glResizeTimer);
+            glResizeTimer = 0;
+          }
+          applyGlResize(cssW, cssH);
+          return;
+        }
+        if (glResizeTimer) clearTimeout(glResizeTimer);
+        glResizeTimer = setTimeout(() => {
+          glResizeTimer = 0;
+          applyGlResize(lastCssW, lastCssH);
+        }, 120);
       }
 
       function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl) {
@@ -1073,6 +1098,7 @@ void main() {
         get active() {
           return active;
         },
+        ensureInit,
         resize,
         rebuildFbos,
         render
@@ -1085,6 +1111,10 @@ void main() {
     let width = 0;
     let height = 0;
     let dpr = 1;
+    let mainRectLeft = 0;
+    let mainRectTop = 0;
+    let mainRectWidth = 1;
+    let mainRectHeight = 1;
     let rafId = 0;
     let lastTs = 0;
     let elapsed = 0;
@@ -1195,13 +1225,43 @@ void main() {
       return 0.44;
     }
 
-    function resize() {
+    // Cached offscreen radial-glow sprites (eliminates ~52 createRadialGradient allocations per frame)
+    const glowSpriteCache = new Map();
+    function getGlowSprite(key, innerColor, midColor, outerColor) {
+      let sprite = glowSpriteCache.get(key);
+      if (sprite) return sprite;
+      const size = 48;
+      const half = size / 2;
+      const off = document.createElement("canvas");
+      off.width = size;
+      off.height = size;
+      const octx = off.getContext("2d");
+      if (octx) {
+        const g = octx.createRadialGradient(half, half, 0, half, half, half);
+        g.addColorStop(0, innerColor);
+        g.addColorStop(0.48, midColor);
+        g.addColorStop(1, outerColor);
+        octx.fillStyle = g;
+        octx.fillRect(0, 0, size, size);
+      }
+      glowSpriteCache.set(key, off);
+      return off;
+    }
+
+    function resize({ immediateGl = false } = {}) {
       const rect = mainEl.getBoundingClientRect();
+      mainRectLeft = rect.left;
+      mainRectTop = rect.top;
+      mainRectWidth = Math.max(1, rect.width);
+      mainRectHeight = Math.max(1, rect.height);
       const nextW = Math.max(1, Math.round(rect.width));
       const nextH = Math.max(1, Math.round(rect.height));
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
       targetFocusY = measureFocusY(rect);
-      if (nextW === width && nextH === height && nextDpr === dpr) return;
+      if (nextW === width && nextH === height && nextDpr === dpr) {
+        if (immediateGl && glEngine.active) glEngine.resize(width, height, { immediate: true });
+        return;
+      }
       width = nextW;
       height = nextH;
       dpr = nextDpr;
@@ -1209,7 +1269,7 @@ void main() {
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      glEngine.resize(width, height);
+      glEngine.resize(width, height, { immediate: immediateGl });
       if (reduceMq.matches && !workspace.hidden) {
         drawFrame(0);
       }
@@ -1273,7 +1333,12 @@ void main() {
         screenNodes[i] = { x: nx, y: ny, n };
       }
 
+      // Quantized 3-bucket filament batching (3 strokes instead of ~100 individual stroke() calls per frame)
       ctx.lineWidth = 0.85;
+      const linkBuckets = [[], [], []];
+      const cursorSegments = [];
+      const cRad = 165;
+      const cRadSq = cRad * cRad;
       for (let i = 0; i < screenNodes.length; i += 1) {
         const a = screenNodes[i];
         for (let j = i + 1; j < screenNodes.length; j += 1) {
@@ -1283,34 +1348,46 @@ void main() {
           const d2 = dx * dx + dy * dy;
           if (d2 > linkDistSq) continue;
           const ratio = 1 - Math.sqrt(d2) / linkDist;
-          const lineAlpha = ratio * ratio * (isLight ? 0.28 : 0.44 + energyBoost * 0.16);
-          ctx.strokeStyle = isLight
-            ? `rgba(79,70,229,${lineAlpha})`
-            : `rgba(129,140,248,${lineAlpha})`;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.stroke();
+          const bucketIdx = ratio > 0.66 ? 2 : ratio > 0.33 ? 1 : 0;
+          linkBuckets[bucketIdx].push(a.x, a.y, b.x, b.y);
         }
         if (pointerActive) {
           const cdx = a.x - cursorScreenX;
           const cdy = a.y - cursorScreenY;
           const cd2 = cdx * cdx + cdy * cdy;
-          const cRad = 165;
-          if (cd2 < cRad * cRad) {
-            const cRatio = 1 - Math.sqrt(cd2) / cRad;
-            ctx.strokeStyle = isLight
-              ? `rgba(14,165,233,${cRatio * 0.34})`
-              : `rgba(56,189,248,${cRatio * 0.44})`;
-            ctx.beginPath();
-            ctx.moveTo(a.x, a.y);
-            ctx.lineTo(cursorScreenX, cursorScreenY);
-            ctx.stroke();
+          if (cd2 < cRadSq) {
+            cursorSegments.push(a.x, a.y);
           }
         }
       }
+      const baseAlpha = isLight ? 0.28 : 0.44 + energyBoost * 0.16;
+      const bucketMultipliers = [0.18, 0.48, 0.88];
+      for (let bi = 0; bi < 3; bi += 1) {
+        const segs = linkBuckets[bi];
+        if (!segs.length) continue;
+        const lineAlpha = baseAlpha * bucketMultipliers[bi];
+        ctx.strokeStyle = isLight ? `rgba(79,70,229,${lineAlpha})` : `rgba(129,140,248,${lineAlpha})`;
+        ctx.beginPath();
+        for (let k = 0; k < segs.length; k += 4) {
+          ctx.moveTo(segs[k], segs[k + 1]);
+          ctx.lineTo(segs[k + 2], segs[k + 3]);
+        }
+        ctx.stroke();
+      }
+      if (cursorSegments.length) {
+        ctx.strokeStyle = isLight ? "rgba(14,165,233,0.28)" : "rgba(56,189,248,0.36)";
+        ctx.beginPath();
+        for (let k = 0; k < cursorSegments.length; k += 2) {
+          ctx.moveTo(cursorSegments[k], cursorSegments[k + 1]);
+          ctx.lineTo(cursorScreenX, cursorScreenY);
+        }
+        ctx.stroke();
+      }
 
-      // Traveling photon pulses along active nearby links
+      // Traveling photon pulses along active nearby links (sprite-blitted, zero per-frame gradient allocation)
+      const pulseSprite = isLight
+        ? getGlowSprite("pulse-l", "rgba(14,165,233,0.9)", "rgba(99,102,241,0.38)", "rgba(56,189,248,0)")
+        : getGlowSprite("pulse-d", "rgba(186,230,253,0.95)", "rgba(129,140,248,0.45)", "rgba(56,189,248,0)");
       for (let i = 0; i < pulses.length; i += 1) {
         const p = pulses[i];
         if (dt > 0) p.t += p.speed * dt * speedScale;
@@ -1338,45 +1415,37 @@ void main() {
         const pxPos = na.x + dx * p.t;
         const pyPos = na.y + dy * p.t;
         const glowR = 5.5 + energyBoost * 2.5;
-        const grad = ctx.createRadialGradient(pxPos, pyPos, 0, pxPos, pyPos, glowR);
-        grad.addColorStop(0, isLight ? "rgba(14,165,233,0.9)" : "rgba(186,230,253,0.95)");
-        grad.addColorStop(0.5, isLight ? "rgba(99,102,241,0.38)" : "rgba(129,140,248,0.45)");
-        grad.addColorStop(1, "rgba(56,189,248,0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(pxPos, pyPos, glowR, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(pulseSprite, pxPos - glowR, pyPos - glowR, glowR * 2, glowR * 2);
       }
 
-      // Draw crisp jewel-like star-nodes (pinpoint diamond core + tight radial halo)
+      // Draw crisp jewel-like star-nodes (cached glow sprites + single batched core pass)
+      const nodeSprites = {
+        cyan: isLight
+          ? getGlowSprite("cyan-l", "rgba(2,132,199,0.72)", "rgba(14,165,233,0.2)", "rgba(56,189,248,0)")
+          : getGlowSprite("cyan-d", "rgba(125,211,252,0.85)", "rgba(56,189,248,0.28)", "rgba(56,189,248,0)"),
+        violet: isLight
+          ? getGlowSprite("violet-l", "rgba(124,58,237,0.7)", "rgba(147,51,234,0.18)", "rgba(168,85,247,0)")
+          : getGlowSprite("violet-d", "rgba(216,180,254,0.82)", "rgba(168,85,247,0.26)", "rgba(168,85,247,0)"),
+        indigo: isLight
+          ? getGlowSprite("indigo-l", "rgba(67,56,202,0.72)", "rgba(79,70,229,0.18)", "rgba(99,102,241,0)")
+          : getGlowSprite("indigo-d", "rgba(165,180,252,0.85)", "rgba(99,102,241,0.26)", "rgba(99,102,241,0)")
+      };
       for (let i = 0; i < screenNodes.length; i += 1) {
         const { x, y, n } = screenNodes[i];
         const pulse = 0.78 + 0.22 * Math.sin(elapsed * 1.8 + n.phase);
-        const haloR = n.r * (2.8 + energyBoost * 1.1);
-        const g = ctx.createRadialGradient(x, y, 0, x, y, haloR);
-        if (n.tone === "cyan") {
-          g.addColorStop(0, isLight ? "rgba(2,132,199,0.72)" : "rgba(125,211,252,0.85)");
-          g.addColorStop(0.45, isLight ? "rgba(14,165,233,0.2)" : "rgba(56,189,248,0.28)");
-          g.addColorStop(1, "rgba(56,189,248,0)");
-        } else if (n.tone === "violet") {
-          g.addColorStop(0, isLight ? "rgba(124,58,237,0.7)" : "rgba(216,180,254,0.82)");
-          g.addColorStop(0.45, isLight ? "rgba(147,51,234,0.18)" : "rgba(168,85,247,0.26)");
-          g.addColorStop(1, "rgba(168,85,247,0)");
-        } else {
-          g.addColorStop(0, isLight ? "rgba(67,56,202,0.72)" : "rgba(165,180,252,0.85)");
-          g.addColorStop(0.45, isLight ? "rgba(79,70,229,0.18)" : "rgba(99,102,241,0.26)");
-          g.addColorStop(1, "rgba(99,102,241,0)");
-        }
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(x, y, haloR * pulse, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = isLight ? "rgba(30,41,82,0.85)" : "rgba(241,245,255,0.95)";
-        ctx.beginPath();
-        ctx.arc(x, y, Math.max(0.9, n.r * 0.55), 0, Math.PI * 2);
-        ctx.fill();
+        const haloR = n.r * (2.8 + energyBoost * 1.1) * pulse;
+        const sprite = nodeSprites[n.tone] || nodeSprites.indigo;
+        ctx.drawImage(sprite, x - haloR, y - haloR, haloR * 2, haloR * 2);
       }
+      ctx.fillStyle = isLight ? "rgba(30,41,82,0.85)" : "rgba(241,245,255,0.95)";
+      ctx.beginPath();
+      for (let i = 0; i < screenNodes.length; i += 1) {
+        const { x, y, n } = screenNodes[i];
+        const coreR = Math.max(0.9, n.r * 0.55);
+        ctx.moveTo(x + coreR, y);
+        ctx.arc(x, y, coreR, 0, Math.PI * 2);
+      }
+      ctx.fill();
 
       // 3. Precision 3D-Projected Sacred-Geometry Astrolabe (2D fallback; keep 3D Gargantua unobstructed when WebGL active)
       if (!glEngine.active) {
@@ -2127,18 +2196,30 @@ void main() {
 
     function loop(ts) {
       rafId = 0;
-      if (workspace.hidden || document.hidden || reduceMq.matches || bgQualityPreference === "minimal") return;
+      if (
+        workspace.hidden ||
+        document.hidden ||
+        reduceMq.matches ||
+        bgQualityPreference === "minimal" ||
+        document.documentElement.classList.contains("chatdog-admin-open")
+      ) {
+        return;
+      }
       if (document.documentElement.dataset.chatdogRouteTransition === "admin-leaving") {
         lastTs = 0;
         return;
       }
+      // Cap Balanced battery-saver mode to ~30 FPS (cuts GPU/power draw in half while staying silky)
+      if (bgQualityPreference === "balanced" && lastTs && ts - lastTs < 32) {
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
       if (pointerDirty) {
         pointerDirty = false;
-        const rect = mainEl.getBoundingClientRect();
-        cursorScreenX = pointerX - rect.left;
-        cursorScreenY = pointerY - rect.top;
-        targetPx = Math.max(-0.5, Math.min(0.5, cursorScreenX / Math.max(1, rect.width) - 0.5));
-        targetPy = Math.max(-0.5, Math.min(0.5, cursorScreenY / Math.max(1, rect.height) - 0.5));
+        cursorScreenX = pointerX - mainRectLeft;
+        cursorScreenY = pointerY - mainRectTop;
+        targetPx = Math.max(-0.5, Math.min(0.5, cursorScreenX / mainRectWidth - 0.5));
+        targetPy = Math.max(-0.5, Math.min(0.5, cursorScreenY / mainRectHeight - 0.5));
       }
       const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 0.016;
       lastTs = ts;
@@ -2199,37 +2280,27 @@ void main() {
         };
       });
 
-      // 2. Diagonal chromatic veil sweep
-      if (sweepEl) {
-        sweepEl.classList.remove("is-sweeping");
-        void sweepEl.offsetWidth;
-        sweepEl.classList.add("is-sweeping");
-      }
-
-      // 3. AAA Tactical HUD Banner + Stage Materialization + DOG Ultra Lock-On Sheen
+      // 2-3. Batch class removals -> SINGLE forced reflow -> class additions (was 4 layout flushes!)
       if (hudClearTimer) {
         clearTimeout(hudClearTimer);
         hudClearTimer = null;
       }
+      if (sweepEl) sweepEl.classList.remove("is-sweeping");
       if (hudEl) {
         hudEl.dataset.dir = nextDir;
         if (hudKickerEl) hudKickerEl.textContent = isToTask ? t("hudTaskKicker") : t("hudChatKicker");
         if (hudTitleEl) hudTitleEl.textContent = isToTask ? t("hudTaskTitle") : t("hudChatTitle");
         hudEl.classList.remove("is-playing");
-        void hudEl.offsetWidth;
-        hudEl.classList.add("is-playing");
       }
       mainEl.classList.remove("is-entering-task", "is-entering-chat");
-      void mainEl.offsetWidth;
-      mainEl.classList.add(isToTask ? "is-entering-task" : "is-entering-chat");
+      if (effortTrigger) effortTrigger.classList.remove("is-lock-sheen");
 
-      if (effortTrigger) {
-        effortTrigger.classList.remove("is-lock-sheen");
-        if (isToTask) {
-          void effortTrigger.offsetWidth;
-          effortTrigger.classList.add("is-lock-sheen");
-        }
-      }
+      void mainEl.offsetWidth;
+
+      if (sweepEl) sweepEl.classList.add("is-sweeping");
+      if (hudEl) hudEl.classList.add("is-playing");
+      mainEl.classList.add(isToTask ? "is-entering-task" : "is-entering-chat");
+      if (effortTrigger && isToTask) effortTrigger.classList.add("is-lock-sheen");
 
       hudClearTimer = setTimeout(() => {
         hudClearTimer = null;
@@ -2252,7 +2323,9 @@ void main() {
         }
         return;
       }
-      resize();
+      // Lazy-init WebGL2 only once the workspace is actually visible & not minimal!
+      glEngine.ensureInit();
+      resize({ immediateGl: true });
       if (glEngine.active) glEngine.rebuildFbos();
       if (sweep) triggerModeTransition(chatMode);
       if (reduceMq.matches) {

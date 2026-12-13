@@ -51,6 +51,114 @@
     if (!promptInput) return;
     promptInput.style.height = "auto";
     promptInput.style.height = Math.min(promptInput.scrollHeight, 150) + "px";
+    if (typeof syncPromptCharCounter === "function") syncPromptCharCounter();
+  }
+
+  function splitSettledMarkdownBlocks(rawText) {
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    const settled = [];
+    let cur = [];
+    let inCodeFence = false;
+    let inMathBlock = false;
+    const isListLine = s => /^(\s*)([-*+] |\d+[.)] )/.test(s);
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!inCodeFence && trimmed === "$$") {
+        inMathBlock = !inMathBlock;
+        cur.push(line);
+        continue;
+      }
+      if (!inMathBlock && /^```/.test(trimmed)) {
+        if (!inCodeFence && /^```[^`]+```$/.test(trimmed)) {
+          cur.push(line);
+          continue;
+        }
+        inCodeFence = !inCodeFence;
+        cur.push(line);
+        continue;
+      }
+
+      if (!inCodeFence && !inMathBlock && !trimmed) {
+        let nextIdx = i + 1;
+        while (nextIdx < lines.length && !lines[nextIdx].trim()) nextIdx += 1;
+        if (nextIdx < lines.length && cur.length > 0) {
+          const nextLine = lines[nextIdx];
+          const curHasList = cur.some(isListLine);
+          if (curHasList && isListLine(nextLine)) {
+            cur.push(line);
+            continue;
+          }
+          settled.push(cur.join("\n"));
+          cur = [];
+          i = nextIdx - 1;
+          continue;
+        }
+      }
+      cur.push(line);
+    }
+    return { settled, tail: cur.join("\n") };
+  }
+
+  function reconcileStreamingReply(bodyWrap, fullText, streamState) {
+    if (!streamState.replyRoot || !bodyWrap.contains(streamState.replyRoot)) {
+      const root = document.createElement("div");
+      root.className = "account-reply";
+      root.dataset.streamIncremental = "1";
+      const anchor = document.createComment("stream-tail");
+      root.append(anchor);
+      bodyWrap.replaceChildren(root);
+      streamState.replyRoot = root;
+      streamState.tailAnchor = anchor;
+      streamState.settledTexts = [];
+    }
+
+    const { settled, tail } = splitSettledMarkdownBlocks(fullText);
+    const root = streamState.replyRoot;
+    const anchor = streamState.tailAnchor;
+
+    let matchCount = 0;
+    while (
+      matchCount < streamState.settledTexts.length &&
+      matchCount < settled.length &&
+      streamState.settledTexts[matchCount] === settled[matchCount]
+    ) {
+      matchCount += 1;
+    }
+
+    if (matchCount < streamState.settledTexts.length) {
+      root.replaceChildren(anchor);
+      streamState.settledTexts = [];
+      matchCount = 0;
+    }
+
+    for (let i = matchCount; i < settled.length; i += 1) {
+      const blockNode = renderMarkdownReply(settled[i], { isStreaming: false });
+      const frag = document.createDocumentFragment();
+      while (blockNode.firstChild) frag.append(blockNode.firstChild);
+      root.insertBefore(frag, anchor);
+      streamState.settledTexts.push(settled[i]);
+    }
+
+    while (anchor.nextSibling) {
+      anchor.nextSibling.remove();
+    }
+
+    if (tail.trim()) {
+      const tailNode = renderStreamingReplyNode(tail);
+      const frag = document.createDocumentFragment();
+      while (tailNode.firstChild) frag.append(tailNode.firstChild);
+      root.append(frag);
+    } else {
+      const cursor = document.createElement("span");
+      cursor.className = "account-stream-cursor";
+      cursor.setAttribute("aria-hidden", "true");
+      root.append(cursor);
+    }
+    streamState.lastTail = tail;
+    return root;
   }
 
   function renderStreamingReplyNode(text) {
@@ -251,7 +359,9 @@
       prompt: text,
       rawAttachments: turnAttachments,
       storedAttachments,
-      streamText: ""
+      streamText: "",
+      streamState: { replyRoot: null, tailAnchor: null, settledTexts: [], lastTail: "" },
+      historyRendered: false
     };
     activeSend = sendJob;
     const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
@@ -282,20 +392,19 @@
         bubble.classList.remove("is-waiting");
         delete bubble.dataset.effort;
         const avatar = q(".account-assistant-avatar", bubble);
-        const bodyWrap = q(".account-assistant-body", bubble);
-        const contentNode = renderStreamingReplyNode(sendJob.streamText);
-        if (bodyWrap) {
-          bodyWrap.replaceChildren(contentNode);
-        } else if (avatar) {
-          const nextWrap = document.createElement("div");
-          nextWrap.className = "account-assistant-body";
-          nextWrap.append(contentNode);
-          bubble.replaceChildren(avatar, nextWrap);
-        } else {
-          bubble.replaceChildren(contentNode);
+        let bodyWrap = q(".account-assistant-body", bubble);
+        if (!bodyWrap) {
+          bodyWrap = document.createElement("div");
+          bodyWrap.className = "account-assistant-body";
+          if (avatar) bubble.replaceChildren(avatar, bodyWrap);
+          else bubble.replaceChildren(bodyWrap);
         }
+        reconcileStreamingReply(bodyWrap, sendJob.streamText, sendJob.streamState);
         if (nearBottom) {
           threadSection.scrollTop = threadSection.scrollHeight;
+        }
+        if (typeof syncScrollToBottomButton === "function") {
+          syncScrollToBottomButton({ hasNewDelta: !nearBottom });
         }
       } else {
         renderThread({ loading: true, animate: false });
@@ -406,10 +515,97 @@
           messages: savedConversation.messages.slice()
         };
         pendingTurn = null;
-        renderThread({ animate: !streamedVisibly });
+
+        // Fast-path in-place finalization: preserves committed DOM, user selection & <pre> scroll!
+        const liveBubble =
+          streamedVisibly && !isContinueAppend && threadSection
+            ? q('[data-streaming-bubble="true"]', threadSection)
+            : null;
+        const liveRoot = sendJob.streamState?.replyRoot;
+        const liveAnchor = sendJob.streamState?.tailAnchor;
+        const canFinalizeInPlace = Boolean(
+          liveBubble &&
+            liveRoot &&
+            liveAnchor &&
+            liveBubble.contains(liveRoot) &&
+            liveRoot.contains(liveAnchor) &&
+            sendJob.streamText.trim() === cleanReply
+        );
+
+        if (canFinalizeInPlace) {
+          if (exportBtn) exportBtn.hidden = false;
+          qa(".account-stream-cursor", liveRoot).forEach(el => el.remove());
+          while (liveAnchor.nextSibling) {
+            liveAnchor.nextSibling.remove();
+          }
+          const finalTail = String(sendJob.streamState.lastTail || "");
+          if (finalTail.trim()) {
+            const finalTailNode = renderMarkdownReply(finalTail, { isStreaming: false });
+            const frag = document.createDocumentFragment();
+            while (finalTailNode.firstChild) frag.append(finalTailNode.firstChild);
+            liveRoot.append(frag);
+          }
+          liveAnchor.remove();
+          delete liveRoot.dataset.streamIncremental;
+
+          const assistantIdx = savedConversation.messages.length - 1;
+          const userIdx = assistantIdx - 1;
+          if (requestMode === "task") {
+            enhanceTaskChecklistBoard(liveRoot, {
+              interactiveChecklist: true,
+              convId: String(savedConversation.id),
+              msgIndex: assistantIdx
+            });
+          }
+
+          delete liveBubble.dataset.streamingBubble;
+          liveBubble.classList.remove("is-waiting");
+          delete liveBubble.dataset.effort;
+
+          // Only the newest assistant message keeps the Regenerate button
+          qa(".account-act-regen", threadSection).forEach(btn => btn.remove());
+
+          // Attach Edit button to the finalized user bubble immediately preceding this reply
+          const prevUserBubble = liveBubble.previousElementSibling;
+          if (
+            prevUserBubble?.classList?.contains("account-user-message") &&
+            userIdx >= 0 &&
+            text &&
+            !q(".account-user-edit-btn", prevUserBubble)
+          ) {
+            prevUserBubble.append(createUserEditButton(userIdx));
+          }
+
+          const bodyWrap = q(".account-assistant-body", liveBubble);
+          if (bodyWrap) {
+            if (stopped || truncated) {
+              bodyWrap.append(createTruncatedNoticeBar(assistantIdx, true));
+            }
+            const sourcesBar = renderSourcesBar(sources);
+            if (sourcesBar) bodyWrap.append(sourcesBar);
+            const regenPrefix = savedConversation.messages.slice(0, Math.max(0, userIdx));
+            bodyWrap.append(
+              buildAssistantActionBar(cleanReply, {
+                canRegenerate: Boolean(text),
+                onRegenerate: text
+                  ? () => {
+                      if (isSending) return;
+                      stopActiveTts();
+                      sendChatMessage(text, false, null, { baseMessagesOverride: regenPrefix });
+                    }
+                  : null
+              })
+            );
+          }
+        } else {
+          renderThread({ animate: !streamedVisibly });
+        }
+
         if (nearBottom && threadSection) threadSection.scrollTop = threadSection.scrollHeight;
+        if (typeof syncScrollToBottomButton === "function") syncScrollToBottomButton();
       }
       if (requestMode === chatMode) {
+        sendJob.historyRendered = true;
         renderHistoryList();
       }
       if (chatStatus) chatStatus.textContent = stopped ? t("stoppedStatus") : t("idleStatus");
@@ -453,6 +649,7 @@
     if (!isRetry) {
       promptInput.value = "";
       promptInput.style.height = "auto";
+      if (typeof syncPromptCharCounter === "function") syncPromptCharCounter();
       modeDrafts[requestMode] = "";
       pendingAttachments = [];
       modeAttachments[requestMode] = [];
@@ -591,12 +788,12 @@
       }
       if (!activeSend) {
         setSendingState(false);
-        if (finishedCurrent && currentUser && sendJob.mode === chatMode) {
+        if (finishedCurrent && currentUser && sendJob.mode === chatMode && !sendJob.historyRendered) {
           renderHistoryList();
         }
         const activeEl = document.activeElement;
         const focusInSidebarOrDialog =
-          sidebar?.contains(activeEl) || securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open;
+          sidebar?.contains(activeEl) || securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open;
         if (
           currentUser &&
           !workspace.hidden &&
@@ -634,7 +831,7 @@
   document.addEventListener("keydown", event => {
     if (document.documentElement.classList.contains("chatdog-admin-open")) return;
     if (event.key === "Escape" && !event.defaultPrevented) {
-      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open) return;
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open) return;
       if ((attachMenu && !attachMenu.hidden) || (effortBar && !effortBar.hidden)) {
         const focusWhich = attachMenu && !attachMenu.hidden ? "attach" : "effort";
         closeComposerPopovers({ focusTrigger: focusWhich });
@@ -1093,6 +1290,7 @@
   });
 
   exportBtn?.addEventListener("click", exportActiveConversation);
+  cmdTriggerBtn?.addEventListener("click", openCommandPalette);
 
   function openSettingsDialog() {
     settingsCustomInput.value = customInstructionsText;
@@ -1119,10 +1317,37 @@
   });
   document.addEventListener("keydown", event => {
     if (document.documentElement.classList.contains("chatdog-admin-open")) return;
-    if ((event.metaKey || event.ctrlKey) && event.key === "," && currentUser && !workspace.hidden) {
+    if (!currentUser || workspace.hidden) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod || event.altKey) return;
+    const keyLower = String(event.key || "").toLowerCase();
+
+    if (keyLower === "k" && !event.shiftKey) {
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open) return;
+      event.preventDefault();
+      if (cmdDialog.open) closeCommandPalette();
+      else openCommandPalette();
+      return;
+    }
+    if (event.key === "," && !event.shiftKey) {
+      if (cmdDialog.open) closeCommandPalette({ restoreFocus: false });
       event.preventDefault();
       if (settingsDialog.open) settingsDialog.close();
       else openSettingsDialog();
+      return;
+    }
+    if (keyLower === "o" && event.shiftKey) {
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open) return;
+      event.preventDefault();
+      startNewConversation();
+      return;
+    }
+    if (keyLower === "b" && !event.shiftKey) {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || document.activeElement?.isContentEditable) return;
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open) return;
+      event.preventDefault();
+      toggleWorkspaceSidebar();
     }
   });
 
@@ -1135,8 +1360,20 @@
 
   newChatBtn?.addEventListener("click", startNewConversation);
 
-  // Instant client-side search (zero network requests per keystroke!)
-  searchInput?.addEventListener("input", renderHistoryList);
+  // Instant client-side search (90ms debounce on typing, immediate on clear, zero network requests!)
+  let historySearchDebounce = 0;
+  searchInput?.addEventListener("input", () => {
+    if (historySearchDebounce) clearTimeout(historySearchDebounce);
+    if (!(searchInput.value || "").trim()) {
+      historySearchDebounce = 0;
+      renderHistoryList();
+      return;
+    }
+    historySearchDebounce = setTimeout(() => {
+      historySearchDebounce = 0;
+      renderHistoryList();
+    }, 90);
+  });
 
   // Sign out (keeps background inert while login overlay stays open!)
   signoutBtn?.addEventListener("click", async () => {

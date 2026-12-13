@@ -1,6 +1,7 @@
 import {
   AppError,
   SECURITY_HEADERS,
+  TEXT_ENCODER,
   failResponse,
   getClientIp,
   isSameOriginRequest,
@@ -8,7 +9,7 @@ import {
   readJsonBody
 } from "./http.js";
 import { checkRateLimit } from "./rate-limit.js";
-import { getSessionUser } from "./db.js";
+import { getSessionUser, readSessionCookie } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
   // 最快檔 (low / DOG Lite)：15-RPM 3.5-flash-lite (low) 打頭陣，把 5-RPM 模型留給 Pro/Ultra -> 3.8-flash (low) -> 4-hydrogen (low 兜底)
@@ -56,6 +57,12 @@ export const MODELS = [
   "gemini-3.5-flash-lite"
 ];
 export const CHAT_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
+export const TRANSCRIBE_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-4-hydrogen"
+];
 export const THINKING_EFFORTS = ["low", "medium", "high"];
 const VALID_THINKING_EFFORTS = new Set(THINKING_EFFORTS);
 
@@ -146,9 +153,45 @@ function sanitizeAttachmentFileName(raw) {
   return cleaned || "attachment";
 }
 
+function countCodePoints(str, fastLimit = 0) {
+  if (typeof str !== "string") return 0;
+  if (fastLimit > 0 && str.length <= fastLimit) return str.length;
+  let count = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      const next = str.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+export function getModelPoolHealth(now = Date.now()) {
+  const tiers = [
+    { key: "lite", label: "DOG Lite", primary: EFFORT_MODEL_CHAINS.low[0].model },
+    { key: "pro", label: "DOG Pro", primary: EFFORT_MODEL_CHAINS.medium[0].model },
+    { key: "ultra", label: "DOG Ultra", primary: EFFORT_MODEL_CHAINS.high[0].model }
+  ];
+  return tiers.map(tier => {
+    const rlUntil = Number(modelRateLimitedUntil.get(tier.primary) || 0);
+    const degUntil = Number(backupDegradedUntil.get(tier.primary) || 0);
+    const cooldownMs = Math.max(0, rlUntil - now);
+    const degradedMs = Math.max(0, degUntil - now);
+    const status = cooldownMs > 0 ? "cooldown" : degradedMs > 0 ? "degraded" : "healthy";
+    return {
+      tier: tier.key,
+      label: tier.label,
+      status,
+      retryAfterSec: cooldownMs > 0 ? Math.ceil(cooldownMs / 1000) : degradedMs > 0 ? Math.ceil(degradedMs / 1000) : 0
+    };
+  });
+}
+
 function parseStrictBase64(raw) {
   if (typeof raw !== "string") return null;
-  const cleaned = raw.replace(/\s+/g, "");
+  const cleaned = /\s/.test(raw) ? raw.replace(/\s+/g, "") : raw;
   if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
     return null;
   }
@@ -193,7 +236,7 @@ function buildGeminiAttachmentParts(attachments, totalState) {
           response: failResponse("invalid_attachment", `檔案「${name}」係空檔案。`, 400)
         };
       }
-      if ([...textContent].length > MAX_ATTACHMENT_TEXT_CHARS) {
+      if (countCodePoints(textContent, MAX_ATTACHMENT_TEXT_CHARS) > MAX_ATTACHMENT_TEXT_CHARS) {
         return {
           ok: false,
           response: failResponse(
@@ -203,7 +246,7 @@ function buildGeminiAttachmentParts(attachments, totalState) {
           )
         };
       }
-      const textBytes = new TextEncoder().encode(textContent).byteLength;
+      const textBytes = TEXT_ENCODER.encode(textContent).byteLength;
       if (textBytes > MAX_ATTACHMENT_BYTES || totalState.bytes + textBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
         return {
           ok: false,
@@ -827,7 +870,9 @@ async function* iterateGeminiSseEvents(body, controller, deadlineAt, firstChunkT
       }
       const visibleParts = getVisibleCandidateParts(candidate);
       const text = visibleParts.map(part => part.text).join("");
-      const sources = extractGroundingSources(candidate, new Set());
+      const sources = candidate?.groundingMetadata?.groundingChunks?.length
+        ? extractGroundingSources(candidate, new Set())
+        : [];
       if (text) gotVisibleChunk = true;
       if (text || finishReason || sources.length > 0) {
         out.push({ text, finishReason, sources });
@@ -1671,7 +1716,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   let sessionUser = null;
   let prefetchedBodyPromise = null;
   const declaredLen = Number(request.headers.get("Content-Length") || 0);
-  const canPrefetchSmallBody = declaredLen > 0 && declaredLen <= 64 * 1024;
+  const canPrefetchSmallBody = declaredLen > 0 && declaredLen <= 64 * 1024 && Boolean(readSessionCookie(request));
   if (env?.ALLOW_UNAUTHENTICATED_CHAT !== "true") {
     if (!env?.DB) {
       return failResponse("storage_unavailable", "Cloudflare 帳戶資料庫尚未連接。", 503);
@@ -1681,6 +1726,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     }
     sessionUser = await getSessionUser(request, env);
     if (!sessionUser) {
+      if (prefetchedBodyPromise) void prefetchedBodyPromise.catch(() => {});
       return failResponse("not_signed_in", "請先登入後再開始對話。", 401);
     }
   }
@@ -1746,7 +1792,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     if (!content && attParts.length === 0) {
       return failResponse("invalid_message_length", "每則訊息必須有文字或附件。", 400);
     }
-    const charLength = [...content].length;
+    const maxChars = message.role === "user" ? MAX_USER_MESSAGE_CHARS : MAX_ASSISTANT_MESSAGE_CHARS;
+    const charLength = countCodePoints(content, maxChars);
     if (message.role === "user" && charLength > MAX_USER_MESSAGE_CHARS) {
       return failResponse(
         "invalid_message_length",
@@ -1810,7 +1857,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       return failResponse("invalid_custom_instructions", "個人化指示格式無效。", 400);
     }
     const trimmedInstructions = body.customInstructions.replace(/\x00/g, "").trim();
-    if ([...trimmedInstructions].length > MAX_CUSTOM_INSTRUCTIONS_CHARS) {
+    if (countCodePoints(trimmedInstructions, MAX_CUSTOM_INSTRUCTIONS_CHARS) > MAX_CUSTOM_INSTRUCTIONS_CHARS) {
       return failResponse(
         "invalid_custom_instructions",
         `個人化指示唔可以超過 ${MAX_CUSTOM_INSTRUCTIONS_CHARS} 個字。`,
@@ -2099,7 +2146,7 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
   let sawRateLimit = false;
 
   const orderedTranscribeModels = selectTargetsAvoidingRateLimit(
-    CHAT_MODELS.map(model => ({ model })),
+    TRANSCRIBE_MODELS.map(model => ({ model })),
     useHealthTrack
   ).map(t => t.model);
 

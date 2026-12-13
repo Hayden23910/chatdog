@@ -1,7 +1,11 @@
+export const TEXT_ENCODER = new TextEncoder();
+
 export const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
-  "Referrer-Policy": "strict-origin-when-cross-origin"
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)",
+  "Cross-Origin-Opener-Policy": "same-origin"
 };
 
 export const PAGE_CSP =
@@ -124,7 +128,7 @@ export async function readJsonBody(request, maxBytes = 512 * 1024) {
     } catch {
       throw new AppError("invalid_json", "請求格式無效，請重新送出。", 400);
     }
-    if (new TextEncoder().encode(raw).byteLength > maxBytes) {
+    if (TEXT_ENCODER.encode(raw).byteLength > maxBytes) {
       throw new AppError("request_too_large", "請求內容太長，請縮短內容再試。", 413);
     }
   }

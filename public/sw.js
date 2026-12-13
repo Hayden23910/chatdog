@@ -1,6 +1,6 @@
-// ChatDOG Service Worker (v2.8.0)
-// Safe strategy: never cache /api/* or /admin; network-first for HTML/JS; cache-first for immutable icons/images.
-const CACHE_NAME = "chatdog-static-v2.8.0";
+// ChatDOG Service Worker (v2.9.0)
+// Safe strategy: never cache /api/* or /admin; network-first for HTML/JS; true cache-first for immutable icons/images.
+const CACHE_NAME = "chatdog-static-v2.9.0";
 const PRECACHE_ASSETS = [
   "/manifest.webmanifest",
   "/chatdog-mark.png",
@@ -36,15 +36,17 @@ self.addEventListener("fetch", event => {
   // Never intercept API, Auth, SSE streams, or Admin portal
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/admin")) return;
 
-  // Only store the known public assets. Let navigations and app.js use the network directly.
+  // Only store the known public assets with true cache-first (zero redundant network fetch on hit).
   if (!PRECACHE_ASSETS.includes(url.pathname) || url.search) return;
-  const cache = caches.open(CACHE_NAME).catch(() => null);
-  const cached = cache.then(store => store?.match(req)).catch(() => null);
-  const network = fetch(req);
-  event.waitUntil(network.then(async response => {
-    if (!response.ok || response.redirected) return;
-    const copy = response.clone();
-    await (await cache)?.put(req, copy);
-  }).catch(() => {}));
-  event.respondWith(cached.then(hit => hit || network));
+  event.respondWith(
+    caches.open(CACHE_NAME).then(async store => {
+      const hit = await store.match(req);
+      if (hit) return hit;
+      const response = await fetch(req);
+      if (response.ok && !response.redirected) {
+        store.put(req, response.clone()).catch(() => {});
+      }
+      return response;
+    }).catch(() => fetch(req))
+  );
 });

@@ -169,7 +169,8 @@
         throw new Error("admin_spa_unsupported");
       }
       ensureAdminFontsLoaded();
-      const response = await fetch(adminHref, {
+      const fragmentUrl = `${adminHref}${adminHref.includes("?") ? "&" : "?"}fragment=1`;
+      const response = await fetch(fragmentUrl, {
         credentials: "same-origin",
         headers: { Accept: "text/html" }
       });
@@ -244,8 +245,18 @@
     return adminMountPromise;
   }
 
+  function shouldPrewarmHeavyMedia() {
+    if (isReducedMotion()) return false;
+    try {
+      if (navigator.connection?.saveData) return false;
+    } catch {}
+    return true;
+  }
+
   function scheduleAdminPrewarm(adminHref) {
-    prewarmRouteTransitionVideo();
+    if (shouldPrewarmHeavyMedia()) {
+      prewarmRouteTransitionVideo();
+    }
     if (adminOverlayHost || adminMountPromise) return;
     if (adminPrewarmTimer) {
       clearTimeout(adminPrewarmTimer);
@@ -731,7 +742,22 @@
     updateSendButtonState();
     renderPendingAttachments();
 
-    // v2.1 Topbar Export / Settings, Web Search pill & Quick Settings Dialog copy
+    // v2.1 Topbar Export / Settings, Command Palette, Web Search pill & Quick Settings Dialog copy
+    if (cmdTriggerBtn) {
+      cmdTriggerBtn.setAttribute("aria-label", t("cmdBtnAria"));
+      cmdTriggerBtn.title = t("cmdBtnAria");
+    }
+    if (scrollBottomBtn) {
+      scrollBottomBtn.setAttribute("aria-label", t("scrollBottomAria"));
+      scrollBottomBtn.title = t("scrollBottomAria");
+    }
+    if (scrollBottomNewLabel) {
+      scrollBottomNewLabel.textContent = t("scrollBottomNew");
+    }
+    cmdDialog.setAttribute("aria-label", t("cmdBtnAria"));
+    cmdInput.placeholder = t("cmdPlaceholder");
+    cmdInput.setAttribute("aria-label", t("cmdPlaceholder"));
+    cmdFooter.textContent = t("cmdHintNav");
     if (exportBtn) {
       exportBtn.setAttribute("aria-label", t("exportConv"));
       exportBtn.title = t("exportConv");
@@ -1686,6 +1712,7 @@
   }
 
   function updateSendButtonState() {
+    syncPromptCharCounter();
     if (!sendBtn) return;
     const canStop = Boolean(isSending && activeSend && !activeSend.saving);
     if (canStop) {
@@ -1870,14 +1897,197 @@
   // =========================================================================
   // 11. Workspace Thread & History Rendering (FIXES P0 #account-thread hidden!)
   // =========================================================================
+  const dateFormatterCache = new Map();
   function formatDate(ts) {
     const date = new Date(Number(ts) || Date.now());
     if (Number.isNaN(date.getTime())) return "";
+    const langKey = currentLanguage || "default";
     try {
-      return date.toLocaleDateString(currentLanguage);
+      let fmt = dateFormatterCache.get(langKey);
+      if (!fmt) {
+        fmt = new Intl.DateTimeFormat(langKey === "default" ? undefined : langKey);
+        dateFormatterCache.set(langKey, fmt);
+      }
+      return fmt.format(date);
     } catch {
-      return date.toLocaleDateString();
+      return date.toLocaleDateString(currentLanguage);
     }
+  }
+
+  // Mobile soft-keyboard visualViewport height sync (prevents 100dvh jump/overlap)
+  if (window.visualViewport) {
+    let vvhRaf = 0;
+    const syncVisualViewportHeight = () => {
+      vvhRaf = 0;
+      if (workspace.hidden) {
+        document.documentElement.style.removeProperty("--chatdog-vvh");
+        return;
+      }
+      const h = Math.round(window.visualViewport.height || window.innerHeight || 0);
+      if (h > 200) {
+        document.documentElement.style.setProperty("--chatdog-vvh", `${h}px`);
+      }
+    };
+    const queueVisualViewportSync = () => {
+      if (!vvhRaf) vvhRaf = requestAnimationFrame(syncVisualViewportHeight);
+    };
+    window.visualViewport.addEventListener("resize", queueVisualViewportSync, { passive: true });
+    window.addEventListener("orientationchange", queueVisualViewportSync, { passive: true });
+  }
+
+  function createUserEditButton(msgIndex) {
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "account-user-edit-btn";
+    const editIcon = createSvgEl("svg", {
+      width: 12,
+      height: 12,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    editIcon.append(
+      createSvgEl("path", { d: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" }),
+      createSvgEl("path", { d: "M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" })
+    );
+    const editLbl = document.createElement("span");
+    editLbl.textContent = t("editMsg");
+    editBtn.append(editIcon, editLbl);
+    editBtn.setAttribute("aria-label", t("editMsg"));
+    editBtn.title = t("editMsg");
+    editBtn.addEventListener("click", () => {
+      if (isSending) return;
+      editingUserMsgIndex = msgIndex;
+      renderThread();
+    });
+    return editBtn;
+  }
+
+  function buildAssistantActionBar(rawContent, { canRegenerate = false, onRegenerate = null } = {}) {
+    const actions = document.createElement("div");
+    actions.className = "account-msg-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "account-msg-act-btn account-act-copy";
+    const copyIcon = createSvgEl("svg", {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    copyIcon.append(
+      createSvgEl("rect", { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 }),
+      createSvgEl("path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" })
+    );
+    const copyLbl = document.createElement("span");
+    copyLbl.className = "account-act-lbl";
+    copyLbl.textContent = t("copyMsg");
+    copyBtn.append(copyIcon, copyLbl);
+    copyBtn.setAttribute("aria-label", t("copyMsg"));
+    copyBtn.title = t("copyMsg");
+    copyBtn.addEventListener("click", async () => {
+      const ok = await copyTextToClipboard(rawContent);
+      if (ok) {
+        copyLbl.textContent = t("copiedMsg");
+        copyBtn.classList.add("is-active");
+        setTimeout(() => {
+          copyLbl.textContent = t("copyMsg");
+          copyBtn.classList.remove("is-active");
+        }, 1600);
+      }
+    });
+    actions.append(copyBtn);
+
+    const ttsBtn = document.createElement("button");
+    ttsBtn.type = "button";
+    ttsBtn.className = "account-msg-act-btn account-act-tts";
+    ttsBtn.setAttribute("aria-pressed", "false");
+    const ttsLbl = document.createElement("span");
+    ttsLbl.className = "account-act-lbl";
+    ttsLbl.textContent = t("ttsPlay");
+    const ttsIcon = createSvgEl("svg", {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    ttsIcon.append(
+      createSvgEl("polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }),
+      createSvgEl("path", { d: "M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" })
+    );
+    ttsBtn.append(ttsIcon, ttsLbl);
+    ttsBtn.setAttribute("aria-label", t("ttsPlay"));
+    ttsBtn.title = t("ttsPlay");
+    ttsBtn.addEventListener("click", () => toggleTtsSpeak(ttsBtn, rawContent));
+    actions.append(ttsBtn);
+
+    if (canRegenerate && typeof onRegenerate === "function") {
+      const regenBtn = document.createElement("button");
+      regenBtn.type = "button";
+      regenBtn.className = "account-msg-act-btn account-act-regen";
+      const regenLbl = document.createElement("span");
+      regenLbl.className = "account-act-lbl";
+      regenLbl.textContent = t("regenerateMsg");
+      const regenIcon = createSvgEl("svg", {
+        width: 14,
+        height: 14,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 2,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true"
+      });
+      regenIcon.append(
+        createSvgEl("polyline", { points: "23 4 23 10 17 10" }),
+        createSvgEl("polyline", { points: "1 20 1 14 7 14" }),
+        createSvgEl("path", { d: "M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" })
+      );
+      regenBtn.append(regenIcon, regenLbl);
+      regenBtn.setAttribute("aria-label", t("regenerateMsg"));
+      regenBtn.title = t("regenerateMsg");
+      regenBtn.addEventListener("click", onRegenerate);
+      actions.append(regenBtn);
+    }
+
+    return actions;
+  }
+
+  function createTruncatedNoticeBar(msgIndex, allowContinue) {
+    const notice = document.createElement("div");
+    notice.className = "account-truncated-banner";
+    const noteSpan = document.createElement("span");
+    noteSpan.textContent = "⚠ " + t("truncatedNotice");
+    notice.append(noteSpan);
+    if (allowContinue) {
+      const contBtn = document.createElement("button");
+      contBtn.type = "button";
+      contBtn.className = "account-continue-btn";
+      contBtn.textContent = "↳ " + t("continueMsg");
+      contBtn.addEventListener("click", () => {
+        if (isSending) return;
+        stopActiveTts();
+        sendChatMessage(t("continuePrompt"), false, null, { appendToAssistantIndex: msgIndex });
+      });
+      notice.append(contBtn);
+    }
+    return notice;
   }
 
   function isViewingActiveSend() {
@@ -2141,82 +2351,15 @@
       }
 
       if (msgIndex !== null && !effectivePending && !busySending && text) {
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "account-user-edit-btn";
-        editBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg> ${t("editMsg")}`;
-        editBtn.setAttribute("aria-label", t("editMsg"));
-        editBtn.title = t("editMsg");
-        editBtn.addEventListener("click", () => {
-          if (isSending) return;
-          editingUserMsgIndex = msgIndex;
-          renderThread();
-        });
-        div.append(editBtn);
+        div.append(createUserEditButton(msgIndex));
       }
 
       return div;
     };
 
     const createAssistantActionBar = (rawContent, msgIndex) => {
-      const actions = document.createElement("div");
-      actions.className = "account-msg-actions";
-
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "account-msg-act-btn account-act-copy";
-      const copyIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      copyIcon.setAttribute("width", "14");
-      copyIcon.setAttribute("height", "14");
-      copyIcon.setAttribute("viewBox", "0 0 24 24");
-      copyIcon.setAttribute("fill", "none");
-      copyIcon.setAttribute("stroke", "currentColor");
-      copyIcon.setAttribute("stroke-width", "2");
-      copyIcon.setAttribute("stroke-linecap", "round");
-      copyIcon.setAttribute("stroke-linejoin", "round");
-      copyIcon.innerHTML = '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>';
-      const copyLbl = document.createElement("span");
-      copyLbl.className = "account-act-lbl";
-      copyLbl.textContent = t("copyMsg");
-      copyBtn.append(copyIcon, copyLbl);
-      copyBtn.setAttribute("aria-label", t("copyMsg"));
-      copyBtn.title = t("copyMsg");
-      copyBtn.addEventListener("click", async () => {
-        const ok = await copyTextToClipboard(rawContent);
-        if (ok) {
-          copyLbl.textContent = t("copiedMsg");
-          copyBtn.classList.add("is-active");
-          setTimeout(() => {
-            copyLbl.textContent = t("copyMsg");
-            copyBtn.classList.remove("is-active");
-          }, 1600);
-        }
-      });
-      actions.append(copyBtn);
-
-      const ttsBtn = document.createElement("button");
-      ttsBtn.type = "button";
-      ttsBtn.className = "account-msg-act-btn account-act-tts";
-      ttsBtn.setAttribute("aria-pressed", "false");
-      const ttsLbl = document.createElement("span");
-      ttsLbl.className = "account-act-lbl";
-      ttsLbl.textContent = t("ttsPlay");
-      const ttsIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      ttsIcon.setAttribute("width", "14");
-      ttsIcon.setAttribute("height", "14");
-      ttsIcon.setAttribute("viewBox", "0 0 24 24");
-      ttsIcon.setAttribute("fill", "none");
-      ttsIcon.setAttribute("stroke", "currentColor");
-      ttsIcon.setAttribute("stroke-width", "2");
-      ttsIcon.setAttribute("stroke-linecap", "round");
-      ttsIcon.setAttribute("stroke-linejoin", "round");
-      ttsIcon.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>';
-      ttsBtn.append(ttsIcon, ttsLbl);
-      ttsBtn.setAttribute("aria-label", t("ttsPlay"));
-      ttsBtn.title = t("ttsPlay");
-      ttsBtn.addEventListener("click", () => toggleTtsSpeak(ttsBtn, rawContent));
-      actions.append(ttsBtn);
-
+      let canRegenerate = false;
+      let onRegenerate = null;
       if (msgIndex === lastAssistantIdx && !effectivePending && !busySending) {
         let prevUserIdx = -1;
         for (let k = msgIndex - 1; k >= 0; k -= 1) {
@@ -2229,37 +2372,17 @@
           const prevUser = savedMessages[prevUserIdx];
           const prevText = typeof prevUser?.content === "string" ? prevUser.content.trim() : "";
           if (prevText) {
-            const regenBtn = document.createElement("button");
-            regenBtn.type = "button";
-            regenBtn.className = "account-msg-act-btn account-act-regen";
-            const regenLbl = document.createElement("span");
-            regenLbl.className = "account-act-lbl";
-            regenLbl.textContent = t("regenerateMsg");
-            const regenIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-            regenIcon.setAttribute("width", "14");
-            regenIcon.setAttribute("height", "14");
-            regenIcon.setAttribute("viewBox", "0 0 24 24");
-            regenIcon.setAttribute("fill", "none");
-            regenIcon.setAttribute("stroke", "currentColor");
-            regenIcon.setAttribute("stroke-width", "2");
-            regenIcon.setAttribute("stroke-linecap", "round");
-            regenIcon.setAttribute("stroke-linejoin", "round");
-            regenIcon.innerHTML = '<polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>';
-            regenBtn.append(regenIcon, regenLbl);
-            regenBtn.setAttribute("aria-label", t("regenerateMsg"));
-            regenBtn.title = t("regenerateMsg");
-            regenBtn.addEventListener("click", () => {
+            canRegenerate = true;
+            onRegenerate = () => {
               if (isSending) return;
               stopActiveTts();
               const prefixMessages = savedMessages.slice(0, prevUserIdx);
               sendChatMessage(prevText, false, null, { baseMessagesOverride: prefixMessages });
-            });
-            actions.append(regenBtn);
+            };
           }
         }
       }
-
-      return actions;
+      return buildAssistantActionBar(rawContent, { canRegenerate, onRegenerate });
     };
 
     const renderAssistantBubble = (
@@ -2279,24 +2402,7 @@
       bodyWrap.append(contentNode);
 
       if (truncated && msgIndex !== null) {
-        const notice = document.createElement("div");
-        notice.className = "account-truncated-banner";
-        const noteSpan = document.createElement("span");
-        noteSpan.textContent = "⚠ " + t("truncatedNotice");
-        notice.append(noteSpan);
-        if (!effectivePending && !busySending) {
-          const contBtn = document.createElement("button");
-          contBtn.type = "button";
-          contBtn.className = "account-continue-btn";
-          contBtn.textContent = "↳ " + t("continueMsg");
-          contBtn.addEventListener("click", () => {
-            if (isSending) return;
-            stopActiveTts();
-            sendChatMessage(t("continuePrompt"), false, null, { appendToAssistantIndex: msgIndex });
-          });
-          notice.append(contBtn);
-        }
-        bodyWrap.append(notice);
+        bodyWrap.append(createTruncatedNoticeBar(msgIndex, !effectivePending && !busySending));
       }
 
       const sourcesBar = renderSourcesBar(sources);
@@ -2387,7 +2493,393 @@
     } else {
       threadSection.scrollTop = threadSection.scrollHeight;
     }
+    syncScrollToBottomButton({ resetNew: !scrollToStart });
   }
+
+  // Floating Scroll-to-Bottom Pill (passive rAF-throttled listener + unread delta badge)
+  let scrollBottomHasNew = false;
+  function syncScrollToBottomButton({ hasNewDelta = false, resetNew = false } = {}) {
+    if (!scrollBottomBtn || !threadSection) return;
+    if (threadSection.hidden || workspace.hidden) {
+      scrollBottomHasNew = false;
+      scrollBottomBtn.hidden = true;
+      scrollBottomBtn.classList.remove("is-visible", "has-new");
+      if (scrollBottomNewLabel) scrollBottomNewLabel.hidden = true;
+      return;
+    }
+    const distanceFromBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight;
+    const farFromBottom = distanceFromBottom > 160;
+    if (!farFromBottom || resetNew) {
+      scrollBottomHasNew = false;
+    } else if (hasNewDelta) {
+      scrollBottomHasNew = true;
+    }
+    scrollBottomBtn.hidden = !farFromBottom;
+    scrollBottomBtn.classList.toggle("is-visible", farFromBottom);
+    scrollBottomBtn.classList.toggle("has-new", farFromBottom && scrollBottomHasNew);
+    if (scrollBottomNewLabel) {
+      scrollBottomNewLabel.hidden = !(farFromBottom && scrollBottomHasNew);
+    }
+  }
+
+  if (threadSection && scrollBottomBtn) {
+    let threadScrollRaf = 0;
+    threadSection.addEventListener(
+      "scroll",
+      () => {
+        if (threadScrollRaf) return;
+        threadScrollRaf = requestAnimationFrame(() => {
+          threadScrollRaf = 0;
+          syncScrollToBottomButton();
+        });
+      },
+      { passive: true }
+    );
+    scrollBottomBtn.addEventListener("click", () => {
+      if (!threadSection) return;
+      scrollBottomHasNew = false;
+      scrollBottomBtn.hidden = true;
+      scrollBottomBtn.classList.remove("is-visible", "has-new");
+      if (scrollBottomNewLabel) scrollBottomNewLabel.hidden = true;
+      threadSection.scrollTo({
+        top: threadSection.scrollHeight,
+        behavior: isReducedMotion() ? "auto" : "smooth"
+      });
+    });
+  }
+
+  function toggleWorkspaceSidebar() {
+    if (narrowScreen.matches) {
+      if (workspace.classList.contains("sidebar-open")) {
+        closeDrawer(true);
+      } else {
+        workspace.classList.remove("sidebar-collapsed");
+        workspace.classList.add("sidebar-open");
+        syncSidebar();
+        requestAnimationFrame(() => sideToggle?.focus({ preventScroll: true }));
+      }
+    } else {
+      const collapsed = workspace.classList.toggle("sidebar-collapsed");
+      syncSidebar();
+      if (collapsed) topToggle?.focus({ preventScroll: true });
+    }
+  }
+
+  // Quick Command & Conversation Palette (Cmd/Ctrl + K)
+  let cmdItems = [];
+  let cmdActiveIndex = 0;
+  let cmdReturnFocusEl = null;
+  let cmdClosedAt = 0;
+
+  function closeCommandPalette({ restoreFocus = true } = {}) {
+    cmdClosedAt = performance.now();
+    if (cmdDialog.open) cmdDialog.close();
+    if (restoreFocus && cmdReturnFocusEl && typeof cmdReturnFocusEl.focus === "function" && document.contains(cmdReturnFocusEl)) {
+      cmdReturnFocusEl.focus({ preventScroll: true });
+    }
+    cmdReturnFocusEl = null;
+  }
+
+  function buildCommandPaletteEntries(rawQuery) {
+    const query = String(rawQuery || "").trim().toLowerCase();
+    const isTask = chatMode === "task";
+    const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+    const mod = isMac ? "⌘" : "Ctrl+";
+
+    const effortNextMap = { low: "medium", medium: "high", high: "low" };
+    const effortLabelMap = {
+      low: `${t("effortLowModel")} · ${t("effortLow")}`,
+      medium: `${t("effortMediumModel")} · ${t("effortMedium")}`,
+      high: `${t("effortHighModel")} · ${t("effortHigh")}`
+    };
+
+    const actions = [
+      {
+        id: "act:new",
+        section: "actions",
+        icon: "＋",
+        title: isTask ? t("newTask") : t("newChat"),
+        badge: `${mod}⇧O`,
+        keywords: "new chat task reset 新對話 新任務 新对话 新建 create",
+        run: () => startNewConversation()
+      },
+      {
+        id: "act:mode",
+        section: "actions",
+        icon: isTask ? "💬" : "⚡",
+        title: isTask ? t("cmdSwitchChat") : t("cmdSwitchTask"),
+        badge: isTask ? t("chatModeName") : "DOG Ultra",
+        keywords: "mode switch chat task 切換 模式 對話 任務 ultra",
+        run: () => switchChatMode(isTask ? "chat" : "task")
+      },
+      {
+        id: "act:websearch",
+        section: "actions",
+        icon: "🌐",
+        title: t("cmdToggleWebSearch"),
+        badge: webSearchEnabled ? t("cmdOn") : t("cmdOff"),
+        keywords: "web search google grounding 聯網 搜尋 联网 搜索",
+        disabled: isSending,
+        run: () => {
+          if (!isSending) setWebSearchEnabled(!webSearchEnabled, { persist: true });
+        }
+      }
+    ];
+
+    if (!isTask) {
+      const nextEff = effortNextMap[thinkingEffort] || "low";
+      actions.push({
+        id: "act:model",
+        section: "actions",
+        icon: "✦",
+        title: t("cmdCycleModel"),
+        badge: `${effortLabelMap[thinkingEffort]} → ${effortLabelMap[nextEff]}`,
+        keywords: "model dog lite pro ultra effort 思考 強度 模型 深度 極速 均衡",
+        disabled: isSending,
+        run: () => {
+          if (!isSending) setThinkingEffort(nextEff);
+        }
+      });
+    }
+
+    actions.push(
+      {
+        id: "act:theme",
+        section: "actions",
+        icon: "◐",
+        title: t("cmdToggleTheme"),
+        badge:
+          themePreference === "dark"
+            ? t("settingsThemeDark")
+            : themePreference === "light"
+              ? t("settingsThemeLight")
+              : t("settingsThemeAuto"),
+        keywords: "theme dark light appearance 主題 深色 淺色 浅色 外觀 テーマ",
+        run: () => {
+          const isCurrentlyDark =
+            themePreference === "dark" ||
+            (themePreference === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+          applyThemePreference(isCurrentlyDark ? "light" : "dark", { persist: true });
+        }
+      },
+      {
+        id: "act:sidebar",
+        section: "actions",
+        icon: "◧",
+        title: t("cmdToggleSidebar"),
+        badge: `${mod}B`,
+        keywords: "sidebar drawer toggle 側欄 侧栏 展開 收合",
+        run: () => toggleWorkspaceSidebar()
+      },
+      {
+        id: "act:settings",
+        section: "actions",
+        icon: "⚙",
+        title: t("settingsTitle"),
+        badge: `${mod},`,
+        keywords: "settings preferences language rtx custom instructions 設定 设置 語言 语言",
+        run: () => openSettingsDialog()
+      }
+    );
+
+    if (activeConversation && Array.isArray(activeConversation.messages) && activeConversation.messages.length > 0) {
+      actions.push({
+        id: "act:export",
+        section: "actions",
+        icon: "↓",
+        title: t("exportConv"),
+        badge: ".md",
+        keywords: "export markdown download 匯出 导出 下載 下载",
+        run: () => exportActiveConversation()
+      });
+    }
+
+    if (currentUser?.role === "admin") {
+      const adminHref = location.pathname.startsWith("/api/app") ? "/api/admin" : "/admin";
+      actions.push({
+        id: "act:admin",
+        section: "actions",
+        icon: "⌘",
+        title: t("cmdOpenAdmin"),
+        badge: "ADMIN",
+        keywords: "admin studio console backend 管理 後台 后台 系統 系統健康",
+        run: () => openAdminOverlay(adminHref)
+      });
+    }
+
+    const matchedActions = actions.filter(item => {
+      if (!query) return true;
+      return `${item.title} ${item.badge || ""} ${item.keywords || ""}`.toLowerCase().includes(query);
+    });
+
+    const convSorted = cachedConversations.slice().sort((a, b) => {
+      const aPin = pinnedConvIds.has(String(a.id)) ? 1 : 0;
+      const bPin = pinnedConvIds.has(String(b.id)) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    });
+
+    const matchedConvs = [];
+    for (const conv of convSorted) {
+      if (matchedConvs.length >= 12) break;
+      const titleStr = String(conv.title || t("historyFallback"));
+      let matched = !query || titleStr.toLowerCase().includes(query);
+      let sub = "";
+      if (!matched) {
+        sub = getSearchMatchSnippet(conv, query);
+        matched = Boolean(sub);
+      }
+      if (!matched) continue;
+      const idStr = String(conv.id);
+      matchedConvs.push({
+        id: `conv:${idStr}`,
+        section: "convs",
+        icon: pinnedConvIds.has(idStr) ? "★" : "◷",
+        title: titleStr,
+        sub,
+        badge: formatDate(conv.updatedAt),
+        run: () => openConversationById(idStr)
+      });
+    }
+
+    return { matchedActions, matchedConvs };
+  }
+
+  function syncCommandPaletteActive() {
+    const btns = qa(".account-cmd-item", cmdList);
+    btns.forEach((btn, idx) => {
+      const active = idx === cmdActiveIndex;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+      if (active) {
+        btn.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function renderCommandPaletteItems() {
+    const { matchedActions, matchedConvs } = buildCommandPaletteEntries(cmdInput.value);
+    cmdItems = [...matchedActions, ...matchedConvs];
+    cmdActiveIndex = 0;
+    cmdList.replaceChildren();
+
+    if (!cmdItems.length) {
+      const empty = document.createElement("div");
+      empty.className = "account-cmd-empty";
+      empty.textContent = t("cmdEmpty");
+      cmdList.append(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    let flatIdx = 0;
+    const appendGroup = (label, list) => {
+      if (!list.length) return;
+      const groupTitle = document.createElement("div");
+      groupTitle.className = "account-cmd-group";
+      groupTitle.textContent = label;
+      frag.append(groupTitle);
+      for (const item of list) {
+        const myIdx = flatIdx++;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "account-cmd-item" + (myIdx === 0 ? " is-active" : "");
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(myIdx === 0));
+        if (item.disabled) btn.disabled = true;
+
+        const iconEl = document.createElement("span");
+        iconEl.className = "account-cmd-item-icon";
+        iconEl.setAttribute("aria-hidden", "true");
+        iconEl.textContent = item.icon || "•";
+
+        const copyEl = document.createElement("span");
+        copyEl.className = "account-cmd-item-copy";
+        const titleEl = document.createElement("span");
+        titleEl.className = "account-cmd-item-title";
+        titleEl.textContent = item.title;
+        copyEl.append(titleEl);
+        if (item.sub) {
+          const subEl = document.createElement("small");
+          subEl.className = "account-cmd-item-sub";
+          subEl.textContent = item.sub;
+          copyEl.append(subEl);
+        }
+
+        btn.append(iconEl, copyEl);
+        if (item.badge) {
+          const badgeEl = document.createElement("span");
+          badgeEl.className = "account-cmd-item-badge";
+          badgeEl.textContent = item.badge;
+          btn.append(badgeEl);
+        }
+
+        btn.addEventListener("mouseenter", () => {
+          cmdActiveIndex = myIdx;
+          syncCommandPaletteActive();
+        });
+        btn.addEventListener("click", () => {
+          if (item.disabled) return;
+          closeCommandPalette({ restoreFocus: false });
+          item.run();
+        });
+        frag.append(btn);
+      }
+    };
+
+    appendGroup(t("cmdSecActions"), matchedActions);
+    appendGroup(t("cmdSecConvs"), matchedConvs);
+    cmdList.append(frag);
+  }
+
+  function openCommandPalette() {
+    if (!currentUser || workspace.hidden || document.documentElement.classList.contains("chatdog-admin-open")) return;
+    if (performance.now() - cmdClosedAt < 220) return;
+    if (cmdDialog.open) {
+      closeCommandPalette();
+      return;
+    }
+    closeComposerPopovers();
+    const activeBefore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cmdReturnFocusEl = activeBefore;
+    if (activeBefore && activeBefore === cmdTriggerBtn) {
+      activeBefore.blur();
+    }
+    cmdInput.value = "";
+    renderCommandPaletteItems();
+    cmdDialog.showModal();
+    cmdInput.focus({ preventScroll: true });
+  }
+
+  cmdInput.addEventListener("input", renderCommandPaletteItems);
+  cmdDialog.addEventListener("keydown", event => {
+    if (!cmdDialog.open || event.isComposing || event.keyCode === 229) return;
+    if (!cmdItems.length) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      cmdActiveIndex = (cmdActiveIndex + 1) % cmdItems.length;
+      syncCommandPaletteActive();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      cmdActiveIndex = (cmdActiveIndex - 1 + cmdItems.length) % cmdItems.length;
+      syncCommandPaletteActive();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      const chosen = cmdItems[cmdActiveIndex];
+      if (chosen && !chosen.disabled) {
+        closeCommandPalette({ restoreFocus: false });
+        chosen.run();
+      }
+    }
+  });
+  cmdDialog.addEventListener("click", event => {
+    if (event.target === cmdDialog) closeCommandPalette();
+  });
+  cmdDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    closeCommandPalette();
+  });
 
   function syncActiveHistorySelection() {
     if (!historyList) return;
@@ -2697,20 +3189,30 @@
     const query = (searchInput?.value || "").trim().toLowerCase();
     historyList.replaceChildren();
 
-    const filtered = cachedConversations
-      .filter(conv => {
-        if (!query) return true;
-        if ((conv.title || "").toLowerCase().includes(query)) return true;
-        return (conv.messages || []).some(m => String(m?.content || "").toLowerCase().includes(query));
-      })
-      .sort((a, b) => {
-        const aPin = pinnedConvIds.has(String(a.id)) ? 1 : 0;
-        const bPin = pinnedConvIds.has(String(b.id)) ? 1 : 0;
-        if (aPin !== bPin) return bPin - aPin;
-        return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
-      });
+    // Single-pass filter + snippet extraction (avoids scanning every conversation twice)
+    const filteredEntries = [];
+    for (const conv of cachedConversations) {
+      if (!query) {
+        filteredEntries.push({ item: conv, snippet: "" });
+        continue;
+      }
+      if ((conv.title || "").toLowerCase().includes(query)) {
+        filteredEntries.push({ item: conv, snippet: "" });
+        continue;
+      }
+      const snippet = getSearchMatchSnippet(conv, query);
+      if (snippet) {
+        filteredEntries.push({ item: conv, snippet });
+      }
+    }
+    filteredEntries.sort((a, b) => {
+      const aPin = pinnedConvIds.has(String(a.item.id)) ? 1 : 0;
+      const bPin = pinnedConvIds.has(String(b.item.id)) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return (Number(b.item.updatedAt) || 0) - (Number(a.item.updatedAt) || 0);
+    });
 
-    if (!filtered.length) {
+    if (!filteredEntries.length) {
       const empty = document.createElement("div");
       empty.className = "account-empty";
       empty.textContent = query
@@ -2723,7 +3225,7 @@
     }
 
     const fragment = document.createDocumentFragment();
-    for (const item of filtered) {
+    for (const { item, snippet } of filteredEntries) {
       const itemId = String(item.id);
       const isDeleting = deletingIds.has(itemId);
       const isBusyConv = Boolean(activeSend && String(activeSend.convId) === itemId);
@@ -2791,7 +3293,6 @@
       label.className = "account-history-title";
       label.textContent = (isPinned ? "★ " : "◷　") + (item.title || t("historyFallback"));
       copyWrap.append(label);
-      const snippet = getSearchMatchSnippet(item, query);
       if (snippet) {
         const snipEl = document.createElement("em");
         snipEl.className = "account-history-snippet";
@@ -2920,6 +3421,7 @@
       promptInput.value = "";
       modeDrafts[chatMode] = "";
       promptInput.style.height = "auto";
+      syncPromptCharCounter();
       if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) promptInput.focus();
     }
     clearPendingAttachments();
@@ -2934,6 +3436,7 @@
     stopActiveTts();
     editingUserMsgIndex = null;
     renamingConvId = null;
+    if (cmdDialog.open) cmdDialog.close();
     closeComposerPopovers();
     if (promptInput) modeDrafts[chatMode] = promptInput.value;
     modeAttachments[chatMode] = pendingAttachments.slice();
@@ -2959,6 +3462,7 @@
     stopActiveTts();
     editingUserMsgIndex = null;
     renamingConvId = null;
+    if (cmdDialog.open) cmdDialog.close();
     closeComposerPopovers();
     setSendingState(false);
     chatMode = "chat";
@@ -3026,6 +3530,12 @@
     // Zero-reload cinema-video SPA transition for Admin Studio
     if (adminLink && adminLink.dataset.transitionReady !== "true") {
       adminLink.dataset.transitionReady = "true";
+      const warmOnIntent = () => {
+        if (shouldPrewarmHeavyMedia()) prewarmRouteTransitionVideo();
+        ensureAdminOverlayMounted(adminLink.href).catch(() => {});
+      };
+      adminLink.addEventListener("pointerenter", warmOnIntent, { passive: true });
+      adminLink.addEventListener("focus", warmOnIntent, { passive: true });
       adminLink.addEventListener("click", (e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();

@@ -432,6 +432,33 @@
     exportBtn.textContent = "↓";
     topRightEl.prepend(exportBtn);
   }
+  let cmdTriggerBtn = q("#account-cmd-btn", workspace);
+  if (topRightEl && !cmdTriggerBtn) {
+    cmdTriggerBtn = document.createElement("button");
+    cmdTriggerBtn.type = "button";
+    cmdTriggerBtn.id = "account-cmd-btn";
+    cmdTriggerBtn.className = "account-cmd-trigger";
+    const cmdIcon = createSvgEl("svg", {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    cmdIcon.append(
+      createSvgEl("circle", { cx: 11, cy: 11, r: 7 }),
+      createSvgEl("line", { x1: 21, y1: 21, x2: 16.65, y2: 16.65 })
+    );
+    const cmdKbd = document.createElement("kbd");
+    cmdKbd.className = "account-cmd-kbd";
+    cmdKbd.textContent = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "") ? "⌘K" : "Ctrl K";
+    cmdTriggerBtn.append(cmdIcon, cmdKbd);
+    topRightEl.prepend(cmdTriggerBtn);
+  }
   const composerLeftEl = q(".account-composer-left", workspace);
   if (composerLeftEl && !webSearchBtn) {
     webSearchBtn = document.createElement("button");
@@ -1137,21 +1164,107 @@
   toastCloseBtn.addEventListener("click", hideToast);
 
 
-  // Char counter for composer
-  if (promptInput) {
-    const counter = document.createElement("span");
-    counter.id = "account-char-counter";
-    counter.className = "account-char-counter";
-    counter.style.cssText = "font-size:11px;color:#888;margin-left:auto;padding:0 8px;pointer-events:none;";
-    counter.textContent = `0 / ${MAX_USER_CHARS}`;
-    const shell = promptInput.closest(".account-composer-shell") || promptInput.parentElement;
-    if (shell) shell.appendChild(counter);
-    const updateCounter = () => {
-      const len = [...promptInput.value].length;
-      counter.textContent = `${len} / ${MAX_USER_CHARS}`;
-      counter.style.color = len > MAX_USER_CHARS * 0.9 ? "#e55" : "#888";
-    };
-    promptInput.addEventListener("input", updateCounter);
-    promptInput.maxLength = MAX_USER_CHARS;
-    updateCounter();
+  // Live character counter cleanly docked in .account-composer-meta
+  let promptCharCounter = null;
+  function syncPromptCharCounter() {
+    if (!promptCharCounter || !promptInput) return;
+    const val = promptInput.value || "";
+    const len = val ? [...val].length : 0;
+    promptCharCounter.textContent = `${len} / ${MAX_USER_CHARS}`;
+    promptCharCounter.classList.toggle("is-warn", len > MAX_USER_CHARS * 0.9);
   }
+  if (promptInput) {
+    promptCharCounter = document.createElement("span");
+    promptCharCounter.id = "account-char-counter";
+    promptCharCounter.className = "account-char-counter";
+    promptCharCounter.setAttribute("aria-hidden", "true");
+    const metaRow = q(".account-composer-meta", workspace);
+    if (metaRow) {
+      metaRow.append(promptCharCounter);
+    } else {
+      const shell = promptInput.closest(".account-composer-shell") || promptInput.parentElement;
+      if (shell) shell.appendChild(promptCharCounter);
+    }
+    promptInput.addEventListener("input", syncPromptCharCounter);
+    promptInput.maxLength = MAX_USER_CHARS;
+    syncPromptCharCounter();
+  }
+
+  // Floating Scroll-to-Bottom Pill anchored cleanly above the composer
+  const mainWorkspaceEl = q(".account-main", workspace);
+  let scrollBottomBtn = q("#account-scroll-bottom-btn", workspace);
+  let scrollBottomNewLabel = null;
+  if (mainWorkspaceEl && !scrollBottomBtn) {
+    scrollBottomBtn = document.createElement("button");
+    scrollBottomBtn.type = "button";
+    scrollBottomBtn.id = "account-scroll-bottom-btn";
+    scrollBottomBtn.className = "account-scroll-bottom-btn";
+    scrollBottomBtn.hidden = true;
+    const downSvg = createSvgEl("svg", {
+      width: 16,
+      height: 16,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2.3,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    downSvg.append(createSvgEl("path", { d: "M12 5v14M6 13l6 6 6-6" }));
+    scrollBottomNewLabel = document.createElement("span");
+    scrollBottomNewLabel.className = "account-scroll-bottom-label";
+    scrollBottomNewLabel.hidden = true;
+    scrollBottomBtn.append(downSvg, scrollBottomNewLabel);
+    mainWorkspaceEl.append(scrollBottomBtn);
+  }
+
+  // Quick Command & Conversation Palette (Cmd/Ctrl + K) — pure DOM, zero innerHTML
+  const cmdDialog = document.createElement("dialog");
+  cmdDialog.id = "account-cmd-dialog";
+  cmdDialog.className = "account-cmd-dialog";
+  cmdDialog.setAttribute("aria-label", "Command palette");
+
+  const cmdCard = document.createElement("div");
+  cmdCard.className = "account-cmd-card";
+
+  const cmdSearchWrap = document.createElement("div");
+  cmdSearchWrap.className = "account-cmd-head";
+  const cmdSearchIcon = createSvgEl("svg", {
+    width: 17,
+    height: 17,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 2,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true"
+  });
+  cmdSearchIcon.append(
+    createSvgEl("circle", { cx: 11, cy: 11, r: 7 }),
+    createSvgEl("line", { x1: 21, y1: 21, x2: 16.65, y2: 16.65 })
+  );
+  const cmdInput = document.createElement("input");
+  cmdInput.id = "account-cmd-input";
+  cmdInput.type = "text";
+  cmdInput.className = "account-cmd-input";
+  cmdInput.autocomplete = "off";
+  cmdInput.spellcheck = false;
+  const cmdEscBadge = document.createElement("kbd");
+  cmdEscBadge.className = "account-cmd-esc";
+  cmdEscBadge.textContent = "ESC";
+  cmdSearchWrap.append(cmdSearchIcon, cmdInput, cmdEscBadge);
+
+  const cmdList = document.createElement("div");
+  cmdList.id = "account-cmd-list";
+  cmdList.className = "account-cmd-list";
+  cmdList.setAttribute("role", "listbox");
+
+  const cmdFooter = document.createElement("div");
+  cmdFooter.id = "account-cmd-footer";
+  cmdFooter.className = "account-cmd-footer";
+
+  cmdCard.append(cmdSearchWrap, cmdList, cmdFooter);
+  cmdDialog.append(cmdCard);
+  document.body.append(cmdDialog);

@@ -121,15 +121,33 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null, initialUser = null } = 
   return html;
 }
 
-async function serveAppClientJs(request, env) {
+async function serveAppClientJs(request, env, url) {
   const isHead = request.method === "HEAD";
+  const isLocalHost = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  const isVersionedApp = url.pathname === "/app.js" && Boolean(url.searchParams.get("v")) && !isLocalHost;
+  const cacheControl = isVersionedApp
+    ? "public, max-age=31536000, immutable"
+    : "public, max-age=0, must-revalidate";
+
   if (typeof EMBEDDED_APP_JS === "string" && EMBEDDED_APP_JS.length > 0) {
+    const etag = `W/"app-${EMBEDDED_APP_JS.length}"`;
+    if (request.headers.get("If-None-Match") === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ...SECURITY_HEADERS,
+          ETag: etag,
+          "Cache-Control": cacheControl
+        }
+      });
+    }
     return new Response(isHead ? null : EMBEDDED_APP_JS, {
       status: 200,
       headers: {
         ...SECURITY_HEADERS,
         "Content-Type": "application/javascript; charset=utf-8",
-        "Cache-Control": "no-store"
+        "Cache-Control": cacheControl,
+        ETag: etag
       }
     });
   }
@@ -141,8 +159,15 @@ async function serveAppClientJs(request, env) {
     if (asset.ok && contentType.includes("javascript")) {
       const headers = new Headers(asset.headers);
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
-      headers.set("Cache-Control", "no-store");
-      headers.delete("ETag");
+      headers.set("Cache-Control", cacheControl);
+      const etag = headers.get("ETag") || (headers.get("Content-Length") ? `W/"app-${headers.get("Content-Length")}"` : "");
+      if (etag) {
+        headers.set("ETag", etag);
+        if (request.headers.get("If-None-Match") === etag) {
+          asset.body?.cancel?.().catch(() => {});
+          return new Response(null, { status: 304, headers });
+        }
+      }
       if (isHead) {
         asset.body?.cancel?.().catch(() => {});
         return new Response(null, { status: 200, headers });
@@ -216,10 +241,14 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
   ]);
   const contentType = asset.headers.get("content-type") || "";
   if (asset.ok && contentType.includes("text/html")) {
+    if (request.method === "HEAD") {
+      asset.body?.cancel?.().catch(() => {});
+      const resp = htmlResponse("", asset.status);
+      return new Response(null, { status: resp.status, headers: resp.headers });
+    }
     const initialUser = sessionUser ? toPublicUser(sessionUser) : null;
     const upgraded = upgradeHtmlDocument(await asset.text(), { baseHref, initialUser });
-    const resp = htmlResponse(upgraded, asset.status);
-    return request.method === "HEAD" ? new Response(null, { status: resp.status, headers: resp.headers }) : resp;
+    return htmlResponse(upgraded, asset.status);
   }
   const out = withSecurityHeaders(asset, { isHtml: contentType.includes("text/html") });
   if (request.method === "HEAD") {
@@ -254,7 +283,8 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
           }
         });
       }
-      const page = renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/");
+      const isFragment = url.searchParams.get("fragment") === "1";
+      const page = renderAdminPage(pathname.startsWith("/api/") ? "/api/app/" : "/", { fragment: isFragment });
       return request.method === "HEAD"
         ? new Response(null, { status: page.status, headers: page.headers })
         : page;
@@ -265,7 +295,7 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
       (pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") &&
       (request.method === "GET" || request.method === "HEAD")
     ) {
-      return serveAppClientJs(request, env);
+      return serveAppClientJs(request, env, url);
     }
     if (pathname === "/manifest.webmanifest" && (request.method === "GET" || request.method === "HEAD")) {
       return servePwaAsset(request, env, "manifest");

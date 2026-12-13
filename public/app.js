@@ -66,6 +66,25 @@ function createChatdogAdminConsole(opts) {
   const userTabs = qAll("[data-user-filter]");
   const reqSection = byId("requests-section");
   const usersSection = byId("users-section");
+  const usersFilteredMeta = byId("users-filtered-meta");
+
+  const healthColo = byId("health-colo");
+  const healthLatency = byId("health-latency");
+  const healthStorage = byId("health-storage");
+  const healthExpired = byId("health-expired");
+  const healthPools = byId("health-pools");
+  const housekeepingBtn = byId("housekeeping-btn");
+
+  const selectAllUsersCb = byId("select-all-users");
+  const bulkActionBar = byId("bulk-action-bar");
+  const bulkCountEl = byId("bulk-count");
+  const bulkRevokeBtn = byId("bulk-revoke-btn");
+  const bulkDisableBtn = byId("bulk-disable-btn");
+  const bulkEnableBtn = byId("bulk-enable-btn");
+  const bulkClearBtn = byId("bulk-clear-btn");
+
+  const auditLogsEl = byId("audit-logs");
+  const auditCountEl = byId("audit-count");
 
   const confirmDialog = byId("admin-confirm-dialog");
   const confirmTag = byId("confirm-tag");
@@ -89,6 +108,7 @@ function createChatdogAdminConsole(opts) {
   const detailStatResets = byId("detail-stat-resets");
   const detailCreated = byId("detail-created");
   const detailLastActive = byId("detail-last-active");
+  const detailStorage = byId("detail-storage");
   const detailHistory = byId("detail-reset-history");
   const detailActions = byId("detail-actions");
   const detailCloseBtn = byId("detail-close-btn");
@@ -115,16 +135,27 @@ function createChatdogAdminConsole(opts) {
   let cachedRequests = [];
   let cachedUsers = [];
   let cachedSummary = null;
+  let cachedAuditLogs = [];
+  let cachedHealth = null;
+  let usersById = new Map();
+  let usersByName = new Map();
+  const selectedUserIds = new Set();
   let reqFilter = "all";
   let userFilter = "all";
   let userSort = "created";
+  let overviewReqSeq = 0;
   let resetReqSeq = 0;
   let usersReqSeq = 0;
   let autoSyncEnabled = false;
   let pendingRefreshes = 0;
   let autoSyncTimerId = 0;
+  let liveTickTimerId = 0;
+  let reqSearchTimerId = 0;
+  let userSearchTimerId = 0;
   let toastTimerId = 0;
+  let toastHideTimerId = 0;
   let activeDetailUserId = "";
+  let lastFocusBeforeDialog = null;
   let pendingConfirmAction = null;
   let pendingConfirmMatch = "";
   let adminRouteFailSafeTimer = 0;
@@ -151,6 +182,9 @@ function createChatdogAdminConsole(opts) {
     }
     vid.muted = true;
     vid.playsInline = true;
+    if (vid.preload === "none") {
+      vid.preload = "auto";
+    }
     if (restart && vid.paused && vid.readyState >= 1) {
       try {
         vid.currentTime = 0;
@@ -244,18 +278,78 @@ function createChatdogAdminConsole(opts) {
 
   function showToast(text, tone) {
     if (!toastEl || !toastText) return;
+    if (toastTimerId) {
+      clearTimeout(toastTimerId);
+      toastTimerId = 0;
+    }
+    if (toastHideTimerId) {
+      clearTimeout(toastHideTimerId);
+      toastHideTimerId = 0;
+    }
     toastText.textContent = text || "";
     if (toastDot) toastDot.setAttribute("data-tone", tone || "info");
     toastEl.setAttribute("data-tone", tone || "info");
     toastEl.hidden = false;
     requestAnimationFrame(() => toastEl.classList.add("is-visible"));
-    if (toastTimerId) clearTimeout(toastTimerId);
     toastTimerId = setTimeout(() => {
+      toastTimerId = 0;
       toastEl.classList.remove("is-visible");
-      setTimeout(() => {
+      toastHideTimerId = setTimeout(() => {
+        toastHideTimerId = 0;
         if (!toastEl.classList.contains("is-visible")) toastEl.hidden = true;
       }, 220);
     }, 3200);
+  }
+
+  function formatBytes(bytes) {
+    const num = Math.max(0, Number(bytes) || 0);
+    if (num < 1024) return num + " B";
+    if (num < 1024 * 1024) return (num / 1024).toFixed(1) + " KB";
+    return (num / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function rebuildUserLookupMaps() {
+    usersById = new Map();
+    usersByName = new Map();
+    for (const u of cachedUsers) {
+      if (u && u.id) usersById.set(u.id, u);
+      if (u && u.username) usersByName.set(String(u.username).toLowerCase(), u);
+    }
+    for (const id of Array.from(selectedUserIds)) {
+      const found = usersById.get(id);
+      if (!found || found.role === "admin") selectedUserIds.delete(id);
+    }
+  }
+
+  function tickLiveTimestamps() {
+    if (!isActive || isDestroyed || document.hidden) return;
+    const relNodes = qAll("[data-rel-ts]");
+    for (const el of relNodes) {
+      const ts = Number(el.getAttribute("data-rel-ts") || 0);
+      if (!ts) continue;
+      const prefix = el.getAttribute("data-rel-prefix") || "";
+      el.textContent = prefix + formatRelative(ts);
+    }
+    const expNodes = qAll("[data-exp-ts]");
+    for (const el of expNodes) {
+      const exp = Number(el.getAttribute("data-exp-ts") || 0);
+      if (!exp) continue;
+      el.textContent = "剩餘 " + formatRemainingShort(exp);
+    }
+  }
+
+  function stopLiveTicker() {
+    if (liveTickTimerId) {
+      clearInterval(liveTickTimerId);
+      liveTickTimerId = 0;
+    }
+  }
+
+  function syncLiveTicker() {
+    stopLiveTicker();
+    if (!isActive || isDestroyed) return;
+    const hasActiveCodes = cachedRequests.some((r) => r.status === "approved" && Number(r.codeExpiresAt || 0) > Date.now());
+    liveTickTimerId = setInterval(tickLiveTimestamps, hasActiveCodes ? 1000 : 30000);
   }
 
   function setStatus(text, tone, actionLinkHref, actionLinkLabel) {
@@ -752,6 +846,7 @@ function createChatdogAdminConsole(opts) {
 
     const userCounts = {
       all: cachedUsers.length,
+      online: cachedUsers.filter((u) => (u.activeSessions || 0) > 0).length,
       member: cachedUsers.filter((u) => u.role !== "admin").length,
       admin: cachedUsers.filter((u) => u.role === "admin").length,
       disabled: cachedUsers.filter((u) => u.status !== "active").length
@@ -848,8 +943,24 @@ function createChatdogAdminConsole(opts) {
     btn.addEventListener("click", () => setUserFilter(btn.getAttribute("data-user-filter") || "all"));
   });
 
-  if (reqSearch) reqSearch.addEventListener("input", () => renderResetRequests());
-  if (userSearch) userSearch.addEventListener("input", () => renderUsers());
+  if (reqSearch) {
+    reqSearch.addEventListener("input", () => {
+      if (reqSearchTimerId) clearTimeout(reqSearchTimerId);
+      reqSearchTimerId = setTimeout(() => {
+        reqSearchTimerId = 0;
+        renderResetRequests();
+      }, 100);
+    });
+  }
+  if (userSearch) {
+    userSearch.addEventListener("input", () => {
+      if (userSearchTimerId) clearTimeout(userSearchTimerId);
+      userSearchTimerId = setTimeout(() => {
+        userSearchTimerId = 0;
+        renderUsers();
+      }, 100);
+    });
+  }
   if (userSortSelect) {
     userSortSelect.addEventListener("change", () => {
       userSort = userSortSelect.value || "created";
@@ -1017,7 +1128,7 @@ function createChatdogAdminConsole(opts) {
 
   // --- Member Detail Inspector Modal ---
   function renderUserDetailModal(userId) {
-    const user = cachedUsers.find((u) => u.id === userId);
+    const user = usersById.get(userId) || cachedUsers.find((u) => u.id === userId);
     if (!user || !detailDialog) return;
     activeDetailUserId = user.id;
     const isAdmin = user.role === "admin";
@@ -1054,6 +1165,9 @@ function createChatdogAdminConsole(opts) {
     if (detailCreated) detailCreated.textContent = formatDate(user.createdAt);
     if (detailLastActive) {
       detailLastActive.textContent = formatRelative(user.lastActiveAt) + " · " + formatDate(user.lastActiveAt);
+    }
+    if (detailStorage) {
+      detailStorage.textContent = formatBytes(user.storageBytes || 0);
     }
 
     if (detailHistory) {
@@ -1127,7 +1241,17 @@ function createChatdogAdminConsole(opts) {
     }
   }
 
+  function restoreDialogFocus() {
+    if (lastFocusBeforeDialog && typeof lastFocusBeforeDialog.focus === "function" && lastFocusBeforeDialog.isConnected) {
+      try {
+        lastFocusBeforeDialog.focus({ preventScroll: true });
+      } catch {}
+    }
+    lastFocusBeforeDialog = null;
+  }
+
   function openUserDetail(userId) {
+    lastFocusBeforeDialog = (rootNode && rootNode.activeElement) || document.activeElement;
     renderUserDetailModal(userId);
     if (detailDialog && !detailDialog.open) detailDialog.showModal();
   }
@@ -1139,6 +1263,10 @@ function createChatdogAdminConsole(opts) {
     });
   }
   if (detailDialog) {
+    detailDialog.addEventListener("close", () => {
+      activeDetailUserId = "";
+      restoreDialogFocus();
+    });
     detailDialog.addEventListener("click", (ev) => {
       if (ev.target === detailDialog) {
         activeDetailUserId = "";
@@ -1158,6 +1286,7 @@ function createChatdogAdminConsole(opts) {
   function getFilteredSortedUsers() {
     const q = (userSearch ? userSearch.value : "").trim().toLowerCase();
     const list = cachedUsers.filter((user) => {
+      if (userFilter === "online" && (user.activeSessions || 0) <= 0) return false;
       if (userFilter === "admin" && user.role !== "admin") return false;
       if (userFilter === "member" && user.role === "admin") return false;
       if (userFilter === "disabled" && user.status === "active") return false;
@@ -1169,6 +1298,8 @@ function createChatdogAdminConsole(opts) {
       copy.sort((a, b) => (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0));
     } else if (userSort === "conversations") {
       copy.sort((a, b) => (Number(b.conversationCount) || 0) - (Number(a.conversationCount) || 0));
+    } else if (userSort === "storage") {
+      copy.sort((a, b) => (Number(b.storageBytes) || 0) - (Number(a.storageBytes) || 0));
     } else if (userSort === "name") {
       copy.sort((a, b) =>
         String(a.username || "").localeCompare(String(b.username || ""), undefined, { sensitivity: "base" })
@@ -1177,6 +1308,192 @@ function createChatdogAdminConsole(opts) {
       copy.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
     }
     return copy;
+  }
+
+  function syncBulkBarUI(visibleMembers) {
+    const count = selectedUserIds.size;
+    if (bulkActionBar) bulkActionBar.hidden = count === 0;
+    if (bulkCountEl) bulkCountEl.textContent = "已選取 " + count + " 位會員";
+    if (selectAllUsersCb) {
+      const selectable = Array.isArray(visibleMembers)
+        ? visibleMembers.filter((u) => u.role !== "admin")
+        : getFilteredSortedUsers().filter((u) => u.role !== "admin");
+      const allSelected = selectable.length > 0 && selectable.every((u) => selectedUserIds.has(u.id));
+      const someSelected = selectable.some((u) => selectedUserIds.has(u.id));
+      selectAllUsersCb.checked = allSelected;
+      selectAllUsersCb.indeterminate = !allSelected && someSelected;
+      selectAllUsersCb.disabled = selectable.length === 0;
+    }
+  }
+
+  function promptBulkAction(action, label, desc, danger) {
+    const ids = Array.from(selectedUserIds);
+    if (!ids.length) return;
+    openConfirmDialog({
+      tag: "BULK OPERATION",
+      title: label + "（共 " + ids.length + " 位會員）？",
+      desc,
+      confirmLabel: "確認" + label,
+      danger: Boolean(danger),
+      onConfirm: async () => {
+        try {
+          const res = await api("/api/admin/users/bulk", {
+            method: "POST",
+            body: JSON.stringify({ userIds: ids, action })
+          });
+          selectedUserIds.clear();
+          const msg =
+            "已完成" + label + "（影響 " + Number(res.affectedUsers || 0) + " 位會員" +
+            (res.revokedSessions ? "，清除 " + res.revokedSessions + " 個階段" : "") + "）。";
+          setStatus(msg, "ok");
+          showToast(msg, "ok");
+          await loadAll({ silent: true });
+        } catch (error) {
+          handleApiError(error);
+        }
+      }
+    });
+  }
+
+  if (selectAllUsersCb) {
+    selectAllUsersCb.addEventListener("change", () => {
+      const selectable = getFilteredSortedUsers().filter((u) => u.role !== "admin");
+      if (selectAllUsersCb.checked) {
+        for (const u of selectable) selectedUserIds.add(u.id);
+      } else {
+        for (const u of selectable) selectedUserIds.delete(u.id);
+      }
+      renderUsers();
+    });
+  }
+  if (bulkRevokeBtn) {
+    bulkRevokeBtn.addEventListener("click", () =>
+      promptBulkAction("revoke-sessions", "批次強制登出", "即時清除已選取會員的全部雲端登入裝置，保留帳戶及對話紀錄。", false)
+    );
+  }
+  if (bulkDisableBtn) {
+    bulkDisableBtn.addEventListener("click", () =>
+      promptBulkAction("disable", "批次停用帳戶", "停用已選取會員帳戶、強制登出全部裝置，並作廢任何未使用重設碼。", true)
+    );
+  }
+  if (bulkEnableBtn) {
+    bulkEnableBtn.addEventListener("click", () =>
+      promptBulkAction("enable", "批次啟用帳戶", "重新啟用已選取會員帳戶，對方可立即重新登入 ChatDOG。", false)
+    );
+  }
+  if (bulkClearBtn) {
+    bulkClearBtn.addEventListener("click", () => {
+      selectedUserIds.clear();
+      renderUsers();
+    });
+  }
+
+  // --- System Health & Housekeeping + Audit Log Renderers ---
+  function renderHealth() {
+    if (!cachedHealth) return;
+    if (healthColo) healthColo.textContent = String(cachedHealth.colo || "LOCAL");
+    if (healthLatency) healthLatency.textContent = Number(cachedHealth.d1LatencyMs || 0) + " ms";
+    if (healthStorage) healthStorage.textContent = formatBytes(cachedHealth.totalStorageBytes || 0);
+    if (healthExpired) healthExpired.textContent = String(Number(cachedHealth.expiredSessions || 0)) + " 個";
+    if (healthPools && Array.isArray(cachedHealth.modelPools)) {
+      const frag = document.createDocumentFragment();
+      for (const pool of cachedHealth.modelPools) {
+        const pill = document.createElement("span");
+        pill.className = "pool-pill";
+        pill.setAttribute("data-state", pool.status || "healthy");
+        const dot = document.createElement("span");
+        dot.className = "pool-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const txt = document.createElement("span");
+        const suffix = pool.status === "healthy" ? "正常" : "冷卻 " + (pool.retryAfterSec || 0) + "s";
+        txt.textContent = String(pool.label || pool.tier) + " · " + suffix;
+        pill.append(dot, txt);
+        frag.append(pill);
+      }
+      healthPools.replaceChildren(frag);
+    }
+  }
+
+  if (housekeepingBtn) {
+    housekeepingBtn.addEventListener("click", async () => {
+      housekeepingBtn.disabled = true;
+      try {
+        const res = await api("/api/admin/housekeeping", { method: "POST", body: "{}" });
+        const msg =
+          "清理完成：移除 " +
+          Number(res.prunedSessions || 0) +
+          " 個過期階段、" +
+          Number(res.prunedResetRecords || 0) +
+          " 筆舊重設紀錄。";
+        setStatus(msg, "ok");
+        showToast("D1 資料庫清理完成", "ok");
+        await loadAll({ silent: true });
+      } catch (error) {
+        handleApiError(error);
+      } finally {
+        housekeepingBtn.disabled = false;
+      }
+    });
+  }
+
+  const AUDIT_ACTION_META = {
+    approve_reset: { label: "批核重設", cls: "badge badge-approved" },
+    reissue_reset_code: { label: "重發重設碼", cls: "badge badge-approved" },
+    issue_direct_code: { label: "直接發碼", cls: "badge badge-approved" },
+    reject_reset: { label: "拒絕申請", cls: "badge badge-danger" },
+    revoke_reset_code: { label: "撤銷重設碼", cls: "badge badge-danger" },
+    disable_user: { label: "停用帳戶", cls: "badge badge-danger" },
+    enable_user: { label: "啟用帳戶", cls: "badge badge-done" },
+    revoke_sessions: { label: "強制登出", cls: "badge badge-pending" },
+    delete_user: { label: "刪除帳戶", cls: "badge badge-danger" },
+    bulk_revoke_sessions: { label: "批次登出", cls: "badge badge-pending" },
+    bulk_disable_users: { label: "批次停用", cls: "badge badge-danger" },
+    bulk_enable_users: { label: "批次啟用", cls: "badge badge-done" },
+    housekeeping: { label: "資料庫清理", cls: "badge badge-lime" }
+  };
+
+  function renderAuditLogs() {
+    if (!auditLogsEl) return;
+    if (auditCountEl) {
+      auditCountEl.textContent = cachedAuditLogs.length + " 筆紀錄";
+    }
+    if (!cachedAuditLogs.length) {
+      const empty = document.createElement("div");
+      empty.className = "detail-empty";
+      empty.textContent = "目前暫未有管理員操作日誌；執行任何核碼、狀態調整或清理後會即時記錄。";
+      auditLogsEl.replaceChildren(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const log of cachedAuditLogs) {
+      const row = document.createElement("div");
+      row.className = "audit-row";
+      const meta = AUDIT_ACTION_META[log.action] || { label: log.action, cls: "badge badge-muted" };
+      const badge = document.createElement("span");
+      badge.className = meta.cls;
+      badge.textContent = meta.label;
+
+      const main = document.createElement("div");
+      main.className = "audit-main";
+      const headline = document.createElement("div");
+      headline.className = "audit-headline";
+      headline.textContent =
+        String(log.actorUsername || "admin") + (log.targetUsername ? " → " + log.targetUsername : "");
+      const detail = document.createElement("div");
+      detail.className = "audit-detail";
+      detail.textContent = log.detail || "—";
+      main.append(headline, detail);
+
+      const timeEl = document.createElement("div");
+      timeEl.className = "audit-time";
+      timeEl.setAttribute("data-rel-ts", String(log.createdAt || 0));
+      timeEl.textContent = formatRelative(log.createdAt);
+      timeEl.title = formatDate(log.createdAt);
+
+      row.append(badge, main, timeEl);
+      frag.append(row);
+    }
+    auditLogsEl.replaceChildren(frag);
   }
 
   function sanitizeCsvCell(val) {
@@ -1270,7 +1587,8 @@ function createChatdogAdminConsole(opts) {
       const tr = document.createElement("tr");
       tr.className = item.status === "pending" ? "row-highlight" : "";
 
-      const matchedUser = cachedUsers.find((u) => u.id === item.userId || u.username === item.username);
+      const matchedUser =
+        usersById.get(item.userId) || usersByName.get(String(item.username || "").toLowerCase()) || null;
       const nameTd = createAvatarCell(
         item.username,
         false,
@@ -1299,6 +1617,7 @@ function createChatdogAdminConsole(opts) {
       timeTd.className = "mono-cell";
       const rel = document.createElement("div");
       rel.className = "primary-time";
+      rel.setAttribute("data-rel-ts", String(item.createdAt || 0));
       rel.textContent = formatRelative(item.createdAt);
       rel.title = formatDate(item.createdAt);
       const exact = document.createElement("div");
@@ -1308,6 +1627,7 @@ function createChatdogAdminConsole(opts) {
       if (item.status === "approved" && item.codeExpiresAt) {
         const sub = document.createElement("div");
         sub.className = "sub-time";
+        sub.setAttribute("data-exp-ts", String(item.codeExpiresAt));
         sub.textContent = "剩餘 " + formatRemainingShort(item.codeExpiresAt);
         timeTd.append(sub);
       } else if (item.status === "completed" && item.usedAt) {
@@ -1409,10 +1729,18 @@ function createChatdogAdminConsole(opts) {
     const fragment = document.createDocumentFragment();
     const filtered = getFilteredSortedUsers();
 
+    if (usersFilteredMeta) {
+      usersFilteredMeta.textContent =
+        filtered.length !== cachedUsers.length
+          ? "顯示 " + filtered.length + " / " + cachedUsers.length + " 戶"
+          : "";
+    }
+    syncBulkBarUI(filtered);
+
     if (!filtered.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 5;
+      td.colSpan = 6;
       td.className = "empty-cell";
       td.textContent = cachedUsers.length ? "目前無符合篩選或搜尋條件的帳戶。" : "目前未有帳戶。";
       tr.append(td);
@@ -1424,6 +1752,23 @@ function createChatdogAdminConsole(opts) {
       const tr = document.createElement("tr");
       const isAdmin = user.role === "admin";
       const isOnline = (user.activeSessions || 0) > 0;
+
+      const checkTd = document.createElement("td");
+      checkTd.className = "col-check";
+      if (!isAdmin) {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "user-select-cb";
+        cb.checked = selectedUserIds.has(user.id);
+        cb.setAttribute("aria-label", "選取會員 " + user.username);
+        cb.addEventListener("change", () => {
+          if (cb.checked) selectedUserIds.add(user.id);
+          else selectedUserIds.delete(user.id);
+          syncBulkBarUI(filtered);
+        });
+        checkTd.append(cb);
+      }
+
       const nameTd = createAvatarCell(user.username, isAdmin, isOnline, () => openUserDetail(user.id));
 
       const roleStatusTd = document.createElement("td");
@@ -1442,7 +1787,9 @@ function createChatdogAdminConsole(opts) {
       activityTd.className = "activity-cell";
       const convLine = document.createElement("div");
       convLine.className = "activity-main";
-      convLine.textContent = (user.chatCount || 0) + " 對話 · " + (user.taskCount || 0) + " 任務";
+      convLine.textContent =
+        (user.chatCount || 0) + " 對話 · " + (user.taskCount || 0) + " 任務" +
+        (user.storageBytes ? " · " + formatBytes(user.storageBytes) : "");
       const sessLine = document.createElement("div");
       sessLine.className = isOnline ? "activity-online" : "sub-muted";
       sessLine.textContent = isOnline ? user.activeSessions + " 裝置在線" : "目前離線";
@@ -1452,6 +1799,8 @@ function createChatdogAdminConsole(opts) {
       timeTd.className = "mono-cell";
       const lastAct = document.createElement("div");
       lastAct.className = "primary-time";
+      lastAct.setAttribute("data-rel-ts", String(user.lastActiveAt || 0));
+      lastAct.setAttribute("data-rel-prefix", "活躍：");
       lastAct.textContent = "活躍：" + formatRelative(user.lastActiveAt);
       lastAct.title = "最後活躍：" + formatDate(user.lastActiveAt);
       const createdSub = document.createElement("div");
@@ -1489,7 +1838,7 @@ function createChatdogAdminConsole(opts) {
       }
 
       actionTd.append(btnGroup);
-      tr.append(nameTd, roleStatusTd, activityTd, timeTd, actionTd);
+      tr.append(checkTd, nameTd, roleStatusTd, activityTd, timeTd, actionTd);
       fragment.append(tr);
     }
     userRows.replaceChildren(fragment);
@@ -1530,20 +1879,42 @@ function createChatdogAdminConsole(opts) {
   async function loadAll(loadOpts) {
     if (isDestroyed) return false;
     const silent = Boolean(loadOpts && loadOpts.silent);
+    const seq = ++overviewReqSeq;
     pendingRefreshes++;
     if (!silent && refreshBtn) refreshBtn.disabled = true;
     try {
-      const [requests, users] = await Promise.allSettled([loadResetRequests(true), loadUsers()]);
-      if (isDestroyed) return false;
-      if (requests.value || users.value) {
-        updateKpis();
-        if (users.value) renderUsers();
-        renderResetRequests();
-        updateSyncTime();
-        hasCompletedInitialLoad = true;
+      let loadedUnified = false;
+      try {
+        const data = await api("/api/admin/overview");
+        if (seq !== overviewReqSeq || isDestroyed) return false;
+        cachedUsers = data.users || [];
+        cachedSummary = data.summary || null;
+        cachedRequests = data.requests || [];
+        cachedAuditLogs = data.auditLogs || [];
+        cachedHealth = data.health || null;
+        rebuildUserLookupMaps();
+        loadedUnified = true;
+      } catch (ovErr) {
+        if (!ovErr || ovErr.status !== 404) throw ovErr;
       }
-      if (requests.status === "rejected") throw requests.reason;
-      if (users.status === "rejected") throw users.reason;
+
+      if (!loadedUnified) {
+        const [requests, users] = await Promise.allSettled([loadResetRequests(true), loadUsers()]);
+        if (isDestroyed) return false;
+        if (users.value) rebuildUserLookupMaps();
+        if (requests.status === "rejected") throw requests.reason;
+        if (users.status === "rejected") throw users.reason;
+      }
+
+      updateKpis();
+      renderHealth();
+      renderUsers();
+      renderResetRequests();
+      renderAuditLogs();
+      updateSyncTime();
+      syncLiveTicker();
+      hasCompletedInitialLoad = true;
+
       if (activeDetailUserId && detailDialog && detailDialog.open) {
         renderUserDetailModal(activeDetailUserId);
       }
@@ -1654,8 +2025,10 @@ function createChatdogAdminConsole(opts) {
         if (logoutBtn) logoutBtn.disabled = false;
         syncRgbAnimationVisibility();
         if (autoSyncEnabled) startAutoSyncTimer();
+        syncLiveTicker();
       } else {
         stopAutoSyncTimer();
+        stopLiveTicker();
         closeConfirmDialog();
         if (detailDialog && detailDialog.open) {
           detailDialog.close();
@@ -1668,10 +2041,23 @@ function createChatdogAdminConsole(opts) {
       isDestroyed = true;
       isActive = false;
       stopAutoSyncTimer();
+      stopLiveTicker();
       stopCodeTimer();
+      if (reqSearchTimerId) {
+        clearTimeout(reqSearchTimerId);
+        reqSearchTimerId = 0;
+      }
+      if (userSearchTimerId) {
+        clearTimeout(userSearchTimerId);
+        userSearchTimerId = 0;
+      }
       if (toastTimerId) {
         clearTimeout(toastTimerId);
         toastTimerId = 0;
+      }
+      if (toastHideTimerId) {
+        clearTimeout(toastHideTimerId);
+        toastHideTimerId = 0;
       }
       if (adminRouteFailSafeTimer) {
         clearTimeout(adminRouteFailSafeTimer);
@@ -1733,7 +2119,7 @@ function createChatdogAdminConsole(opts) {
   const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
   // Ensure v2 styles exist even if running inside legacy static HTML via Quick Edit
-  const CHATDOG_V2_UI_CSS = "#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}\n  #chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}\n  @media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}\n  .account-sidebar-bottom{min-width:0;max-width:100%;overflow:hidden;padding:10px 0 0}\n  .account-profile{min-width:0;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;column-gap:10px;row-gap:8px;padding:6px 0}\n  .account-sidebar-bottom>p{margin:6px 2px 0}\n  .account-profile-copy{min-width:0;display:grid;gap:2px}\n  .account-profile-copy b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;line-height:1.25}\n  .account-profile-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}\n  .account-profile-actions{grid-column:1 / -1;margin-left:0;display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;flex:none}\n  .account-profile-actions .account-signout{margin-left:0;width:100%;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,.18);background:rgba(255,255,255,.04);color:#cbd5e1;font:500 12px/1.2 var(--sans);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s ease,border-color .15s ease,color .15s ease}\n  .account-profile-actions .account-signout:hover{background:rgba(129,140,248,.16);border-color:rgba(129,140,248,.38);color:#f8fafc}\n  @media(prefers-color-scheme:light){.account-profile-actions .account-signout{background:#ffffff;border-color:#d2dcd0;color:#2c3a2e}.account-profile-actions .account-signout:hover{background:#e4ece2;border-color:#9bb098;color:#18241a}}\n  .account-admin-link{display:block;margin:0 0 10px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}\n  .account-admin-link:hover{background:#1b1e25}\n  @media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}\n  .account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}\n  .account-main{grid-template-columns:minmax(0,1fr);z-index:1}\n  .account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}\n  .account-history-row{position:relative;display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto;overflow:hidden}\n  .account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;padding:7px 8px;gap:6px;touch-action:manipulation}\n  .account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}\n  .account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}\n  .account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}\n  @media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}\n  .account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}\n  .account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}\n  @keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}\n  .account-composer-position{position:relative;left:auto;right:auto;bottom:auto;z-index:12;width:min(680px,calc(100% - 24px))}\n  .account-composer-shell{position:relative;padding:5px;border-radius:26px;background:#0e0f13;border:1px solid rgba(255,255,255,.08);box-shadow:0 16px 42px rgba(0,0,0,.52);transition:border-color .18s ease,box-shadow .18s ease}\n  .account-composer-shell:focus-within{border-color:rgba(255,255,255,.16);box-shadow:0 18px 46px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.05)}\n  .account-composer-shell.is-dragover{border-color:rgba(147,197,253,.7);box-shadow:0 0 0 2px rgba(96,165,250,.28),0 18px 46px rgba(0,0,0,.6)}\n  .account-composer{position:relative;border-radius:21px;background:#1a1b1f;border:1px solid rgba(255,255,255,.11);padding:13px 14px 10px;box-shadow:none;display:grid;gap:8px;transition:border-color .18s ease,background-color .18s ease}\n  .account-composer:focus-within{border-color:rgba(255,255,255,.2);box-shadow:none}\n  .account-composer .account-composer-context{display:none}\n  .account-composer textarea{min-height:28px;max-height:150px;padding:2px 4px;font:400 16px/1.5 var(--sans);color:#eef0f4;background:transparent;border:0;resize:none}\n  .account-composer textarea::placeholder{color:#8f949e;opacity:1}\n  .account-drop-hint{position:absolute;inset:0;z-index:8;border-radius:20px;background:rgba(22,25,34,.92);border:1.5px dashed rgba(147,197,253,.75);display:grid;place-items:center;font:600 14px var(--sans);color:#dbeafe;pointer-events:none;backdrop-filter:blur(4px)}\n  .account-drop-hint[hidden]{display:none}\n  .account-attachments{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:thin}\n  .account-attachments[hidden]{display:none}\n  .account-att-chip{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;max-width:210px;padding:6px 28px 6px 8px;border-radius:12px;background:#24262d;border:1px solid rgba(255,255,255,.1);color:#e5e7eb;font:500 12px/1.25 var(--sans)}\n  .account-att-chip--image{padding:0;width:58px;height:58px;overflow:hidden;border-radius:12px;background:#141519}\n  .account-att-chip--image img{width:100%;height:100%;object-fit:cover;display:block}\n  .account-att-badge{flex:none;padding:3px 6px;border-radius:6px;background:rgba(129,140,248,.18);color:#c7d2fe;font:700 10px/1 var(--mono);text-transform:uppercase}\n  .account-att-info{min-width:0;display:grid;gap:2px}\n  .account-att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#f3f4f6}\n  .account-att-size{font:10px var(--mono);color:#9ca3af}\n  .account-att-remove{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(10,11,15,.78);color:#f3f4f6;font-size:13px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .15s ease,transform .12s ease}\n  .account-att-remove:hover{background:#ef4444;color:#fff;transform:scale(1.06)}\n  .account-voice-banner{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;background:rgba(239,68,68,.12);border:1px solid rgba(248,113,113,.32);color:#fecaca;font:500 12px/1.3 var(--sans)}\n  .account-voice-banner[hidden]{display:none}\n  .account-voice-banner.is-transcribing{background:rgba(129,140,248,.14);border-color:rgba(165,180,252,.36);color:#e0e7ff}\n  .account-voice-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;flex:none;animation:chatdog-voice-pulse 1.1s ease-in-out infinite}\n  .account-voice-banner.is-transcribing .account-voice-dot{background:#818cf8}\n  @keyframes chatdog-voice-pulse{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1.25);opacity:1}}\n  .account-voice-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-voice-timer{font:600 11px var(--mono);color:#fca5a5;flex:none}\n  .account-voice-cancel{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:3px 9px;font:600 11px var(--sans);cursor:pointer;flex:none}\n  .account-voice-cancel:hover{background:rgba(255,255,255,.15)}\n  .account-composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;min-width:0}\n  .account-composer-left,.account-composer-right{display:flex;align-items:center;gap:6px;min-width:0}\n  .account-composer-left{flex:1 1 auto}\n  .account-composer-right{flex:none}\n  .account-pop-wrap{position:static;flex:none}\n  .account-effort-wrap{min-width:0;flex:0 1 auto}\n  .account-tool-btn{width:34px;height:34px;border-radius:50%;border:0;background:transparent;color:#9da2ac;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .16s ease,color .16s ease,transform .12s ease}\n  .account-tool-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#f3f4f6}\n  .account-tool-btn:active:not(:disabled){transform:scale(.94)}\n  .account-tool-btn:disabled{opacity:.4;cursor:not-allowed}\n  .account-voice-btn[aria-pressed=\"true\"]{color:#fca5a5;background:rgba(239,68,68,.2);box-shadow:0 0 0 2px rgba(239,68,68,.28)}\n  .account-effort-trigger{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 10px 0 8px;border-radius:999px;border:0;background:transparent;color:#c8ccd4;font:500 14px/1 var(--sans);cursor:pointer;transition:background .16s ease,color .16s ease}\n  .account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:rgba(255,255,255,.08);color:#f5f6f8}\n  .account-effort-trigger:disabled{opacity:.45;cursor:not-allowed}\n  .account-sparkle-icon{width:20px;height:20px;border-radius:50%;object-fit:cover;object-position:50% 36%;border:1.5px solid rgba(217,241,108,.75);box-shadow:0 0 0 1px rgba(0,0,0,.35);display:block;flex:none}\n  .account-chevron-icon{flex:none}\n  .account-effort-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}\n  .account-chevron-icon{opacity:.75;transition:transform .18s ease}\n  .account-effort-trigger[aria-expanded=\"true\"] .account-chevron-icon{transform:rotate(180deg)}\n  .account-popover{position:absolute;left:0;bottom:calc(100% + 12px);z-index:30;min-width:248px;padding:6px;border-radius:16px;background:#1f2128;border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 46px rgba(0,0,0,.62);display:grid;gap:3px;transform-origin:bottom left;animation:chatdog-pop-in .16s cubic-bezier(.22,1,.36,1)}\n  .account-effort-menu{left:48px}\n  .account-popover[hidden]{display:none}\n  @keyframes chatdog-pop-in{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}\n  .account-pop-head{padding:6px 10px 4px;font:600 11px var(--mono);letter-spacing:.04em;color:#8e95a3}\n  .account-pop-foot{padding:6px 10px 4px;margin-top:2px;border-top:1px solid rgba(255,255,255,.08);font:500 11px var(--sans);color:#8a919f}\n  .account-pop-item,.account-effort-btn{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:11px;background:transparent;color:#e5e7eb;text-align:left;cursor:pointer;font:500 13px/1.3 var(--sans);transition:background .14s ease,color .14s ease}\n  .account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#fff}\n  .account-pop-item:disabled,.account-effort-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-pop-icon{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);display:grid;place-items:center;color:#d1d5db;flex:none}\n  .account-pop-copy,.account-effort-copy{min-width:0;flex:1;display:grid;gap:2px}\n  .account-pop-copy b,.account-effort-name{font:600 13px/1.2 var(--sans);color:#f3f4f6}\n  .account-pop-copy small,.account-effort-sub{font:400 11px/1.3 var(--sans);color:#9ca3af}\n  .account-effort-dot{width:8px;height:8px;border-radius:50%;flex:none}\n  .account-effort-btn[data-effort=\"low\"] .account-effort-dot{background:#d9f16c}\n  .account-effort-btn[data-effort=\"medium\"] .account-effort-dot{background:#c084fc}\n  .account-effort-btn[data-effort=\"high\"] .account-effort-dot{background:#fb923c}\n  .account-effort-check{opacity:0;font-weight:700;color:#e4f88a;margin-left:auto;flex:none}\n  .account-effort-btn[aria-checked=\"true\"]{background:rgba(255,255,255,.09)}\n  .account-effort-btn[aria-checked=\"true\"] .account-effort-check{opacity:1}\n  .account-ai-voice-btn{width:36px;height:36px;border-radius:50%;border:0;background:#ffffff;color:#111317;display:grid;place-items:center;cursor:pointer;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .14s ease,background .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-ai-voice-btn:hover:not(:disabled){transform:scale(1.04);background:#f3f4f6}\n  .account-ai-voice-btn:active:not(:disabled){transform:scale(.94)}\n  .account-ai-voice-btn:disabled{opacity:.48;cursor:not-allowed;transform:none}\n  .account-ai-voice-btn[aria-pressed=\"true\"]{background:#ef4444;color:#ffffff;box-shadow:0 0 0 4px rgba(239,68,68,.28)}\n  .account-ai-voice-btn.is-transcribing{background:#818cf8;color:#ffffff}\n  .account-composer-bottom .account-send{width:36px;height:36px;border-radius:50%;border:0;background:#2a2c32;color:#a0a5b1;display:grid;place-items:center;cursor:pointer;flex:none;padding:0;transition:background .16s ease,color .16s ease,transform .14s ease,box-shadow .16s ease}\n  .account-composer-bottom .account-send.is-ready{background:#eef0f4;color:#111317;box-shadow:0 4px 14px rgba(0,0,0,.3)}\n  .account-composer-bottom .account-send.is-ready:hover{background:#ffffff;transform:scale(1.04)}\n  .account-composer-bottom .account-send.is-stopping{background:#2b2c31;color:#ef5350;opacity:1;cursor:pointer}\n  .account-composer-bottom .account-send.is-stopping:hover{background:#373840}\n  .account-stop-square{display:none;width:12px;height:12px;border-radius:3px;background:#ef5350}\n  .account-composer-bottom .account-send.is-stopping .account-send-arrow{display:none}\n  .account-composer-bottom .account-send.is-stopping .account-stop-square{display:block}\n  .account-composer-meta{display:flex;align-items:center;justify-content:center;padding:5px 8px 0;min-height:18px}\n  .account-composer-meta #account-chat-status{font:500 11px/1.3 var(--sans);color:#7c8391;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}\n  .account-user-message{display:flex;flex-direction:column;gap:8px}\n  .account-msg-attachments{display:flex;flex-wrap:wrap;gap:8px}\n  .account-msg-photo{max-width:220px;max-height:170px;border-radius:12px;object-fit:cover;border:1px solid rgba(255,255,255,.12);display:block}\n  .account-msg-file-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font:500 12px/1.2 var(--sans);color:inherit;max-width:100%}\n  .account-msg-file-pill span:not(.account-att-badge){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}\n  .account-msg-text{white-space:pre-wrap;overflow-wrap:anywhere}\n  @media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:220px;max-width:calc(100vw - 32px);left:0}.account-effort-menu{left:0}}\n  @media(prefers-color-scheme:light){.account-sparkle-icon{border-color:#98b448;box-shadow:0 1px 3px rgba(0,0,0,.14)}.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#5e782c}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#626e62}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#2563eb}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#5b675b}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#4d5b4e}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#5c685d;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#5c685d}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#5c685d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#5b675b}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-banner.is-transcribing{background:#eef2ff;border-color:#c7d2fe;color:#312e81}.account-voice-timer{color:#b91c1c}.account-voice-cancel{border-color:rgba(0,0,0,.18);background:rgba(0,0,0,.04)}.account-voice-cancel:hover{background:rgba(0,0,0,.08)}}\n  .account-message{font-size:12px;line-height:1.45}\n  .account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}\n  .account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#5b675b;line-height:1.5}\n  @media(pointer:coarse),(max-width:720px){\n    .composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input,#chatdog-language-control select{font-size:16px!important}\n  }\n  .account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}\n  @media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}\n  #account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}\n  #account-security-dialog::backdrop{background:#0008}\n  #account-security-dialog h2{margin:0 0 14px;font-size:20px}\n  #account-security-form{display:grid;gap:12px}\n  #account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}\n  #account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}\n  #account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}\n  #account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}\n  #account-security-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  #account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}\n  #account-reset-dialog{color-scheme:light dark;width:min(92vw,460px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0006}\n  #account-reset-dialog::backdrop{background:#0008}\n  #account-reset-dialog h2{margin:0 0 8px;font-size:20px}\n  .account-reset-desc{margin:0 0 14px;font-size:13px;opacity:.78;line-height:1.55}\n  .account-reset-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 16px;border-radius:10px;background:color-mix(in srgb,CanvasText 8%,transparent)}\n  .account-reset-tab{border:0;border-radius:8px;padding:9px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;opacity:.75}\n  .account-reset-tab[aria-selected=\"true\"]{background:Canvas;opacity:1;box-shadow:0 1px 4px #0002}\n  .account-reset-form{display:grid;gap:12px}\n  .account-reset-form label{display:grid;gap:6px;font:inherit;font-size:13px;font-weight:600}\n  .account-reset-form input,.account-reset-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit;font-weight:400}\n  .account-reset-form textarea{min-height:70px;resize:vertical}\n  .account-reset-code-input{font-family:var(--mono),monospace!important;letter-spacing:.08em;text-transform:uppercase}\n  .account-reset-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}\n  .account-reset-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}\n  .account-reset-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  .account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}\n  #account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}\n  #account-delete-dialog{color-scheme:light dark;padding:0;border:0;background:transparent;color:#f3f4f4;width:min(92vw,430px);max-width:92vw;overflow:visible;opacity:0;transform:translateY(10px) scale(.96);transition:opacity .22s cubic-bezier(.22,1,.36,1),transform .24s cubic-bezier(.22,1,.36,1)}\n  #account-delete-dialog[open].is-open{opacity:1;transform:translateY(0) scale(1)}\n  #account-delete-dialog::backdrop{background:rgba(4,6,12,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);opacity:0;transition:opacity .22s ease}\n  #account-delete-dialog[open].is-open::backdrop{opacity:1}\n  .account-delete-card{position:relative;overflow:hidden;padding:24px;border-radius:22px;background:linear-gradient(165deg,#151925 0%,#0d1018 100%);border:1px solid rgba(248,113,113,.26);box-shadow:0 28px 80px rgba(0,0,0,.68),0 0 0 1px rgba(255,255,255,.05) inset;color:#f3f4f4}\n  .account-delete-card::before{content:\"\";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,rgba(248,113,113,.75),rgba(239,68,68,.9),transparent)}\n  .account-delete-head{display:flex;align-items:flex-start;gap:14px}\n  .account-delete-icon{width:44px;height:44px;border-radius:14px;flex:none;display:grid;place-items:center;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.3);color:#fca5a5}\n  .account-delete-titles{min-width:0;flex:1;padding-right:28px}\n  .account-delete-tag{font:600 10px var(--mono);letter-spacing:.1em;color:#fca5a5;text-transform:uppercase;margin:0 0 4px}\n  #account-delete-title{margin:0;font:700 19px/1.25 var(--display);letter-spacing:-.03em;color:#f7f8fa}\n  .account-delete-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#9ca3af;font-size:18px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}\n  .account-delete-close:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}\n  .account-delete-close:disabled{opacity:.45;cursor:not-allowed}\n  .account-delete-preview{margin:18px 0 14px;padding:14px 15px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);display:grid;gap:7px}\n  .account-delete-preview-top{display:flex;align-items:center;gap:8px}\n  .account-delete-mode-pill{font:600 11px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid transparent}\n  .account-delete-mode-pill[data-mode=\"chat\"]{color:#a5b4fc;background:rgba(99,102,241,.16);border-color:rgba(129,140,248,.32)}\n  .account-delete-mode-pill[data-mode=\"task\"]{color:#6ee7b7;background:rgba(16,185,129,.15);border-color:rgba(52,211,153,.32)}\n  .account-delete-meta{margin-left:auto;font:11px var(--mono);color:#8f98a8}\n  .account-delete-preview-title{font:600 14px/1.45 var(--sans);color:#eef0f4;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n  #account-delete-desc{margin:0;font-size:13px;line-height:1.6;color:#a1a9b8}\n  #account-delete-error{min-height:0;margin:10px 0 0;font-size:12px;line-height:1.5;color:#fca5a5}\n  #account-delete-error:empty{display:none}\n  .account-delete-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}\n  .account-delete-actions button{min-height:42px;padding:10px 16px;border-radius:12px;font:600 13px var(--sans);cursor:pointer;transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease,opacity .16s ease}\n  .account-delete-cancel{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#e5e7eb}\n  .account-delete-cancel:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}\n  .account-delete-confirm{border:1px solid rgba(248,113,113,.45);background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;box-shadow:0 8px 22px rgba(220,38,38,.32)}\n  .account-delete-confirm:hover:not(:disabled){background:linear-gradient(135deg,#f87171,#dc2626);transform:translateY(-1px);box-shadow:0 12px 26px rgba(220,38,38,.4)}\n  .account-delete-confirm:active:not(:disabled){transform:scale(.98)}\n  .account-delete-close:focus-visible,.account-delete-actions button:focus-visible{outline:2px solid #fca5a5;outline-offset:2px}\n  .account-delete-actions button:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}\n  @media(max-width:480px){.account-delete-card{padding:20px 18px;border-radius:20px}.account-delete-actions{display:grid;grid-template-columns:1fr 1fr}}\n  @media(prefers-color-scheme:light){#account-delete-dialog::backdrop{background:rgba(18,28,20,.42)}.account-delete-card{background:linear-gradient(165deg,#ffffff 0%,#f8faf6 100%);border-color:#ecd2d2;box-shadow:0 24px 64px rgba(24,34,24,.18);color:#202820}.account-delete-icon{background:#fef2f2;border-color:#fecaca;color:#dc2626}.account-delete-tag{color:#b91c1c}#account-delete-title{color:#1b241c}.account-delete-close{border-color:#dde3da;background:#f3f6f0;color:#5c675d}.account-delete-close:hover:not(:disabled){background:#e6ece2;color:#202820}.account-delete-preview{background:#f3f6f0;border-color:#dfe6db}.account-delete-mode-pill[data-mode=\"chat\"]{background:#e7ecfc;border-color:#c5d1f8;color:#2b449e}.account-delete-mode-pill[data-mode=\"task\"]{background:#e1f5ee;border-color:#b4e4d3;color:#156d5d}.account-delete-meta{color:#6c776d}.account-delete-preview-title{color:#1f2a20}#account-delete-desc{color:#566357}#account-delete-error{color:#b91c1c}.account-delete-cancel{border-color:#d3dcd0;background:#eef2ea;color:#263228}.account-delete-cancel:hover:not(:disabled){background:#e3e9de}}\n  .account-workspace{grid-template-columns:304px minmax(0,1fr);transition:grid-template-columns .3s cubic-bezier(.22,1,.36,1)}\n  .account-workspace .account-sidebar{width:304px;min-width:304px;overflow-y:auto;overflow-x:hidden;visibility:visible;opacity:1;transform:translateX(0);transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n  .account-workspace.sidebar-collapsed{grid-template-columns:0px minmax(0,1fr)}\n  .account-workspace.sidebar-collapsed .account-sidebar{transform:translateX(-100%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .22s ease,visibility 0s linear .3s}\n  .account-icon-button{transition:transform .22s cubic-bezier(.22,1,.36,1),background-color .18s ease,border-color .18s ease,opacity .24s ease}\n  .account-icon-button:active{transform:scale(.93)}\n  .account-menu-icon i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(1){transform:translateY(4.5px) rotate(45deg)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(2){opacity:0;transform:scaleX(.2)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(3){transform:translateY(-4.5px) rotate(-45deg)}\n  .account-workspace .account-top-left .account-icon-button{display:grid;flex:none;overflow:hidden}\n  @media(min-width:721px){\n    .account-workspace:not(.sidebar-collapsed) .account-top-left .account-icon-button{width:0;min-width:0;padding:0;margin-right:-11px;border-width:0;opacity:0;visibility:hidden;pointer-events:none;transform:scale(.72);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .2s ease,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear .3s}\n    .account-workspace.sidebar-collapsed .account-top-left .account-icon-button{width:34px;margin-right:0;border-width:1px;opacity:1;visibility:visible;pointer-events:auto;transform:scale(1);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .24s ease .06s,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n  }\n  @media(max-width:720px){\n    .account-workspace{display:block;transition:none}\n    .account-workspace .account-side-brand #account-sidebar-toggle{display:grid}\n    .account-workspace .account-sidebar{width:min(290px,84vw);min-width:0;transform:translateX(-105%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear .3s}\n    .account-workspace.sidebar-open .account-sidebar{transform:translateX(0);opacity:1;visibility:visible;pointer-events:auto;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n    .account-workspace .account-sidebar-backdrop{display:block;position:absolute;z-index:2;inset:0;background:#0009;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .26s ease,visibility 0s linear .26s}\n    .account-workspace.sidebar-open .account-sidebar-backdrop{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .26s ease,visibility 0s linear 0s}\n  }\n  .nav-wrap{position:relative}\n  .menu{cursor:pointer;border-radius:8px;transition:background .2s ease}\n  .menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}\n  .menu:focus-visible{outline:2px solid var(--lime);outline-offset:2px}\n  .menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}\n  .nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}\n  @media(max-width:650px){\n    .nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease .08s,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}\n    .nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease 0s,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n    .nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n    .nav-wrap .links>:nth-child(1){transition-delay:.10s}\n    .nav-wrap .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap .links>:nth-child(3){transition-delay:.06s}\n    .nav-wrap .links>:nth-child(4){transition-delay:.04s}\n    .nav-wrap .links>:nth-child(5){transition-delay:.02s}\n    .nav-wrap .links>:nth-child(6){transition-delay:0s}\n    .nav-wrap.open .links>*{opacity:1;transform:translateY(0);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}\n    .nav-wrap.open .links>:nth-child(1){transition-delay:.04s}\n    .nav-wrap.open .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap.open .links>:nth-child(3){transition-delay:.12s}\n    .nav-wrap.open .links>:nth-child(4){transition-delay:.16s}\n    .nav-wrap.open .links>:nth-child(5){transition-delay:.20s}\n    .nav-wrap.open .links>:nth-child(6){transition-delay:.24s}\n    .nav-wrap .links #chatdog-language-control{margin-inline:0}\n  }\n  @media(max-width:650px) and (prefers-color-scheme:dark){\n    .nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}\n  }\n  .account-assistant-message.is-waiting .account-assistant-avatar{transition:box-shadow .24s ease,border-color .24s ease}\n  .account-assistant-message.is-waiting[data-effort=\"low\"] .account-assistant-avatar{border-color:#d9f16c;animation:chatdog-avatar-lite 1.15s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"medium\"] .account-assistant-avatar{border-color:#c084fc;animation:chatdog-avatar-pro 1.65s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"high\"] .account-assistant-avatar{border-color:#fb923c;animation:chatdog-avatar-ultra 2.1s ease-in-out infinite}\n  @keyframes chatdog-avatar-lite{0%,100%{box-shadow:0 0 0 0 rgba(217,241,108,.48)}50%{box-shadow:0 0 0 6px rgba(217,241,108,0)}}\n  @keyframes chatdog-avatar-pro{0%,100%{box-shadow:0 0 0 1px rgba(192,132,252,.35),0 0 12px rgba(96,165,250,.2)}50%{box-shadow:0 0 0 5px rgba(192,132,252,.12),0 0 18px rgba(192,132,252,.42)}}\n  @keyframes chatdog-avatar-ultra{0%,100%{box-shadow:0 0 0 1.5px rgba(251,146,60,.45),0 0 14px rgba(168,85,247,.25)}50%{box-shadow:0 0 0 6px rgba(244,63,94,.16),0 0 22px rgba(251,146,60,.48)}}\n  .account-wait-card{position:relative;overflow:hidden;min-width:min(280px,calc(100vw - 96px));max-width:440px;padding:12px 15px 13px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(155deg,rgba(22,25,35,.94),rgba(13,15,22,.96));box-shadow:0 12px 30px rgba(0,0,0,.35);display:grid;gap:9px;white-space:normal}\n  .account-wait-card[data-effort=\"low\"]{border-color:rgba(217,241,108,.26);background:linear-gradient(155deg,rgba(22,29,20,.94),rgba(12,16,14,.96))}\n  .account-wait-card[data-effort=\"medium\"]{border-color:rgba(192,132,252,.28);background:linear-gradient(155deg,rgba(24,20,38,.94),rgba(13,15,24,.96))}\n  .account-wait-card[data-effort=\"high\"]{border-color:rgba(251,146,60,.34);background:linear-gradient(155deg,rgba(35,20,28,.95),rgba(16,14,26,.97));box-shadow:0 14px 36px rgba(0,0,0,.42),0 0 24px rgba(251,146,60,.08)}\n  .account-wait-rail{position:absolute;top:0;left:0;right:0;height:2px;background:rgba(255,255,255,.06);overflow:hidden}\n  .account-wait-rail::after{content:\"\";position:absolute;top:0;bottom:0;width:44%;left:-44%;border-radius:999px}\n  .account-wait-card[data-effort=\"low\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#a3e635,#d9f16c,transparent);animation:chatdog-wait-sweep 1.05s cubic-bezier(.4,0,.2,1) infinite}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#60a5fa,#c084fc,transparent);animation:chatdog-wait-sweep 1.55s ease-in-out infinite}\n  .account-wait-card[data-effort=\"high\"] .account-wait-rail::after{width:56%;left:-56%;background:linear-gradient(90deg,transparent,#fb923c,#f43f5e,#a855f7,transparent);animation:chatdog-wait-sweep 2.1s ease-in-out infinite}\n  @keyframes chatdog-wait-sweep{0%{transform:translateX(0)}100%{transform:translateX(330%)}}\n  .account-wait-head{display:flex;align-items:center;gap:9px;min-width:0}\n  .account-wait-emblem{width:22px;height:22px;flex:none;display:grid;place-items:center;position:relative}\n  .account-wait-bars{display:flex;align-items:flex-end;justify-content:center;gap:2.5px;height:15px}\n  .account-wait-bars i{display:block;width:3px;height:6px;border-radius:999px;background:#d9f16c;animation:chatdog-wait-bar .72s ease-in-out infinite}\n  .account-wait-bars i:nth-child(2){animation-delay:.12s;background:#bef264}\n  .account-wait-bars i:nth-child(3){animation-delay:.24s;background:#86efac}\n  .account-wait-bars i:nth-child(4){animation-delay:.36s;background:#d9f16c}\n  @keyframes chatdog-wait-bar{0%,100%{height:5px;opacity:.45}50%{height:15px;opacity:1}}\n  .account-wait-orbit{position:relative;width:20px;height:20px;display:grid;place-items:center}\n  .account-wait-orbit::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(192,132,252,.2);border-top-color:#c084fc;border-right-color:#60a5fa;animation:chatdog-wait-spin 1.25s linear infinite}\n  .account-wait-orbit i{width:6px;height:6px;border-radius:50%;background:linear-gradient(135deg,#c084fc,#60a5fa);animation:chatdog-wait-core 1.25s ease-in-out infinite}\n  @keyframes chatdog-wait-spin{to{transform:rotate(360deg)}}\n  @keyframes chatdog-wait-core{0%,100%{transform:scale(.78);opacity:.65}50%{transform:scale(1.22);opacity:1}}\n  .account-wait-ultra{position:relative;width:22px;height:22px;display:grid;place-items:center}\n  .account-wait-ultra::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:#fb923c;border-right-color:#f43f5e;animation:chatdog-wait-spin 1.8s linear infinite}\n  .account-wait-ultra::after{content:\"\";position:absolute;inset:3px;border-radius:50%;border:1.5px solid transparent;border-bottom-color:#a855f7;border-left-color:#fbbf24;animation:chatdog-wait-spin 1.25s linear infinite reverse}\n  .account-wait-ultra i{width:5.5px;height:5.5px;border-radius:50%;background:radial-gradient(circle,#fde047 0%,#fb923c 55%,#f43f5e 100%);box-shadow:0 0 10px rgba(251,146,60,.8);animation:chatdog-wait-core 1.6s ease-in-out infinite}\n  .account-wait-badge{flex:none;padding:2px 7px;border-radius:999px;font:700 10px/1.3 var(--mono);letter-spacing:.03em}\n  .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:rgba(217,241,108,.16);color:#e4f88a;border:1px solid rgba(217,241,108,.3)}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:rgba(192,132,252,.16);color:#e2c6ff;border:1px solid rgba(192,132,252,.32)}\n  .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,rgba(251,146,60,.22),rgba(168,85,247,.22));color:#fed7aa;border:1px solid rgba(251,146,60,.36)}\n  .account-wait-label{min-width:0;flex:1;font:500 13px/1.35 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:chatdog-text-shimmer 2.1s linear infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#aeb8a6 0%,#f0fcd0 50%,#aeb8a6 100%);animation-duration:1.45s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#b7b0d6 0%,#f3e8ff 48%,#bae6fd 62%,#b7b0d6 100%);animation-duration:1.95s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#d4a998 0%,#ffedd5 45%,#f5d0fe 65%,#d4a998 100%);animation-duration:2.35s}\n  @keyframes chatdog-text-shimmer{0%{background-position:100% 0}100%{background-position:-120% 0}}\n  .account-wait-timer{flex:none;font:600 11px/1 var(--mono);color:#8f96a6;font-variant-numeric:tabular-nums}\n  .account-wait-lines{display:grid;gap:6px}\n  .account-wait-line{height:6px;border-radius:999px;background-size:240% 100%;animation:chatdog-line-shimmer 1.6s ease-in-out infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(217,241,108,.08) 0%,rgba(217,241,108,.24) 50%,rgba(217,241,108,.08) 100%);animation-duration:1.2s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(192,132,252,.09) 0%,rgba(192,132,252,.26) 50%,rgba(96,165,250,.12) 75%,rgba(192,132,252,.09) 100%);animation-duration:1.65s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(251,146,60,.1) 0%,rgba(244,63,94,.24) 45%,rgba(168,85,247,.26) 70%,rgba(251,146,60,.1) 100%);animation-duration:2.1s}\n  .account-wait-line:nth-child(2){animation-delay:.18s}\n  .account-wait-line:nth-child(3){animation-delay:.36s}\n  @keyframes chatdog-line-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}\n  @media(prefers-color-scheme:light){\n    .account-wait-card{box-shadow:0 8px 22px rgba(24,36,24,.08)}\n    .account-wait-card[data-effort=\"low\"]{background:linear-gradient(155deg,#f8fcf0,#eef5e3);border-color:#c6dca0}\n    .account-wait-card[data-effort=\"medium\"]{background:linear-gradient(155deg,#faf6ff,#f0ebfc);border-color:#d8c4f7}\n    .account-wait-card[data-effort=\"high\"]{background:linear-gradient(155deg,#fff8f3,#fdf0f5);border-color:#f6c5a3;box-shadow:0 10px 26px rgba(194,65,12,.09)}\n    .account-wait-rail{background:rgba(0,0,0,.04)}\n    .account-wait-bars i{background:#4d7c0f}\n    .account-wait-bars i:nth-child(2){background:#65a30d}\n    .account-wait-bars i:nth-child(3){background:#15803d}\n    .account-wait-bars i:nth-child(4){background:#4d7c0f}\n    .account-wait-orbit::before{border-color:rgba(124,58,237,.16);border-top-color:#7c3aed;border-right-color:#2563eb}\n    .account-wait-orbit i{background:linear-gradient(135deg,#7c3aed,#2563eb)}\n    .account-wait-ultra::before{border-top-color:#ea580c;border-right-color:#e11d48}\n    .account-wait-ultra::after{border-bottom-color:#9333ea;border-left-color:#d97706}\n    .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:#e7f3cf;color:#365314;border-color:#bfd692}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:#ede4ff;color:#5b21b6;border-color:#d4bdfb}\n    .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,#ffedd5,#f3e8ff);color:#9a3412;border-color:#fdba74}\n    .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#3f6212 0%,#1a2e05 50%,#3f6212 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#5b21b6 0%,#1e3a8a 50%,#5b21b6 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#9a3412 0%,#6b21a8 50%,#9a3412 100%)}\n    .account-wait-timer{color:#5b675b}\n    .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(77,124,15,.1) 0%,rgba(77,124,15,.26) 50%,rgba(77,124,15,.1) 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(124,58,237,.1) 0%,rgba(124,58,237,.25) 50%,rgba(37,99,235,.14) 75%,rgba(124,58,237,.1) 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(234,88,12,.11) 0%,rgba(225,29,72,.22) 48%,rgba(147,51,234,.22) 72%,rgba(234,88,12,.11) 100%)}\n  }\n  @media(prefers-reduced-motion:reduce){\n    #account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}\n    .account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line,.scifi-nebula,.scifi-orbital,.scifi-holo-grid,.scifi-scan-beam,.scifi-task-aurora,.scifi-transition-sweep,.scifi-mode-hud,.scifi-hud-bracket,.scifi-hud-bar i,.account-effort-trigger.is-lock-sheen::after,.account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread,.account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread,.account-main.is-entering-chat .account-composer-shell{animation:none!important}\n    .scifi-mode-hud{display:none!important}\n    .scifi-layer{transition:none!important}\n    .account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}\n    .account-stream-cursor{opacity:.6}\n  }\n  /* Ultimate Sci-Fi Dual-Mode Dynamic Backgrounds (Chat: Neural Cosmos / Task: Cyber Command) */\n  .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d1738 0%,#060a18 44%,#02040a 100%)!important;transition:background .7s ease}\n  .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#06303c 0%,#04141e 44%,#02070b 100%)!important}\n  .account-main>:not(.account-scifi-bg){z-index:2}\n  .account-scifi-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;user-select:none;contain:strict}\n  .scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}\n  .account-workspace:not([data-mode=\"task\"]) .scifi-chat-layer,.account-workspace[data-mode=\"chat\"] .scifi-chat-layer{opacity:1;transform:scale(1)}\n  .account-workspace[data-mode=\"task\"] .scifi-task-layer{opacity:1;transform:scale(1)}\n  .scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}\n  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid{display:none}\n  .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.62;will-change:transform}\n  .scifi-nebula--a{width:min(68vw,740px);height:min(58vh,520px);top:-14%;left:-8%;background:radial-gradient(circle at 42% 45%,rgba(79,70,229,.52) 0%,rgba(56,189,248,.26) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}\n  .scifi-nebula--b{width:min(64vw,700px);height:min(58vh,540px);top:8%;right:-12%;background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.46) 0%,rgba(236,72,153,.2) 45%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}\n  .scifi-nebula--c{width:min(74vw,820px);height:min(44vh,380px);bottom:-18%;left:14%;background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.38) 0%,rgba(129,140,248,.22) 45%,rgba(217,241,108,.09) 65%,transparent 76%);animation:chatdog-nebula-c 19s ease-in-out infinite alternate}\n  @keyframes chatdog-nebula-a{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(6%,7%,0) scale(1.12)}}\n  @keyframes chatdog-nebula-b{0%{transform:translate3d(0,0,0) scale(1.04)}100%{transform:translate3d(-7%,5%,0) scale(.94)}}\n  @keyframes chatdog-nebula-c{0%{transform:translate3d(-3%,0,0) scale(1)}100%{transform:translate3d(5%,-5%,0) scale(1.08)}}\n  .scifi-orbital{position:absolute;left:50%;top:46%;border-radius:50%;border:1px solid rgba(129,140,248,.14);box-shadow:0 0 36px rgba(99,102,241,.08) inset;transform-origin:center}\n  .scifi-orbital--outer{width:min(82vw,840px);height:min(82vw,840px);margin-left:calc(min(82vw,840px)/-2);margin-top:calc(min(82vw,840px)/-2);border-top-color:rgba(56,189,248,.34);border-right-color:rgba(192,132,252,.24);animation:chatdog-orbit-spin 48s linear infinite}\n  .scifi-orbital--inner{width:min(54vw,540px);height:min(54vw,540px);margin-left:calc(min(54vw,540px)/-2);margin-top:calc(min(54vw,540px)/-2);border-style:dashed;border-color:rgba(168,85,247,.16);border-bottom-color:rgba(56,189,248,.32);animation:chatdog-orbit-spin 34s linear infinite reverse}\n  @keyframes chatdog-orbit-spin{from{transform:rotate(0deg) scaleY(.58)}to{transform:rotate(360deg) scaleY(.58)}}\n  .scifi-horizon-glow{position:absolute;left:-10%;right:-10%;bottom:-14%;height:38%;filter:blur(54px);opacity:.78}\n  .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 38%,transparent 72%)}\n  .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(16,185,129,.44) 0%,rgba(6,182,212,.26) 40%,transparent 72%)}\n  .scifi-task-aurora{position:absolute;inset:-8% -6% auto -6%;height:62%;background:radial-gradient(ellipse at 24% 18%,rgba(6,182,212,.28) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(16,185,129,.26) 0%,transparent 50%),radial-gradient(ellipse at 50% 48%,rgba(52,211,153,.12) 0%,transparent 55%);filter:blur(56px);animation:chatdog-task-breathe 14s ease-in-out infinite alternate}\n  @keyframes chatdog-task-breathe{0%{opacity:.72;transform:scale(1)}100%{opacity:1;transform:scale(1.06)}}\n  .scifi-holo-grid{position:absolute;left:-32%;right:-32%;bottom:-14%;height:64%;transform-origin:50% 100%;transform:perspective(560px) rotateX(68deg);background-image:linear-gradient(to right,rgba(34,211,238,.3) 1px,transparent 1px),linear-gradient(to bottom,rgba(16,185,129,.34) 1px,transparent 1px);background-size:60px 60px;mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);animation:chatdog-grid-scroll 5.2s linear infinite;opacity:.92}\n  @keyframes chatdog-grid-scroll{from{background-position:0 0}to{background-position:0 60px}}\n  .scifi-scan-beam{position:absolute;left:0;right:0;top:-12%;height:140px;background:linear-gradient(to bottom,transparent 0%,rgba(34,211,238,.06) 55%,rgba(52,211,153,.24) 97%,rgba(167,243,208,.55) 100%);opacity:.55;animation:chatdog-scan-beam 9s cubic-bezier(.4,0,.2,1) infinite}\n  @keyframes chatdog-scan-beam{0%{transform:translateY(-15vh);opacity:0}12%{opacity:.55}82%{opacity:.45}100%{transform:translateY(112vh);opacity:0}}\n  .scifi-hud-brackets{position:absolute;inset:14px;pointer-events:none;opacity:.52}\n  .scifi-hud-brackets i{position:absolute;width:22px;height:22px;border-color:rgba(52,211,153,.55);border-style:solid;border-width:0}\n  .scifi-hud-brackets i:nth-child(1){top:0;left:0;border-top-width:1.5px;border-left-width:1.5px;border-top-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(2){top:0;right:0;border-top-width:1.5px;border-right-width:1.5px;border-top-right-radius:4px}\n  .scifi-hud-brackets i:nth-child(3){bottom:0;left:0;border-bottom-width:1.5px;border-left-width:1.5px;border-bottom-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(4){bottom:0;right:0;border-bottom-width:1.5px;border-right-width:1.5px;border-bottom-right-radius:4px}\n  .scifi-transition-sweep{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(56,189,248,.16) 47%,rgba(192,132,252,.22) 50%,rgba(52,211,153,.16) 53%,transparent 70%);transform:translateX(-110%)}\n  .scifi-transition-sweep.is-sweeping{animation:chatdog-phase-sweep .72s cubic-bezier(.22,1,.36,1) forwards}\n  @keyframes chatdog-phase-sweep{0%{opacity:0;transform:translateX(-105%)}22%{opacity:1}100%{opacity:0;transform:translateX(105%)}}\n  .scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 62% 60% at 50% 44%,rgba(2,5,14,.46) 0%,rgba(2,5,14,.16) 58%,transparent 100%),linear-gradient(to top,rgba(2,5,14,.62) 0%,transparent 18%)}\n  .account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 60% at 50% 44%,rgba(2,10,14,.48) 0%,rgba(2,10,14,.18) 58%,transparent 100%),linear-gradient(to top,rgba(2,9,13,.66) 0%,transparent 18%)}\n  .account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}\n  .account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}\n  .account-composer-shell{background:rgba(8,11,20,.86);backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);border-color:rgba(129,140,248,.22);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(79,70,229,.12)}\n  .account-composer-shell:focus-within{border-color:rgba(129,140,248,.46);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 34px rgba(99,102,241,.2)}\n  .account-composer{background:rgba(14,18,30,.86);border-color:rgba(255,255,255,.11)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(4,14,19,.86);border-color:rgba(52,211,153,.24);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(16,185,129,.12)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell:focus-within{border-color:rgba(52,211,153,.52);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 36px rgba(6,182,212,.22)}\n  .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(7,19,26,.88);border-color:rgba(52,211,153,.14)}\n  .account-user-message{background:rgba(24,31,56,.88);border-color:rgba(129,140,248,.32);color:#f3f6fc;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 24px rgba(0,0,0,.32)}\n  .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(10,34,42,.88);border-color:rgba(52,211,153,.32);color:#ecfdf5}\n  .account-assistant-message{padding:13px 16px;border-radius:18px;background:rgba(7,10,20,.78);border:1px solid rgba(148,163,184,.16);color:#eef2f8;backdrop-filter:blur(18px) saturate(125%);-webkit-backdrop-filter:blur(18px) saturate(125%);box-shadow:0 12px 32px rgba(0,0,0,.36);text-shadow:none}\n  .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(4,14,19,.80);border-color:rgba(52,211,153,.18);color:#ecf6f3}\n  .account-home-mode{letter-spacing:.14em;padding-inline-start:.14em;text-shadow:0 0 18px rgba(129,140,248,.4)}\n  .account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}\n  .account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}\n  .account-workspace[data-mode=\"task\"] .account-home-avatar{box-shadow:0 0 0 1px rgba(52,211,153,.42),0 0 34px rgba(16,185,129,.28)}\n  .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{position:relative;overflow:hidden;cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(16,185,129,.12);border:1px solid rgba(52,211,153,.28);color:#d1fae5;box-shadow:0 0 16px rgba(16,185,129,.1)}\n  .account-effort-trigger.is-lock-sheen{animation:chatdog-lock-pulse .85s cubic-bezier(.16,1,.3,1)}\n  .account-effort-trigger.is-lock-sheen::after{content:\"\";position:absolute;inset:0;background:linear-gradient(110deg,transparent 20%,rgba(167,243,208,.55) 48%,rgba(217,241,108,.45) 54%,transparent 80%);transform:translateX(-120%);animation:chatdog-lock-sheen .72s cubic-bezier(.22,1,.36,1) .14s forwards}\n  @keyframes chatdog-lock-pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.7),0 0 28px rgba(34,211,238,.55)}45%{box-shadow:0 0 0 7px rgba(52,211,153,0),0 0 22px rgba(16,185,129,.35)}100%{box-shadow:0 0 16px rgba(16,185,129,.1)}}\n  @keyframes chatdog-lock-sheen{0%{transform:translateX(-120%)}100%{transform:translateX(140%)}}\n  /* AAA Cinematic Mode Transition HUD & Stage Materialization */\n  .scifi-mode-hud{position:absolute;top:60px;left:50%;z-index:6;transform:translateX(-50%);display:grid;grid-template-columns:8px minmax(0,1fr) 8px;align-items:center;column-gap:12px;padding:7px 14px;border-radius:12px;overflow:hidden;isolation:isolate;-webkit-mask-image:-webkit-radial-gradient(white,black);pointer-events:none;opacity:0;visibility:hidden;backdrop-filter:blur(16px) saturate(145%);-webkit-backdrop-filter:blur(16px) saturate(145%);max-width:calc(100% - 32px)}\n  @media(max-width:720px){.scifi-mode-hud{top:56px;padding:6px 12px;column-gap:10px}}\n  .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(4,24,30,.86),rgba(6,38,34,.82));border:1px solid rgba(52,211,153,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(16,185,129,.26),inset 0 1px 0 rgba(167,243,208,.35)}\n  .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(12,16,38,.86),rgba(24,14,44,.82));border:1px solid rgba(129,140,248,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(99,102,241,.26),inset 0 1px 0 rgba(199,210,254,.35)}\n  .scifi-mode-hud.is-playing{visibility:visible;animation:chatdog-aaa-hud 1.12s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-aaa-hud{0%{opacity:0;transform:translateX(-50%) translateY(-8px) scale(.95)}16%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-6px) scale(1.02)}}\n  .scifi-hud-bracket{width:8px;align-self:stretch;min-height:32px;margin-block:1px;border-style:solid;border-width:0;opacity:.92}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#34d399;filter:drop-shadow(0 0 6px rgba(52,211,153,.7))}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#818cf8;filter:drop-shadow(0 0 6px rgba(129,140,248,.7))}\n  .scifi-hud-bracket--l{border-top-width:2px;border-left-width:2px;border-bottom-width:2px;border-radius:3px 0 0 3px}\n  .scifi-hud-bracket--r{border-top-width:2px;border-right-width:2px;border-bottom-width:2px;border-radius:0 3px 3px 0}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--l{animation:chatdog-bracket-l .48s cubic-bezier(.16,1,.3,1) forwards}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--r{animation:chatdog-bracket-r .48s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-bracket-l{0%{transform:translateX(-14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  @keyframes chatdog-bracket-r{0%{transform:translateX(14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  .scifi-hud-core{display:grid;justify-items:stretch;gap:3px;text-align:center;min-width:0}\n  .scifi-hud-kicker{font:700 9.5px/1.1 var(--mono);letter-spacing:.22em;text-indent:.22em;text-transform:uppercase;opacity:.85;white-space:nowrap}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#6ee7b7}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#a5b4fc}\n  .scifi-hud-title{font:700 12.5px/1.25 var(--sans);letter-spacing:.12em;text-indent:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#ecfdf5;text-shadow:0 0 14px rgba(52,211,153,.55)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#eef2ff;text-shadow:0 0 14px rgba(129,140,248,.55)}\n  .scifi-mode-hud.is-playing .scifi-hud-title{animation:chatdog-hud-track .46s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-hud-track{0%{opacity:.35;transform:scale(.96)}100%{opacity:1;transform:scale(1)}}\n  .scifi-hud-bar{width:100%;height:2px;margin-top:2px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden}\n  .scifi-hud-bar i{display:block;height:100%;width:100%;transform-origin:center center;transform:scaleX(0)}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bar i{background:linear-gradient(90deg,#06b6d4,#34d399,#d9f16c)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bar i{background:linear-gradient(90deg,#6366f1,#38bdf8,#c084fc)}\n  .scifi-mode-hud.is-playing .scifi-hud-bar i{animation:chatdog-hud-charge .62s cubic-bezier(.22,1,.36,1) .04s forwards}\n  @keyframes chatdog-hud-charge{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}\n  .account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread{animation:chatdog-stage-in-task .54s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread{animation:chatdog-stage-in-chat .5s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-composer-shell{animation:chatdog-composer-snap .48s cubic-bezier(.16,1,.3,1)}\n  @keyframes chatdog-stage-in-task{0%{opacity:.22;transform:scale(.955) translateY(8px);filter:brightness(1.25)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-stage-in-chat{0%{opacity:.28;transform:scale(1.03) translateY(-6px);filter:brightness(1.18)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}\n  .account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}\n  .account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}\n  @media(prefers-color-scheme:light){\n    .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}\n    .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}\n    .scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}\n    .scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}\n    .scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}\n    .scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}\n    .scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}\n    .scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}\n    .scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}\n    .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}\n    .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}\n    .scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}\n    .scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}\n    .scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}\n    .scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}\n    .scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}\n    .account-home p{color:#4b5870;text-shadow:none}\n    .account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}\n    .account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}\n    .account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}\n    .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}\n    .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}\n    .account-user-message{background:rgba(234,240,252,.92);border-color:rgba(99,102,241,.24);color:#182036;box-shadow:0 6px 18px rgba(30,41,82,.06)}\n    .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.92);border-color:rgba(13,148,136,.26);color:#11302b}\n    .account-assistant-message{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.16);color:#182032;box-shadow:0 8px 24px rgba(15,23,42,.06);text-shadow:none}\n    .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(249,254,252,.90);border-color:rgba(13,148,136,.18);color:#142c27}\n    .account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}\n    .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}\n    .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}\n    .scifi-hud-bar{background:rgba(0,0,0,.08)}\n  }\n\n  /* =========================================================================\n     ChatDOG v2.1.0 — Tier 1/2/3 Workspace UX, Syntax/Math/Tables, Task Board,\n     Grounding Citations, Quick Settings, Manual Theme & Battery-Saver Modes\n     ========================================================================= */\n  .account-top-action{width:34px;height:34px;border-radius:10px;border:1px solid rgba(148,163,184,.2);background:rgba(15,23,42,.52);color:#cbd5e1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease,transform .12s ease;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}\n  .account-top-action:hover{background:rgba(99,102,241,.22);border-color:rgba(129,140,248,.48);color:#f8fafc}\n  .account-top-action:active{transform:scale(.94)}\n  .account-top-action[hidden]{display:none}\n\n  .account-websearch-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#9ca3af;font:500 12.5px/1 var(--sans);cursor:pointer;flex:none;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-websearch-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:#e5e7eb}\n  .account-websearch-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.18);border-color:rgba(56,189,248,.58);color:#bae6fd;box-shadow:0 0 16px rgba(56,189,248,.22)}\n  @media(max-width:520px){.account-websearch-btn span{display:none}.account-websearch-btn{padding:0 9px}}\n\n  .account-assistant-body{min-width:0;flex:1;display:grid;gap:10px}\n  .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;padding-top:6px}\n  .account-msg-act-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#a1a1aa;font:500 12.5px/1 var(--sans);cursor:pointer;transition:all .18s ease;backdrop-filter:blur(4px)}\n  .account-msg-act-btn:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);color:#f4f4f5;transform:translateY(-1px)}\n  .account-msg-act-btn:active{transform:translateY(0)}\n  .account-msg-act-btn.is-active{background:rgba(16,185,129,.15);border-color:rgba(16,185,129,.4);color:#6ee7b7}\n  .account-msg-act-btn svg{flex-shrink:0;opacity:.85}\n\n  .account-user-message{position:relative}\n  .account-user-edit-btn{align-self:flex-end;width:fit-content;max-width:max-content;flex:none;display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:3px 10px;border-radius:999px;border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#cbd5e1;font:500 11.5px/1.25 var(--sans);cursor:pointer;opacity:.82;transition:opacity .15s ease,background .15s ease,border-color .15s ease,color .15s ease}\n  .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{opacity:1;background:rgba(129,140,248,.22);border-color:rgba(129,140,248,.46);color:#eef2ff}\n  .account-truncated-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:9px 12px;border-radius:12px;background:rgba(245,158,11,.12);border:1px solid rgba(251,191,36,.36);color:#fde68a;font:500 12.5px/1.4 var(--sans)}\n  .account-continue-btn{flex:none;display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;border:1px solid rgba(251,191,36,.56);background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));color:#fef3c7;font:600 12px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,transform .12s ease,box-shadow .15s ease}\n  .account-continue-btn:hover{background:linear-gradient(135deg,rgba(245,158,11,.46),rgba(234,88,12,.42));transform:translateY(-1px);box-shadow:0 4px 12px rgba(245,158,11,.24)}\n  .account-user-message.is-editing{max-width:100%;width:min(560px,100%)}\n  .account-user-edit-box{display:grid;gap:8px;width:100%}\n  .account-user-edit-input{width:100%;min-height:66px;padding:9px 11px;border-radius:10px;border:1px solid rgba(129,140,248,.45);background:rgba(8,12,24,.78);color:#f8fafc;font:400 14.5px/1.5 var(--sans);resize:vertical}\n  .account-user-edit-actions{display:flex;justify-content:flex-end;gap:8px}\n  .account-user-edit-cancel,.account-user-edit-save{padding:6px 12px;border-radius:8px;font:600 12px/1 var(--sans);cursor:pointer;border:1px solid transparent}\n  .account-user-edit-cancel{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(148,163,184,.22)}\n  .account-user-edit-save{background:linear-gradient(135deg,#6366f1,#38bdf8);color:#ffffff}\n\n  /* Upgraded Code Blocks with Language Header + Syntax Highlighting */\n  .account-code-block{margin:10px 0;border-radius:13px;overflow:hidden;border:1px solid rgba(148,163,184,.2);background:rgba(7,10,20,.92);box-shadow:0 8px 22px rgba(0,0,0,.32)}\n  .account-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(148,163,184,.14)}\n  .account-code-lang{font:600 10.5px/1 var(--mono);letter-spacing:.09em;color:#94a3b8}\n  .account-code-copy{padding:4px 9px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:rgba(255,255,255,.05);color:#cbd5e1;font:500 11.5px/1 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease}\n  .account-code-copy:hover{background:rgba(129,140,248,.22);color:#ffffff}\n  .account-code-copy.is-copied{background:rgba(16,185,129,.22);border-color:rgba(52,211,153,.5);color:#a7f3d0}\n  .account-code-block pre{margin:0!important;padding:12px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;overflow-x:auto;font:400 13px/1.6 var(--mono);color:#e2e8f0}\n  .tok-kw{color:#c084fc;font-weight:600}\n  .tok-str{color:#86efac}\n  .tok-com{color:#64748b;font-style:italic}\n  .tok-num{color:#fbbf24}\n  .tok-fn{color:#38bdf8}\n  .tok-lit{color:#fb7185}\n  .tok-tag{color:#7dd3fc}\n\n  /* Responsive Markdown Tables */\n  .account-md-table-wrap{margin:10px 0;overflow-x:auto;border-radius:12px;border:1px solid rgba(148,163,184,.2);background:rgba(8,12,24,.64)}\n  .account-md-table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.45}\n  .account-md-table th,.account-md-table td{padding:9px 12px;border-bottom:1px solid rgba(148,163,184,.14);text-align:left}\n  .account-md-table th{background:rgba(99,102,241,.14);color:#e0e7ff;font-weight:700;white-space:nowrap}\n  .account-md-table tr:last-child td{border-bottom:0}\n  .account-md-table tbody tr:hover{background:rgba(255,255,255,.03)}\n\n  /* Zero-Dependency Safe LaTeX Math Styling */\n  .account-math-block{margin:10px 0;padding:12px 16px;border-radius:12px;background:rgba(15,23,42,.56);border:1px solid rgba(129,140,248,.22);font:500 17px/1.55 Georgia,\"Times New Roman\",serif;text-align:center;overflow-x:auto;color:#f1f5f9}\n  .account-math-inline{font:500 1.03em/1.2 Georgia,\"Times New Roman\",serif;padding:0 2px;color:#e0e7ff}\n  .math-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 4px;line-height:1.15;font-size:.88em}\n  .math-num{padding:0 4px 2px;border-bottom:1px solid currentColor}\n  .math-den{padding:2px 4px 0}\n  .math-sqrt{display:inline-flex;align-items:baseline;margin:0 2px}\n  .math-sqrt-sign{font-size:1.12em;margin-right:1px}\n  .math-rad{border-top:1px solid currentColor;padding:0 3px}\n  .math-bf{font-weight:700}\n  .math-rm{font-family:var(--sans);font-style:normal}\n\n  /* Grounding Source Citation Chips */\n  .account-sources-bar{display:grid;gap:6px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12)}\n  .account-sources-label{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc}\n  .account-sources-list{display:flex;flex-wrap:wrap;gap:6px}\n  .account-source-chip{display:inline-flex;align-items:center;gap:6px;max-width:260px;padding:5px 10px;border-radius:999px;border:1px solid rgba(56,189,248,.26);background:rgba(14,165,233,.1);color:#e0f2fe;text-decoration:none;font:500 12px/1.2 var(--sans);transition:background .15s ease,border-color .15s ease,transform .12s ease}\n  .account-source-chip:hover{background:rgba(14,165,233,.22);border-color:rgba(56,189,248,.58);transform:translateY(-1px)}\n  .account-source-dot{width:6px;height:6px;border-radius:50%;background:#38bdf8;flex:none}\n  .account-source-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-source-host{color:#7dd3fc;font:400 10.5px var(--mono);flex:none}\n\n  /* Interactive Task Mode Checklist Board & Progress Bar */\n  .account-task-progress{margin:8px 0 10px;padding:10px 12px;border-radius:12px;background:rgba(16,185,129,.1);border:1px solid rgba(52,211,153,.28);display:grid;gap:7px}\n  .account-task-progress.is-complete{background:rgba(16,185,129,.18);border-color:rgba(52,211,153,.58)}\n  .account-task-progress-head{display:flex;align-items:center;justify-content:space-between;font:600 12px/1 var(--sans);color:#a7f3d0}\n  .account-task-progress-pct{font-family:var(--mono);color:#d9f16c}\n  .account-task-progress-track{height:6px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}\n  .account-task-progress-fill{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#06b6d4,#34d399,#d9f16c);transition:width .28s cubic-bezier(.22,1,.36,1)}\n  .account-task-list{list-style:none!important;padding-left:0!important;display:grid;gap:7px;margin:6px 0}\n  .account-task-item{padding:9px 11px;border-radius:11px;border:1px solid rgba(52,211,153,.18);background:rgba(8,22,26,.55);transition:border-color .16s ease,background .16s ease,opacity .16s ease}\n  .account-task-item.is-done{background:rgba(16,185,129,.08);border-color:rgba(52,211,153,.32)}\n  .account-task-item.is-done .account-task-step-body{text-decoration:line-through;opacity:.62}\n  .account-task-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}\n  .account-task-check-label{display:flex;align-items:flex-start;gap:9px;flex:1;min-width:0;cursor:pointer}\n  .account-task-check{width:17px;height:17px;margin-top:2px;flex:none;accent-color:#10b981;cursor:pointer}\n  .account-task-step-body{min-width:0;flex:1}\n  .account-task-ask-btn{flex:none;padding:4px 9px;border-radius:8px;border:1px solid rgba(52,211,153,.3);background:rgba(16,185,129,.12);color:#a7f3d0;font:600 11px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,border-color .15s ease}\n  .account-task-ask-btn:hover{background:rgba(16,185,129,.26);border-color:rgba(110,231,183,.62);color:#ecfdf5}\n\n  /* Sidebar Pin, Rename, Inline Input & Search Snippet */\n  .account-history-row.is-pinned .account-history-open{border-left:2px solid #facc15;padding-left:8px}\n  .account-history-copy{display:grid;gap:2px;min-width:0;flex:1;text-align:left}\n  .account-history-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-snippet{font:400 11px/1.25 var(--sans);font-style:normal;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-actions{display:flex;align-items:center;gap:1px;flex:none}\n  @media(hover:hover) and (pointer:fine){\n    .account-history-actions{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:2px 3px;border-radius:8px;background:rgba(20,22,28,.95);border:1px solid rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(8,9,12,.92);opacity:0;pointer-events:none;transition:opacity .14s ease}\n    .account-history-row:hover .account-history-actions,.account-history-row:focus-within .account-history-actions{opacity:1;pointer-events:auto}\n    .account-history-row:hover .account-history-open small,.account-history-row:focus-within .account-history-open small{opacity:0}\n  }\n  .account-history-pin,.account-history-rename{flex:0 0 24px;width:24px;height:26px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:13px;cursor:pointer;opacity:.65;transition:background .14s ease,color .14s ease,opacity .14s ease}\n  .account-history-pin.is-pinned{color:#facc15;opacity:1}\n  .account-history-row:hover .account-history-pin,.account-history-row:hover .account-history-rename{opacity:1}\n  .account-history-pin:hover,.account-history-rename:hover{background:#2a2d36;color:#e2e8f0}\n  .account-history-rename-form{display:flex;align-items:center;gap:4px;width:100%;padding:2px 0}\n  .account-history-rename-input{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid rgba(129,140,248,.55);background:#121520;color:#f8fafc;font:500 13px/1.2 var(--sans)}\n  .account-history-act-btn{width:26px;height:26px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:#1f2433;color:#e2e8f0;cursor:pointer;display:grid;place-items:center;font-size:13px;flex:none}\n  .account-history-act-btn.is-save{background:#4f46e5;border-color:#6366f1;color:#fff}\n\n  /* In-Workspace Quick Settings Dialog */\n  .account-settings-dialog{padding:0;border:0;background:transparent;max-width:min(500px,calc(100vw - 24px));width:100%;color:#f1f5f9;overflow:visible}\n  .account-settings-dialog::backdrop{background:rgba(3,6,15,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}\n  .account-settings-card{display:grid;gap:16px;padding:22px;border-radius:20px;background:rgba(13,17,30,.96);border:1px solid rgba(129,140,248,.26);box-shadow:0 24px 64px rgba(0,0,0,.65)}\n  .account-settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}\n  .account-settings-head h2{margin:0;font:700 18px/1.25 var(--display);color:#f8fafc}\n  .account-settings-desc{margin:4px 0 0;font:400 12.5px/1.45 var(--sans);color:#94a3b8}\n  .account-settings-group{display:grid;gap:7px}\n  .account-settings-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px}\n  .account-settings-label{font:600 12.5px/1.2 var(--sans);color:#cbd5e1}\n  .account-settings-count{font:500 11px/1 var(--mono);color:#94a3b8}\n  .account-seg-row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(148,163,184,.16)}\n  .account-seg-btn{padding:8px 8px;border:0;border-radius:9px;background:transparent;color:#94a3b8;font:600 12.5px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}\n  .account-seg-btn:hover{color:#e2e8f0;background:rgba(255,255,255,.05)}\n  .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,rgba(99,102,241,.4),rgba(14,165,233,.34));color:#ffffff;box-shadow:0 2px 10px rgba(79,70,229,.28)}\n  .account-settings-textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.24);background:rgba(7,10,20,.82);color:#f1f5f9;font:400 13.5px/1.5 var(--sans);resize:vertical;min-height:76px}\n  .account-settings-textarea:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.22)}\n  .account-settings-hint{margin:0;font:400 11.5px/1.4 var(--sans);color:#94a3b8}\n  .account-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}\n  .account-settings-status{font:500 12px/1 var(--sans);color:#6ee7b7}\n  .account-settings-done{padding:9px 18px;border:0;border-radius:10px;background:linear-gradient(135deg,#6366f1,#0ea5e9);color:#ffffff;font:700 13px/1 var(--sans);cursor:pointer}\n  .account-settings-done:hover{filter:brightness(1.08)}\n\n  /* Floating Undo / Status Toast */\n  .account-toast{position:fixed;left:50%;bottom:26px;z-index:160;transform:translate(-50%,14px);opacity:0;display:inline-flex;align-items:center;gap:10px;max-width:min(460px,calc(100vw - 24px));padding:10px 14px;border-radius:14px;background:rgba(15,23,42,.95);border:1px solid rgba(129,140,248,.38);box-shadow:0 16px 40px rgba(0,0,0,.55);color:#f1f5f9;font:500 13px/1.35 var(--sans);transition:opacity .18s ease,transform .2s cubic-bezier(.22,1,.36,1)}\n  .account-toast.is-visible{opacity:1;transform:translate(-50%,0)}\n  .account-toast[hidden]{display:none}\n  .account-toast-action{padding:5px 11px;border-radius:8px;border:0;background:linear-gradient(135deg,#6366f1,#38bdf8);color:#fff;font:700 12px/1 var(--sans);cursor:pointer;flex:none}\n  .account-toast-close{border:0;background:transparent;color:#94a3b8;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px}\n\n  /* Static Battery-Saver Background Mode */\n  html[data-bg-quality=\"minimal\"] .scifi-gl-canvas,html[data-bg-quality=\"minimal\"] .scifi-canvas,html[data-bg-quality=\"minimal\"] .scifi-layer{display:none!important}\n  html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#0f1526 0%,#070911 58%,#04060c 100%)!important}\n  html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#072226 0%,#051015 58%,#03080c 100%)!important}\n\n  /* Light Mode styling for v2.1 components (System Light OR Manual Light override) */\n  @media(prefers-color-scheme:light){\n    .account-top-action{background:rgba(255,255,255,.82);border-color:rgba(99,102,241,.2);color:#334155}\n    .account-top-action:hover{background:#e0e7ff;color:#1e1b4b}\n    .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}\n    .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1;box-shadow:none}\n    .account-msg-actions{border-top-color:rgba(15,23,42,.09)}\n    .account-msg-act-btn{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.1);color:#64748b}\n    .account-msg-act-btn:hover{background:rgba(99,102,241,.1);border-color:rgba(99,102,241,.3);color:#1e1b4b}\n    .account-msg-act-btn.is-active{background:rgba(16,185,129,.12);border-color:rgba(5,150,105,.35);color:#047857}\n    .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n    .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{background:rgba(99,102,241,.14);border-color:rgba(99,102,241,.36);color:#1e1b4b}\n    .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n    .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n    .account-continue-btn:hover{background:linear-gradient(135deg,#d97706,#b45309);box-shadow:0 4px 12px rgba(217,119,6,.28)}\n    .account-user-edit-input{background:#ffffff;color:#0f172a;border-color:#6366f1}\n    .account-code-block{background:#0f172a;border-color:#cbd5e1;box-shadow:0 6px 18px rgba(15,23,42,.08)}\n    .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n    .account-md-table th{background:#eef2ff;color:#1e1b4b}\n    .account-md-table td{color:#1e293b;border-bottom-color:#e2e8f0}\n    .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-math-inline{color:#1e1b4b}\n    .account-sources-label{color:#0369a1}\n    .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n    .account-source-host{color:#0284c7}\n    .account-task-progress{background:rgba(16,185,129,.08);border-color:rgba(13,148,136,.26)}\n    .account-task-progress-head{color:#0f766e}\n    .account-task-progress-pct{color:#047857}\n    .account-task-progress-track{background:rgba(15,23,42,.09)}\n    .account-task-item{background:rgba(255,255,255,.85);border-color:rgba(13,148,136,.22)}\n    .account-task-ask-btn{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#0f766e}\n    .account-history-pin:hover,.account-history-rename:hover{background:#dce3d8;color:#1e293b}\n    .account-history-rename-input{background:#ffffff;color:#0f172a}\n    .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a;box-shadow:0 24px 60px rgba(15,23,42,.18)}\n    .account-settings-head h2,.account-settings-label{color:#0f172a}\n    .account-settings-desc,.account-settings-hint,.account-settings-count{color:#64748b}\n    .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n    .account-seg-btn{color:#475569}\n    .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n    .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-settings-status{color:#059669}\n    html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#e8eefb 0%,#f4f7fc 60%,#f8fafd 100%)!important}\n    html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#def4ee 0%,#eef9f6 60%,#f5fbf9 100%)!important}\n  }\n  @media(prefers-color-scheme:light) and (hover:hover) and (pointer:fine){\n    .account-history-actions{background:rgba(232,237,229,.96);border-color:#cfd8cc;box-shadow:-12px 0 14px rgba(238,241,233,.94)}\n  }\n\n  /* Explicit Manual Light Override (works even when OS is in Dark mode) */\n  html[data-theme=\"light\"]{color-scheme:light}\n  html[data-theme=\"light\"] .account-workspace{background:#f7f8f3!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-sidebar{background:#eef2f7!important;border-right-color:#dbe3ee!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}\n  html[data-theme=\"light\"] .account-topbar,html[data-theme=\"light\"] .account-home-title,html[data-theme=\"light\"] .account-app-name{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-home p,html[data-theme=\"light\"] .account-composer-meta,html[data-theme=\"light\"] .account-workspace-note{color:#475569!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-new-chat,html[data-theme=\"light\"] .account-search,html[data-theme=\"light\"] .account-mode-item{background:#ffffff!important;border-color:#d8e1ec!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-mode-item.active{background:#e0e7ff!important;border-color:#818cf8!important;color:#1e1b4b!important}\n  html[data-theme=\"light\"] .account-search input{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-history-open{color:#1e293b!important}\n  html[data-theme=\"light\"] .account-history-open[aria-current=\"true\"]{background:#dfe8f6!important;color:#0f172a!important}\n  html[data-theme=\"light\"] .account-composer-shell{background:rgba(244,247,253,.88)!important;border-color:rgba(99,102,241,.24)!important;box-shadow:0 12px 32px rgba(30,41,82,.1)!important}\n  html[data-theme=\"light\"] .account-composer{background:#ffffff!important;border-color:rgba(99,102,241,.2)!important}\n  html[data-theme=\"light\"] .account-composer textarea{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-effort-trigger{color:#334155!important}\n  html[data-theme=\"light\"] .account-user-message{background:rgba(234,240,252,.94)!important;border-color:rgba(99,102,241,.26)!important;color:#182036!important}\n  html[data-theme=\"light\"] .account-assistant-message{background:rgba(255,255,255,.92)!important;border-color:rgba(99,102,241,.18)!important;color:#182032!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-top-action{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.22);color:#334155}\n  html[data-theme=\"light\"] .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.15);color:#475569}\n  html[data-theme=\"light\"] .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1}\n  html[data-theme=\"light\"] .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}\n  html[data-theme=\"light\"] .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-settings-head h2,html[data-theme=\"light\"] .account-settings-label{color:#0f172a}\n  html[data-theme=\"light\"] .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-seg-btn{color:#475569}\n  html[data-theme=\"light\"] .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n  html[data-theme=\"light\"] .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n  html[data-theme=\"light\"] .account-md-table th{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-md-table td{color:#1e293b}\n  html[data-theme=\"light\"] .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-math-inline{color:#1e1b4b}\n  html[data-theme=\"light\"] .account-task-item{background:rgba(255,255,255,.88);border-color:rgba(13,148,136,.24)}\n  html[data-theme=\"light\"] .account-task-progress-head{color:#0f766e}\n  html[data-theme=\"light\"] .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n  html[data-theme=\"light\"] .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n  html[data-theme=\"light\"] .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n  html[data-theme=\"light\"] .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n  html[data-theme=\"light\"] .account-popover{background:#ffffff;border-color:#cbd5e1;box-shadow:0 16px 40px rgba(15,23,42,.16)}\n  html[data-theme=\"light\"] .account-pop-head,html[data-theme=\"light\"] .account-pop-foot{color:#475569;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-pop-item,html[data-theme=\"light\"] .account-effort-btn{color:#1e293b}\n  html[data-theme=\"light\"] .account-pop-copy b,html[data-theme=\"light\"] .account-effort-name{color:#0f172a}\n  html[data-theme=\"light\"] .account-pop-copy small,html[data-theme=\"light\"] .account-effort-sub{color:#475569}\n  html[data-theme=\"light\"] .account-pop-item:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn[aria-checked=\"true\"]{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout{background:#ffffff;border-color:#cbd5e1;color:#334155}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout:hover{background:#e0e7ff;border-color:#818cf8;color:#1e1b4b}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"light\"] .account-history-actions{background:rgba(238,242,247,.96);border-color:#cbd5e1;box-shadow:-12px 0 14px rgba(238,242,247,.95)}}\n\n  /* Explicit Manual Dark Override (works even when OS is in Light mode) */\n  html[data-theme=\"dark\"]{color-scheme:dark}\n  html[data-theme=\"dark\"] .account-workspace{background:#050609!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-sidebar{background:#0e1017!important;border-right-color:#202534!important;color:#e2e8f0!important}\n  html[data-theme=\"dark\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#111938 0%,#090d1b 42%,#04060d 100%)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#072c38 0%,#051420 44%,#030910 100%)!important}\n  html[data-theme=\"dark\"] .account-topbar,html[data-theme=\"dark\"] .account-home-title,html[data-theme=\"dark\"] .account-app-name{color:#f8fafc!important}\n  html[data-theme=\"dark\"] .account-composer-shell{background:rgba(8,10,20,.82)!important;border-color:rgba(129,140,248,.22)!important}\n  html[data-theme=\"dark\"] .account-composer{background:rgba(16,19,32,.88)!important;border-color:rgba(148,163,184,.18)!important}\n  html[data-theme=\"dark\"] .account-composer textarea{color:#eef2ff!important}\n  html[data-theme=\"dark\"] .account-user-message{background:rgba(18,24,44,.88)!important;border-color:rgba(129,140,248,.28)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-assistant-message{background:rgba(10,13,24,.78)!important;border-color:rgba(148,163,184,.18)!important;color:#eef2f8!important}\n  html[data-theme=\"dark\"] .account-settings-card{background:rgba(13,17,30,.96);border-color:rgba(129,140,248,.28);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-settings-head h2,html[data-theme=\"dark\"] .account-settings-label{color:#f8fafc}\n  html[data-theme=\"dark\"] .account-seg-row{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.16)}\n  html[data-theme=\"dark\"] .account-seg-btn{color:#94a3b8}\n  html[data-theme=\"dark\"] .account-settings-textarea{background:rgba(7,10,20,.82);border-color:rgba(148,163,184,.24);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-user-edit-btn{background:rgba(255,255,255,.06);border-color:rgba(148,163,184,.24);color:#cbd5e1}\n  html[data-theme=\"dark\"] .account-truncated-banner{background:rgba(245,158,11,.12);border-color:rgba(251,191,36,.36);color:#fde68a}\n  html[data-theme=\"dark\"] .account-continue-btn{background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));border-color:rgba(251,191,36,.56);color:#fef3c7}\n  html[data-theme=\"dark\"] .account-profile-actions .account-signout{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.18);color:#cbd5e1}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"dark\"] .account-history-actions{background:rgba(20,22,28,.95);border-color:rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(14,16,23,.94)}}\n\n/* ========== Optimized Interface Animations (v2.4) ========== */\n@media (prefers-reduced-motion: no-preference) {\n  .message-enter {\n    animation: chatdog-msg-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;\n  }\n  .account-user-message.message-enter {\n    animation-name: chatdog-msg-enter-user;\n  }\n  .account-assistant-message.message-enter {\n    animation-name: chatdog-msg-enter-assistant;\n  }\n}\n\n@keyframes chatdog-msg-enter-user {\n  from { opacity: 0; transform: translate3d(12px, 8px, 0) scale(0.97); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n@keyframes chatdog-msg-enter-assistant {\n  from { opacity: 0; transform: translate3d(-8px, 6px, 0) scale(0.98); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n\n/* Smooth hover & interaction polish */\n.account-msg-act-btn,\n.account-user-edit-btn,\n.account-send,\n.account-tool-btn,\n.account-history button,\n.account-new-chat {\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;\n  will-change: transform;\n}\n.account-msg-act-btn:hover,\n.account-user-edit-btn:hover {\n  transform: translateY(-1px);\n}\n.account-send.is-ready:hover,\n.account-tool-btn:hover {\n  transform: scale(1.05);\n}\n.account-send:active,\n.account-msg-act-btn:active,\n.account-user-edit-btn:active {\n  transform: scale(0.96);\n}\n\n/* Composer focus glow */\n.account-composer-shell {\n  transition: border-color 0.22s ease, box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1);\n}\n.account-composer-shell:focus-within {\n  border-color: rgba(129, 140, 248, 0.45);\n  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15), 0 16px 42px rgba(0, 0, 0, 0.52);\n}\n\n/* Sidebar & dialog polish */\n.account-sidebar {\n  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;\n}\n#account-delete-dialog,\n.account-popover,\n.account-effort-menu {\n  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);\n}\n\n/* Reduced motion fallback */\n@media (prefers-reduced-motion: reduce) {\n  .message-enter,\n  .account-msg-act-btn,\n  .account-send,\n  .account-sidebar,\n  #account-delete-dialog {\n    animation: none !important;\n    transition: none !important;\n  }\n}\n\n/* Zero-reload in-page Shadow DOM Admin overlay host */\n#chatdog-admin-host {\n  position: fixed;\n  inset: 0;\n  z-index: 9800;\n  overflow-y: auto;\n  overflow-x: hidden;\n  overscroll-behavior: contain;\n  background: #050812;\n}\n#chatdog-admin-host[hidden] {\n  display: none !important;\n}\nhtml.chatdog-admin-open #account-workspace {\n  visibility: hidden;\n  pointer-events: none;\n}\n\n/* Shared cinema-video slide transition between ChatDOG and the admin studio. */\n#chatdog-route-transition {\n  position: fixed;\n  inset: 0;\n  z-index: 12000;\n  display: none;\n  place-items: center;\n  overflow: hidden;\n  color: #f8fafc;\n  background: #050812;\n  pointer-events: auto;\n  will-change: transform;\n}\n.chatdog-route-transition__video {\n  position: absolute;\n  inset: 0;\n  z-index: 0;\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n  object-position: center 26%;\n  filter: saturate(1.12) contrast(1.05) brightness(0.92);\n  transform: scale(1.02);\n  pointer-events: none;\n}\n.chatdog-route-transition__scrim {\n  position: absolute;\n  inset: 0;\n  z-index: 1;\n  background:\n    radial-gradient(ellipse at 50% 38%, rgba(5, 9, 20, .06) 0%, rgba(5, 9, 20, .34) 68%, rgba(4, 7, 15, .64) 100%),\n    linear-gradient(180deg, rgba(5, 8, 18, .22) 0%, rgba(5, 8, 18, .04) 44%, rgba(5, 8, 18, .66) 100%);\n  pointer-events: none;\n}\n#chatdog-route-transition::before {\n  content: \"\";\n  position: absolute;\n  inset: -22%;\n  z-index: 1;\n  background: radial-gradient(ellipse at 28% 38%, rgba(99, 102, 241, .1), transparent 48%), radial-gradient(ellipse at 72% 66%, rgba(34, 211, 238, .08), transparent 46%);\n  pointer-events: none;\n}\n.chatdog-route-transition__card {\n  position: relative;\n  z-index: 2;\n  align-self: end;\n  justify-self: center;\n  margin-bottom: clamp(26px, 6vh, 62px);\n  width: min(352px, calc(100% - 32px));\n  min-height: 92px;\n  padding: 16px 22px 16px 96px;\n  border: 1px solid rgba(203, 213, 225, .24);\n  border-radius: 24px;\n  background: rgba(7, 11, 22, .64);\n  backdrop-filter: blur(14px) saturate(1.3);\n  -webkit-backdrop-filter: blur(14px) saturate(1.3);\n  box-shadow: 0 22px 64px rgba(0, 0, 0, .56), inset 0 1px 0 rgba(255, 255, 255, .14);\n}\n.chatdog-route-transition__eyebrow {\n  margin: 0 0 14px;\n  color: #96dfff;\n  font: 600 10px/1.3 var(--mono);\n  letter-spacing: .23em;\n  text-shadow: 0 2px 10px rgba(0, 0, 0, .55);\n}\n.chatdog-route-transition__title {\n  margin: 0;\n  color: #f8fafc;\n  font-size: 20px;\n  font-weight: 650;\n  letter-spacing: -.025em;\n  text-shadow: 0 2px 14px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__detail {\n  margin: 6px 0 18px;\n  color: #d6e2f5;\n  font-size: 13px;\n  text-shadow: 0 1px 10px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__track {\n  height: 2px;\n  overflow: hidden;\n  border-radius: 999px;\n  background: rgba(148, 163, 184, .18);\n}\n.chatdog-route-transition__track span {\n  display: block;\n  width: 38%;\n  height: 100%;\n  border-radius: inherit;\n  background: linear-gradient(90deg, #818cf8, #38bdf8, #34d399);\n  animation: chatdogRouteProgress 1.35s cubic-bezier(.45, 0, .55, 1) infinite;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  display: grid;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverIn .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOutLeft .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverInLeft .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition {\n  animation: chatdogRouteFailsafe 6.8s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__card {\n  animation: studioEnterRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__card {\n  animation: studioReturnRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\n@keyframes studioEnterRelease {\n  to { opacity: 0; transform: translate3d(0, -12px, 0) scale(1.04); }\n}\n@keyframes studioReturnRelease {\n  to { opacity: 0; transform: translate3d(0, 12px, 0) scale(.9); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n  transform: translate3d(-6%, 0, 0) scale(.98);\n  opacity: .72;\n  transition: transform .42s cubic-bezier(.22, 1, .36, 1), opacity .36s ease;\n  will-change: transform, opacity;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__enter {\n  display: none;\n}\n@keyframes chatdogRouteProgress {\n  from { transform: translateX(-110%); }\n  to { transform: translateX(370%); }\n}\n@keyframes chatdogRouteCoverIn {\n  from { transform: translate3d(100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\n@keyframes chatdogRouteCoverInLeft {\n  from { transform: translate3d(-100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__card {\n  animation: studioFocus .3s cubic-bezier(.22, 1, .36, 1) both;\n}\n@keyframes studioFocus {\n  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.94); }\n  to { opacity: 1; transform: none; }\n}\n@keyframes chatdogRouteCoverOut {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(100%, 0, 0); }\n}\n@keyframes chatdogRouteCoverOutLeft {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(-100%, 0, 0); }\n}\n@keyframes chatdogRouteFailsafe {\n  0%, 82% { opacity: 1; }\n  100% { opacity: 0; visibility: hidden; }\n}\n@media (prefers-reduced-motion: reduce) {\n  #chatdog-route-transition,\n  #chatdog-route-transition * {\n    animation: none !important;\n    transition: none !important;\n  }\n  html[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\n  html[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n    transform: none;\n    opacity: 1;\n    transition: none !important;\n  }\n}\n\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  text-align: left;\n  padding: 16px 22px 16px 96px;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before,\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  content: \"\";\n  display: block;\n  border-radius: 50%;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n  position: absolute;\n  left: 16px;\n  top: 50%;\n  margin-top: -32px;\n  width: 64px;\n  height: 64px;\n  background: conic-gradient(from 30deg, #5af5ff, #666bff 27%, #ff65cd 48%, #754aff 65%, #3fffc2 88%, #5af5ff);\n  box-shadow: 0 0 0 1px #ffffff24, 0 0 16px #37caff55, 0 0 38px #8761ff60;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  position: absolute;\n  left: 19px;\n  top: 50%;\n  margin-top: -29px;\n  width: 58px;\n  height: 58px;\n  box-sizing: border-box;\n  border: 3px solid #0c1221;\n  background:\n    linear-gradient(160deg, #fff2, transparent 35%, transparent 74%, #0a102433),\n    #0c1221 url(\"/chatdog-mark.png\") center/cover no-repeat;\n  background-clip: padding-box;\n  box-shadow: inset 0 0 0 1px #ffffff80, inset 0 -3px 7px #070b1326, 0 0 0 1px #ffffff36;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__eyebrow {\n  color: #96dfff;\n  letter-spacing: .2em;\n  margin: 0 0 3px;\n  font: 600 9.5px/1.25 ui-monospace, monospace;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__title {\n  font: 650 18px/1.3 system-ui, sans-serif;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__detail {\n  margin: 3px 0 0;\n  font: 400 12.5px/1.4 system-ui, sans-serif;\n  color: #d6e2f5;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__track {\n  display: none;\n}\n@media (prefers-reduced-motion: no-preference) {\n  html[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n    animation: studioOrbit 1.8s linear var(--orbit-offset, 0ms) infinite;\n  }\n  html[data-studio-static] .chatdog-route-transition__card::before {\n    animation: none;\n  }\n}\n@keyframes studioOrbit {\n  to { transform: rotate(1turn); }\n}";
+  const CHATDOG_V2_UI_CSS = "#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}\n  #chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}\n  @media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}\n  .account-sidebar-bottom{min-width:0;max-width:100%;overflow:hidden;padding:10px 0 0}\n  .account-profile{min-width:0;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;column-gap:10px;row-gap:8px;padding:6px 0}\n  .account-sidebar-bottom>p{margin:6px 2px 0}\n  .account-profile-copy{min-width:0;display:grid;gap:2px}\n  .account-profile-copy b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;line-height:1.25}\n  .account-profile-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}\n  .account-profile-actions{grid-column:1 / -1;margin-left:0;display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;flex:none}\n  .account-profile-actions .account-signout{margin-left:0;width:100%;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,.18);background:rgba(255,255,255,.04);color:#cbd5e1;font:500 12px/1.2 var(--sans);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s ease,border-color .15s ease,color .15s ease}\n  .account-profile-actions .account-signout:hover{background:rgba(129,140,248,.16);border-color:rgba(129,140,248,.38);color:#f8fafc}\n  @media(prefers-color-scheme:light){.account-profile-actions .account-signout{background:#ffffff;border-color:#d2dcd0;color:#2c3a2e}.account-profile-actions .account-signout:hover{background:#e4ece2;border-color:#9bb098;color:#18241a}}\n  .account-admin-link{display:block;margin:0 0 10px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}\n  .account-admin-link:hover{background:#1b1e25}\n  @media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}\n  .account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}\n  .account-main{grid-template-columns:minmax(0,1fr);z-index:1}\n  .account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}\n  .account-history-row{position:relative;display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto;overflow:hidden}\n  .account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;padding:7px 8px;gap:6px;touch-action:manipulation}\n  .account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}\n  .account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}\n  .account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}\n  @media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}\n  .account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}\n  .account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}\n  @keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}\n  .account-composer-position{position:relative;left:auto;right:auto;bottom:auto;z-index:12;width:min(680px,calc(100% - 24px))}\n  .account-composer-shell{position:relative;padding:5px;border-radius:26px;background:#0e0f13;border:1px solid rgba(255,255,255,.08);box-shadow:0 16px 42px rgba(0,0,0,.52);transition:border-color .18s ease,box-shadow .18s ease}\n  .account-composer-shell:focus-within{border-color:rgba(255,255,255,.16);box-shadow:0 18px 46px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.05)}\n  .account-composer-shell.is-dragover{border-color:rgba(147,197,253,.7);box-shadow:0 0 0 2px rgba(96,165,250,.28),0 18px 46px rgba(0,0,0,.6)}\n  .account-composer{position:relative;border-radius:21px;background:#1a1b1f;border:1px solid rgba(255,255,255,.11);padding:13px 14px 10px;box-shadow:none;display:grid;gap:8px;transition:border-color .18s ease,background-color .18s ease}\n  .account-composer:focus-within{border-color:rgba(255,255,255,.2);box-shadow:none}\n  .account-composer .account-composer-context{display:none}\n  .account-composer textarea{min-height:28px;max-height:150px;padding:2px 4px;font:400 16px/1.5 var(--sans);color:#eef0f4;background:transparent;border:0;resize:none}\n  .account-composer textarea::placeholder{color:#8f949e;opacity:1}\n  .account-drop-hint{position:absolute;inset:0;z-index:8;border-radius:20px;background:rgba(22,25,34,.92);border:1.5px dashed rgba(147,197,253,.75);display:grid;place-items:center;font:600 14px var(--sans);color:#dbeafe;pointer-events:none;backdrop-filter:blur(4px)}\n  .account-drop-hint[hidden]{display:none}\n  .account-attachments{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:thin}\n  .account-attachments[hidden]{display:none}\n  .account-att-chip{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;max-width:210px;padding:6px 28px 6px 8px;border-radius:12px;background:#24262d;border:1px solid rgba(255,255,255,.1);color:#e5e7eb;font:500 12px/1.25 var(--sans)}\n  .account-att-chip--image{padding:0;width:58px;height:58px;overflow:hidden;border-radius:12px;background:#141519}\n  .account-att-chip--image img{width:100%;height:100%;object-fit:cover;display:block}\n  .account-att-badge{flex:none;padding:3px 6px;border-radius:6px;background:rgba(129,140,248,.18);color:#c7d2fe;font:700 10px/1 var(--mono);text-transform:uppercase}\n  .account-att-info{min-width:0;display:grid;gap:2px}\n  .account-att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#f3f4f6}\n  .account-att-size{font:10px var(--mono);color:#9ca3af}\n  .account-att-remove{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(10,11,15,.78);color:#f3f4f6;font-size:13px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .15s ease,transform .12s ease}\n  .account-att-remove:hover{background:#ef4444;color:#fff;transform:scale(1.06)}\n  .account-voice-banner{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;background:rgba(239,68,68,.12);border:1px solid rgba(248,113,113,.32);color:#fecaca;font:500 12px/1.3 var(--sans)}\n  .account-voice-banner[hidden]{display:none}\n  .account-voice-banner.is-transcribing{background:rgba(129,140,248,.14);border-color:rgba(165,180,252,.36);color:#e0e7ff}\n  .account-voice-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;flex:none;animation:chatdog-voice-pulse 1.1s ease-in-out infinite}\n  .account-voice-banner.is-transcribing .account-voice-dot{background:#818cf8}\n  @keyframes chatdog-voice-pulse{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1.25);opacity:1}}\n  .account-voice-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-voice-timer{font:600 11px var(--mono);color:#fca5a5;flex:none}\n  .account-voice-cancel{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:3px 9px;font:600 11px var(--sans);cursor:pointer;flex:none}\n  .account-voice-cancel:hover{background:rgba(255,255,255,.15)}\n  .account-composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;min-width:0}\n  .account-composer-left,.account-composer-right{display:flex;align-items:center;gap:6px;min-width:0}\n  .account-composer-left{flex:1 1 auto}\n  .account-composer-right{flex:none}\n  .account-pop-wrap{position:static;flex:none}\n  .account-effort-wrap{min-width:0;flex:0 1 auto}\n  .account-tool-btn{width:34px;height:34px;border-radius:50%;border:0;background:transparent;color:#9da2ac;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .16s ease,color .16s ease,transform .12s ease}\n  .account-tool-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#f3f4f6}\n  .account-tool-btn:active:not(:disabled){transform:scale(.94)}\n  .account-tool-btn:disabled{opacity:.4;cursor:not-allowed}\n  .account-voice-btn[aria-pressed=\"true\"]{color:#fca5a5;background:rgba(239,68,68,.2);box-shadow:0 0 0 2px rgba(239,68,68,.28)}\n  .account-effort-trigger{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 10px 0 8px;border-radius:999px;border:0;background:transparent;color:#c8ccd4;font:500 14px/1 var(--sans);cursor:pointer;transition:background .16s ease,color .16s ease}\n  .account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:rgba(255,255,255,.08);color:#f5f6f8}\n  .account-effort-trigger:disabled{opacity:.45;cursor:not-allowed}\n  .account-sparkle-icon{width:20px;height:20px;border-radius:50%;object-fit:cover;object-position:50% 36%;border:1.5px solid rgba(217,241,108,.75);box-shadow:0 0 0 1px rgba(0,0,0,.35);display:block;flex:none}\n  .account-chevron-icon{flex:none}\n  .account-effort-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}\n  .account-chevron-icon{opacity:.75;transition:transform .18s ease}\n  .account-effort-trigger[aria-expanded=\"true\"] .account-chevron-icon{transform:rotate(180deg)}\n  .account-popover{position:absolute;left:0;bottom:calc(100% + 12px);z-index:30;min-width:248px;padding:6px;border-radius:16px;background:#1f2128;border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 46px rgba(0,0,0,.62);display:grid;gap:3px;transform-origin:bottom left;animation:chatdog-pop-in .16s cubic-bezier(.22,1,.36,1)}\n  .account-effort-menu{left:48px}\n  .account-popover[hidden]{display:none}\n  @keyframes chatdog-pop-in{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}\n  .account-pop-head{padding:6px 10px 4px;font:600 11px var(--mono);letter-spacing:.04em;color:#8e95a3}\n  .account-pop-foot{padding:6px 10px 4px;margin-top:2px;border-top:1px solid rgba(255,255,255,.08);font:500 11px var(--sans);color:#8a919f}\n  .account-pop-item,.account-effort-btn{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:11px;background:transparent;color:#e5e7eb;text-align:left;cursor:pointer;font:500 13px/1.3 var(--sans);transition:background .14s ease,color .14s ease}\n  .account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#fff}\n  .account-pop-item:disabled,.account-effort-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-pop-icon{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);display:grid;place-items:center;color:#d1d5db;flex:none}\n  .account-pop-copy,.account-effort-copy{min-width:0;flex:1;display:grid;gap:2px}\n  .account-pop-copy b,.account-effort-name{font:600 13px/1.2 var(--sans);color:#f3f4f6}\n  .account-pop-copy small,.account-effort-sub{font:400 11px/1.3 var(--sans);color:#9ca3af}\n  .account-effort-dot{width:8px;height:8px;border-radius:50%;flex:none}\n  .account-effort-btn[data-effort=\"low\"] .account-effort-dot{background:#d9f16c}\n  .account-effort-btn[data-effort=\"medium\"] .account-effort-dot{background:#c084fc}\n  .account-effort-btn[data-effort=\"high\"] .account-effort-dot{background:#fb923c}\n  .account-effort-check{opacity:0;font-weight:700;color:#e4f88a;margin-left:auto;flex:none}\n  .account-effort-btn[aria-checked=\"true\"]{background:rgba(255,255,255,.09)}\n  .account-effort-btn[aria-checked=\"true\"] .account-effort-check{opacity:1}\n  .account-ai-voice-btn{width:36px;height:36px;border-radius:50%;border:0;background:#ffffff;color:#111317;display:grid;place-items:center;cursor:pointer;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .14s ease,background .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-ai-voice-btn:hover:not(:disabled){transform:scale(1.04);background:#f3f4f6}\n  .account-ai-voice-btn:active:not(:disabled){transform:scale(.94)}\n  .account-ai-voice-btn:disabled{opacity:.48;cursor:not-allowed;transform:none}\n  .account-ai-voice-btn[aria-pressed=\"true\"]{background:#ef4444;color:#ffffff;box-shadow:0 0 0 4px rgba(239,68,68,.28)}\n  .account-ai-voice-btn.is-transcribing{background:#818cf8;color:#ffffff}\n  .account-composer-bottom .account-send{width:36px;height:36px;border-radius:50%;border:0;background:#2a2c32;color:#a0a5b1;display:grid;place-items:center;cursor:pointer;flex:none;padding:0;transition:background .16s ease,color .16s ease,transform .14s ease,box-shadow .16s ease}\n  .account-composer-bottom .account-send.is-ready{background:#eef0f4;color:#111317;box-shadow:0 4px 14px rgba(0,0,0,.3)}\n  .account-composer-bottom .account-send.is-ready:hover{background:#ffffff;transform:scale(1.04)}\n  .account-composer-bottom .account-send.is-stopping{background:#2b2c31;color:#ef5350;opacity:1;cursor:pointer}\n  .account-composer-bottom .account-send.is-stopping:hover{background:#373840}\n  .account-stop-square{display:none;width:12px;height:12px;border-radius:3px;background:#ef5350}\n  .account-composer-bottom .account-send.is-stopping .account-send-arrow{display:none}\n  .account-composer-bottom .account-send.is-stopping .account-stop-square{display:block}\n  .account-composer-meta{display:flex;align-items:center;justify-content:center;padding:5px 8px 0;min-height:18px}\n  .account-composer-meta #account-chat-status{font:500 11px/1.3 var(--sans);color:#7c8391;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}\n  .account-user-message{display:flex;flex-direction:column;gap:8px}\n  .account-msg-attachments{display:flex;flex-wrap:wrap;gap:8px}\n  .account-msg-photo{max-width:220px;max-height:170px;border-radius:12px;object-fit:cover;border:1px solid rgba(255,255,255,.12);display:block}\n  .account-msg-file-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font:500 12px/1.2 var(--sans);color:inherit;max-width:100%}\n  .account-msg-file-pill span:not(.account-att-badge){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}\n  .account-msg-text{white-space:pre-wrap;overflow-wrap:anywhere}\n  @media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:220px;max-width:calc(100vw - 32px);left:0}.account-effort-menu{left:0}}\n  @media(prefers-color-scheme:light){.account-sparkle-icon{border-color:#98b448;box-shadow:0 1px 3px rgba(0,0,0,.14)}.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#5e782c}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#626e62}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#2563eb}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#5b675b}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#4d5b4e}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#5c685d;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#5c685d}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#5c685d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#5b675b}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-banner.is-transcribing{background:#eef2ff;border-color:#c7d2fe;color:#312e81}.account-voice-timer{color:#b91c1c}.account-voice-cancel{border-color:rgba(0,0,0,.18);background:rgba(0,0,0,.04)}.account-voice-cancel:hover{background:rgba(0,0,0,.08)}}\n  .account-message{font-size:12px;line-height:1.45}\n  .account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}\n  .account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#5b675b;line-height:1.5}\n  @media(pointer:coarse),(max-width:720px){\n    .composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input,#chatdog-language-control select{font-size:16px!important}\n  }\n  .account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}\n  @media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}\n  #account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}\n  #account-security-dialog::backdrop{background:#0008}\n  #account-security-dialog h2{margin:0 0 14px;font-size:20px}\n  #account-security-form{display:grid;gap:12px}\n  #account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}\n  #account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}\n  #account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}\n  #account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}\n  #account-security-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  #account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}\n  #account-reset-dialog{color-scheme:light dark;width:min(92vw,460px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0006}\n  #account-reset-dialog::backdrop{background:#0008}\n  #account-reset-dialog h2{margin:0 0 8px;font-size:20px}\n  .account-reset-desc{margin:0 0 14px;font-size:13px;opacity:.78;line-height:1.55}\n  .account-reset-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 16px;border-radius:10px;background:color-mix(in srgb,CanvasText 8%,transparent)}\n  .account-reset-tab{border:0;border-radius:8px;padding:9px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;opacity:.75}\n  .account-reset-tab[aria-selected=\"true\"]{background:Canvas;opacity:1;box-shadow:0 1px 4px #0002}\n  .account-reset-form{display:grid;gap:12px}\n  .account-reset-form label{display:grid;gap:6px;font:inherit;font-size:13px;font-weight:600}\n  .account-reset-form input,.account-reset-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit;font-weight:400}\n  .account-reset-form textarea{min-height:70px;resize:vertical}\n  .account-reset-code-input{font-family:var(--mono),monospace!important;letter-spacing:.08em;text-transform:uppercase}\n  .account-reset-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}\n  .account-reset-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}\n  .account-reset-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  .account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}\n  #account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}\n  #account-delete-dialog{color-scheme:light dark;padding:0;border:0;background:transparent;color:#f3f4f4;width:min(92vw,430px);max-width:92vw;overflow:visible;opacity:0;transform:translateY(10px) scale(.96);transition:opacity .22s cubic-bezier(.22,1,.36,1),transform .24s cubic-bezier(.22,1,.36,1)}\n  #account-delete-dialog[open].is-open{opacity:1;transform:translateY(0) scale(1)}\n  #account-delete-dialog::backdrop{background:rgba(4,6,12,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);opacity:0;transition:opacity .22s ease}\n  #account-delete-dialog[open].is-open::backdrop{opacity:1}\n  .account-delete-card{position:relative;overflow:hidden;padding:24px;border-radius:22px;background:linear-gradient(165deg,#151925 0%,#0d1018 100%);border:1px solid rgba(248,113,113,.26);box-shadow:0 28px 80px rgba(0,0,0,.68),0 0 0 1px rgba(255,255,255,.05) inset;color:#f3f4f4}\n  .account-delete-card::before{content:\"\";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,rgba(248,113,113,.75),rgba(239,68,68,.9),transparent)}\n  .account-delete-head{display:flex;align-items:flex-start;gap:14px}\n  .account-delete-icon{width:44px;height:44px;border-radius:14px;flex:none;display:grid;place-items:center;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.3);color:#fca5a5}\n  .account-delete-titles{min-width:0;flex:1;padding-right:28px}\n  .account-delete-tag{font:600 10px var(--mono);letter-spacing:.1em;color:#fca5a5;text-transform:uppercase;margin:0 0 4px}\n  #account-delete-title{margin:0;font:700 19px/1.25 var(--display);letter-spacing:-.03em;color:#f7f8fa}\n  .account-delete-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#9ca3af;font-size:18px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}\n  .account-delete-close:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}\n  .account-delete-close:disabled{opacity:.45;cursor:not-allowed}\n  .account-delete-preview{margin:18px 0 14px;padding:14px 15px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);display:grid;gap:7px}\n  .account-delete-preview-top{display:flex;align-items:center;gap:8px}\n  .account-delete-mode-pill{font:600 11px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid transparent}\n  .account-delete-mode-pill[data-mode=\"chat\"]{color:#a5b4fc;background:rgba(99,102,241,.16);border-color:rgba(129,140,248,.32)}\n  .account-delete-mode-pill[data-mode=\"task\"]{color:#6ee7b7;background:rgba(16,185,129,.15);border-color:rgba(52,211,153,.32)}\n  .account-delete-meta{margin-left:auto;font:11px var(--mono);color:#8f98a8}\n  .account-delete-preview-title{font:600 14px/1.45 var(--sans);color:#eef0f4;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n  #account-delete-desc{margin:0;font-size:13px;line-height:1.6;color:#a1a9b8}\n  #account-delete-error{min-height:0;margin:10px 0 0;font-size:12px;line-height:1.5;color:#fca5a5}\n  #account-delete-error:empty{display:none}\n  .account-delete-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}\n  .account-delete-actions button{min-height:42px;padding:10px 16px;border-radius:12px;font:600 13px var(--sans);cursor:pointer;transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease,opacity .16s ease}\n  .account-delete-cancel{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#e5e7eb}\n  .account-delete-cancel:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}\n  .account-delete-confirm{border:1px solid rgba(248,113,113,.45);background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;box-shadow:0 8px 22px rgba(220,38,38,.32)}\n  .account-delete-confirm:hover:not(:disabled){background:linear-gradient(135deg,#f87171,#dc2626);transform:translateY(-1px);box-shadow:0 12px 26px rgba(220,38,38,.4)}\n  .account-delete-confirm:active:not(:disabled){transform:scale(.98)}\n  .account-delete-close:focus-visible,.account-delete-actions button:focus-visible{outline:2px solid #fca5a5;outline-offset:2px}\n  .account-delete-actions button:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}\n  @media(max-width:480px){.account-delete-card{padding:20px 18px;border-radius:20px}.account-delete-actions{display:grid;grid-template-columns:1fr 1fr}}\n  @media(prefers-color-scheme:light){#account-delete-dialog::backdrop{background:rgba(18,28,20,.42)}.account-delete-card{background:linear-gradient(165deg,#ffffff 0%,#f8faf6 100%);border-color:#ecd2d2;box-shadow:0 24px 64px rgba(24,34,24,.18);color:#202820}.account-delete-icon{background:#fef2f2;border-color:#fecaca;color:#dc2626}.account-delete-tag{color:#b91c1c}#account-delete-title{color:#1b241c}.account-delete-close{border-color:#dde3da;background:#f3f6f0;color:#5c675d}.account-delete-close:hover:not(:disabled){background:#e6ece2;color:#202820}.account-delete-preview{background:#f3f6f0;border-color:#dfe6db}.account-delete-mode-pill[data-mode=\"chat\"]{background:#e7ecfc;border-color:#c5d1f8;color:#2b449e}.account-delete-mode-pill[data-mode=\"task\"]{background:#e1f5ee;border-color:#b4e4d3;color:#156d5d}.account-delete-meta{color:#6c776d}.account-delete-preview-title{color:#1f2a20}#account-delete-desc{color:#566357}#account-delete-error{color:#b91c1c}.account-delete-cancel{border-color:#d3dcd0;background:#eef2ea;color:#263228}.account-delete-cancel:hover:not(:disabled){background:#e3e9de}}\n  .account-workspace{grid-template-columns:304px minmax(0,1fr);transition:grid-template-columns .3s cubic-bezier(.22,1,.36,1)}\n  .account-workspace .account-sidebar{width:304px;min-width:304px;overflow-y:auto;overflow-x:hidden;visibility:visible;opacity:1;transform:translateX(0);transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n  .account-workspace.sidebar-collapsed{grid-template-columns:0px minmax(0,1fr)}\n  .account-workspace.sidebar-collapsed .account-sidebar{transform:translateX(-100%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .22s ease,visibility 0s linear .3s}\n  .account-icon-button{transition:transform .22s cubic-bezier(.22,1,.36,1),background-color .18s ease,border-color .18s ease,opacity .24s ease}\n  .account-icon-button:active{transform:scale(.93)}\n  .account-menu-icon i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(1){transform:translateY(4.5px) rotate(45deg)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(2){opacity:0;transform:scaleX(.2)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(3){transform:translateY(-4.5px) rotate(-45deg)}\n  .account-workspace .account-top-left .account-icon-button{display:grid;flex:none;overflow:hidden}\n  @media(min-width:721px){\n    .account-workspace:not(.sidebar-collapsed) .account-top-left .account-icon-button{width:0;min-width:0;padding:0;margin-right:-11px;border-width:0;opacity:0;visibility:hidden;pointer-events:none;transform:scale(.72);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .2s ease,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear .3s}\n    .account-workspace.sidebar-collapsed .account-top-left .account-icon-button{width:34px;margin-right:0;border-width:1px;opacity:1;visibility:visible;pointer-events:auto;transform:scale(1);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .24s ease .06s,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n  }\n  @media(max-width:720px){\n    .account-workspace{display:block;transition:none}\n    .account-workspace .account-side-brand #account-sidebar-toggle{display:grid}\n    .account-workspace .account-sidebar{width:min(290px,84vw);min-width:0;transform:translateX(-105%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear .3s}\n    .account-workspace.sidebar-open .account-sidebar{transform:translateX(0);opacity:1;visibility:visible;pointer-events:auto;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n    .account-workspace .account-sidebar-backdrop{display:block;position:absolute;z-index:2;inset:0;background:#0009;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .26s ease,visibility 0s linear .26s}\n    .account-workspace.sidebar-open .account-sidebar-backdrop{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .26s ease,visibility 0s linear 0s}\n  }\n  .nav-wrap{position:relative}\n  .menu{cursor:pointer;border-radius:8px;transition:background .2s ease}\n  .menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}\n  .menu:focus-visible{outline:2px solid var(--lime);outline-offset:2px}\n  .menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}\n  .nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}\n  @media(max-width:650px){\n    .nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease .08s,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}\n    .nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease 0s,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n    .nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n    .nav-wrap .links>:nth-child(1){transition-delay:.10s}\n    .nav-wrap .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap .links>:nth-child(3){transition-delay:.06s}\n    .nav-wrap .links>:nth-child(4){transition-delay:.04s}\n    .nav-wrap .links>:nth-child(5){transition-delay:.02s}\n    .nav-wrap .links>:nth-child(6){transition-delay:0s}\n    .nav-wrap.open .links>*{opacity:1;transform:translateY(0);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}\n    .nav-wrap.open .links>:nth-child(1){transition-delay:.04s}\n    .nav-wrap.open .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap.open .links>:nth-child(3){transition-delay:.12s}\n    .nav-wrap.open .links>:nth-child(4){transition-delay:.16s}\n    .nav-wrap.open .links>:nth-child(5){transition-delay:.20s}\n    .nav-wrap.open .links>:nth-child(6){transition-delay:.24s}\n    .nav-wrap .links #chatdog-language-control{margin-inline:0}\n  }\n  @media(max-width:650px) and (prefers-color-scheme:dark){\n    .nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}\n  }\n  .account-assistant-message.is-waiting .account-assistant-avatar{transition:box-shadow .24s ease,border-color .24s ease}\n  .account-assistant-message.is-waiting[data-effort=\"low\"] .account-assistant-avatar{border-color:#d9f16c;animation:chatdog-avatar-lite 1.15s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"medium\"] .account-assistant-avatar{border-color:#c084fc;animation:chatdog-avatar-pro 1.65s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"high\"] .account-assistant-avatar{border-color:#fb923c;animation:chatdog-avatar-ultra 2.1s ease-in-out infinite}\n  @keyframes chatdog-avatar-lite{0%,100%{box-shadow:0 0 0 0 rgba(217,241,108,.48)}50%{box-shadow:0 0 0 6px rgba(217,241,108,0)}}\n  @keyframes chatdog-avatar-pro{0%,100%{box-shadow:0 0 0 1px rgba(192,132,252,.35),0 0 12px rgba(96,165,250,.2)}50%{box-shadow:0 0 0 5px rgba(192,132,252,.12),0 0 18px rgba(192,132,252,.42)}}\n  @keyframes chatdog-avatar-ultra{0%,100%{box-shadow:0 0 0 1.5px rgba(251,146,60,.45),0 0 14px rgba(168,85,247,.25)}50%{box-shadow:0 0 0 6px rgba(244,63,94,.16),0 0 22px rgba(251,146,60,.48)}}\n  .account-wait-card{position:relative;overflow:hidden;min-width:min(280px,calc(100vw - 96px));max-width:440px;padding:12px 15px 13px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(155deg,rgba(22,25,35,.94),rgba(13,15,22,.96));box-shadow:0 12px 30px rgba(0,0,0,.35);display:grid;gap:9px;white-space:normal}\n  .account-wait-card[data-effort=\"low\"]{border-color:rgba(217,241,108,.26);background:linear-gradient(155deg,rgba(22,29,20,.94),rgba(12,16,14,.96))}\n  .account-wait-card[data-effort=\"medium\"]{border-color:rgba(192,132,252,.28);background:linear-gradient(155deg,rgba(24,20,38,.94),rgba(13,15,24,.96))}\n  .account-wait-card[data-effort=\"high\"]{border-color:rgba(251,146,60,.34);background:linear-gradient(155deg,rgba(35,20,28,.95),rgba(16,14,26,.97));box-shadow:0 14px 36px rgba(0,0,0,.42),0 0 24px rgba(251,146,60,.08)}\n  .account-wait-rail{position:absolute;top:0;left:0;right:0;height:2px;background:rgba(255,255,255,.06);overflow:hidden}\n  .account-wait-rail::after{content:\"\";position:absolute;top:0;bottom:0;width:44%;left:-44%;border-radius:999px}\n  .account-wait-card[data-effort=\"low\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#a3e635,#d9f16c,transparent);animation:chatdog-wait-sweep 1.05s cubic-bezier(.4,0,.2,1) infinite}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#60a5fa,#c084fc,transparent);animation:chatdog-wait-sweep 1.55s ease-in-out infinite}\n  .account-wait-card[data-effort=\"high\"] .account-wait-rail::after{width:56%;left:-56%;background:linear-gradient(90deg,transparent,#fb923c,#f43f5e,#a855f7,transparent);animation:chatdog-wait-sweep 2.1s ease-in-out infinite}\n  @keyframes chatdog-wait-sweep{0%{transform:translateX(0)}100%{transform:translateX(330%)}}\n  .account-wait-head{display:flex;align-items:center;gap:9px;min-width:0}\n  .account-wait-emblem{width:22px;height:22px;flex:none;display:grid;place-items:center;position:relative}\n  .account-wait-bars{display:flex;align-items:flex-end;justify-content:center;gap:2.5px;height:15px}\n  .account-wait-bars i{display:block;width:3px;height:15px;transform-origin:bottom;border-radius:999px;background:#d9f16c;animation:chatdog-wait-bar .72s ease-in-out infinite}\n  .account-wait-bars i:nth-child(2){animation-delay:.12s;background:#bef264}\n  .account-wait-bars i:nth-child(3){animation-delay:.24s;background:#86efac}\n  .account-wait-bars i:nth-child(4){animation-delay:.36s;background:#d9f16c}\n  @keyframes chatdog-wait-bar{0%,100%{transform:scaleY(.34);opacity:.45}50%{transform:scaleY(1);opacity:1}}\n  .account-wait-orbit{position:relative;width:20px;height:20px;display:grid;place-items:center}\n  .account-wait-orbit::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(192,132,252,.2);border-top-color:#c084fc;border-right-color:#60a5fa;animation:chatdog-wait-spin 1.25s linear infinite}\n  .account-wait-orbit i{width:6px;height:6px;border-radius:50%;background:linear-gradient(135deg,#c084fc,#60a5fa);animation:chatdog-wait-core 1.25s ease-in-out infinite}\n  @keyframes chatdog-wait-spin{to{transform:rotate(360deg)}}\n  @keyframes chatdog-wait-core{0%,100%{transform:scale(.78);opacity:.65}50%{transform:scale(1.22);opacity:1}}\n  .account-wait-ultra{position:relative;width:22px;height:22px;display:grid;place-items:center}\n  .account-wait-ultra::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:#fb923c;border-right-color:#f43f5e;animation:chatdog-wait-spin 1.8s linear infinite}\n  .account-wait-ultra::after{content:\"\";position:absolute;inset:3px;border-radius:50%;border:1.5px solid transparent;border-bottom-color:#a855f7;border-left-color:#fbbf24;animation:chatdog-wait-spin 1.25s linear infinite reverse}\n  .account-wait-ultra i{width:5.5px;height:5.5px;border-radius:50%;background:radial-gradient(circle,#fde047 0%,#fb923c 55%,#f43f5e 100%);box-shadow:0 0 10px rgba(251,146,60,.8);animation:chatdog-wait-core 1.6s ease-in-out infinite}\n  .account-wait-badge{flex:none;padding:2px 7px;border-radius:999px;font:700 10px/1.3 var(--mono);letter-spacing:.03em}\n  .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:rgba(217,241,108,.16);color:#e4f88a;border:1px solid rgba(217,241,108,.3)}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:rgba(192,132,252,.16);color:#e2c6ff;border:1px solid rgba(192,132,252,.32)}\n  .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,rgba(251,146,60,.22),rgba(168,85,247,.22));color:#fed7aa;border:1px solid rgba(251,146,60,.36)}\n  .account-wait-label{min-width:0;flex:1;font:500 13px/1.35 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:chatdog-text-shimmer 2.1s linear infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#aeb8a6 0%,#f0fcd0 50%,#aeb8a6 100%);animation-duration:1.45s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#b7b0d6 0%,#f3e8ff 48%,#bae6fd 62%,#b7b0d6 100%);animation-duration:1.95s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#d4a998 0%,#ffedd5 45%,#f5d0fe 65%,#d4a998 100%);animation-duration:2.35s}\n  @keyframes chatdog-text-shimmer{0%{background-position:100% 0}100%{background-position:-120% 0}}\n  .account-wait-timer{flex:none;font:600 11px/1 var(--mono);color:#8f96a6;font-variant-numeric:tabular-nums}\n  .account-wait-lines{display:grid;gap:6px}\n  .account-wait-line{height:6px;border-radius:999px;background-size:240% 100%;animation:chatdog-line-shimmer 1.6s ease-in-out infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(217,241,108,.08) 0%,rgba(217,241,108,.24) 50%,rgba(217,241,108,.08) 100%);animation-duration:1.2s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(192,132,252,.09) 0%,rgba(192,132,252,.26) 50%,rgba(96,165,250,.12) 75%,rgba(192,132,252,.09) 100%);animation-duration:1.65s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(251,146,60,.1) 0%,rgba(244,63,94,.24) 45%,rgba(168,85,247,.26) 70%,rgba(251,146,60,.1) 100%);animation-duration:2.1s}\n  .account-wait-line:nth-child(2){animation-delay:.18s}\n  .account-wait-line:nth-child(3){animation-delay:.36s}\n  @keyframes chatdog-line-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}\n  @media(prefers-color-scheme:light){\n    .account-wait-card{box-shadow:0 8px 22px rgba(24,36,24,.08)}\n    .account-wait-card[data-effort=\"low\"]{background:linear-gradient(155deg,#f8fcf0,#eef5e3);border-color:#c6dca0}\n    .account-wait-card[data-effort=\"medium\"]{background:linear-gradient(155deg,#faf6ff,#f0ebfc);border-color:#d8c4f7}\n    .account-wait-card[data-effort=\"high\"]{background:linear-gradient(155deg,#fff8f3,#fdf0f5);border-color:#f6c5a3;box-shadow:0 10px 26px rgba(194,65,12,.09)}\n    .account-wait-rail{background:rgba(0,0,0,.04)}\n    .account-wait-bars i{background:#4d7c0f}\n    .account-wait-bars i:nth-child(2){background:#65a30d}\n    .account-wait-bars i:nth-child(3){background:#15803d}\n    .account-wait-bars i:nth-child(4){background:#4d7c0f}\n    .account-wait-orbit::before{border-color:rgba(124,58,237,.16);border-top-color:#7c3aed;border-right-color:#2563eb}\n    .account-wait-orbit i{background:linear-gradient(135deg,#7c3aed,#2563eb)}\n    .account-wait-ultra::before{border-top-color:#ea580c;border-right-color:#e11d48}\n    .account-wait-ultra::after{border-bottom-color:#9333ea;border-left-color:#d97706}\n    .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:#e7f3cf;color:#365314;border-color:#bfd692}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:#ede4ff;color:#5b21b6;border-color:#d4bdfb}\n    .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,#ffedd5,#f3e8ff);color:#9a3412;border-color:#fdba74}\n    .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#3f6212 0%,#1a2e05 50%,#3f6212 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#5b21b6 0%,#1e3a8a 50%,#5b21b6 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#9a3412 0%,#6b21a8 50%,#9a3412 100%)}\n    .account-wait-timer{color:#5b675b}\n    .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(77,124,15,.1) 0%,rgba(77,124,15,.26) 50%,rgba(77,124,15,.1) 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(124,58,237,.1) 0%,rgba(124,58,237,.25) 50%,rgba(37,99,235,.14) 75%,rgba(124,58,237,.1) 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(234,88,12,.11) 0%,rgba(225,29,72,.22) 48%,rgba(147,51,234,.22) 72%,rgba(234,88,12,.11) 100%)}\n  }\n  @media(prefers-reduced-motion:reduce){\n    #account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}\n    .account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line,.scifi-nebula,.scifi-orbital,.scifi-holo-grid,.scifi-scan-beam,.scifi-task-aurora,.scifi-transition-sweep,.scifi-mode-hud,.scifi-hud-bracket,.scifi-hud-bar i,.account-effort-trigger.is-lock-sheen::after,.account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread,.account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread,.account-main.is-entering-chat .account-composer-shell{animation:none!important}\n    .scifi-mode-hud{display:none!important}\n    .scifi-layer{transition:none!important}\n    .account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}\n    .account-stream-cursor{opacity:.6}\n  }\n  /* Ultimate Sci-Fi Dual-Mode Dynamic Backgrounds (Chat: Neural Cosmos / Task: Cyber Command) */\n  .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d1738 0%,#060a18 44%,#02040a 100%)!important;transition:background .7s ease}\n  .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#06303c 0%,#04141e 44%,#02070b 100%)!important}\n  .account-main>:not(.account-scifi-bg){z-index:2}\n  .account-scifi-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;user-select:none;contain:strict}\n  .scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}\n  .account-workspace:not([data-mode=\"task\"]) .scifi-chat-layer,.account-workspace[data-mode=\"chat\"] .scifi-chat-layer{opacity:1;transform:scale(1)}\n  .account-workspace[data-mode=\"task\"] .scifi-task-layer{opacity:1;transform:scale(1)}\n  .scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}\n  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid{display:none}\n  .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.62;will-change:transform}\n  .scifi-nebula--a{width:min(68vw,740px);height:min(58vh,520px);top:-14%;left:-8%;background:radial-gradient(circle at 42% 45%,rgba(79,70,229,.52) 0%,rgba(56,189,248,.26) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}\n  .scifi-nebula--b{width:min(64vw,700px);height:min(58vh,540px);top:8%;right:-12%;background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.46) 0%,rgba(236,72,153,.2) 45%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}\n  .scifi-nebula--c{width:min(74vw,820px);height:min(44vh,380px);bottom:-18%;left:14%;background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.38) 0%,rgba(129,140,248,.22) 45%,rgba(217,241,108,.09) 65%,transparent 76%);animation:chatdog-nebula-c 19s ease-in-out infinite alternate}\n  @keyframes chatdog-nebula-a{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(6%,7%,0) scale(1.12)}}\n  @keyframes chatdog-nebula-b{0%{transform:translate3d(0,0,0) scale(1.04)}100%{transform:translate3d(-7%,5%,0) scale(.94)}}\n  @keyframes chatdog-nebula-c{0%{transform:translate3d(-3%,0,0) scale(1)}100%{transform:translate3d(5%,-5%,0) scale(1.08)}}\n  .scifi-orbital{position:absolute;left:50%;top:46%;border-radius:50%;border:1px solid rgba(129,140,248,.14);box-shadow:0 0 36px rgba(99,102,241,.08) inset;transform-origin:center}\n  .scifi-orbital--outer{width:min(82vw,840px);height:min(82vw,840px);margin-left:calc(min(82vw,840px)/-2);margin-top:calc(min(82vw,840px)/-2);border-top-color:rgba(56,189,248,.34);border-right-color:rgba(192,132,252,.24);animation:chatdog-orbit-spin 48s linear infinite}\n  .scifi-orbital--inner{width:min(54vw,540px);height:min(54vw,540px);margin-left:calc(min(54vw,540px)/-2);margin-top:calc(min(54vw,540px)/-2);border-style:dashed;border-color:rgba(168,85,247,.16);border-bottom-color:rgba(56,189,248,.32);animation:chatdog-orbit-spin 34s linear infinite reverse}\n  @keyframes chatdog-orbit-spin{from{transform:rotate(0deg) scaleY(.58)}to{transform:rotate(360deg) scaleY(.58)}}\n  .scifi-horizon-glow{position:absolute;left:-10%;right:-10%;bottom:-14%;height:38%;filter:blur(54px);opacity:.78}\n  .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 38%,transparent 72%)}\n  .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(16,185,129,.44) 0%,rgba(6,182,212,.26) 40%,transparent 72%)}\n  .scifi-task-aurora{position:absolute;inset:-8% -6% auto -6%;height:62%;background:radial-gradient(ellipse at 24% 18%,rgba(6,182,212,.28) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(16,185,129,.26) 0%,transparent 50%),radial-gradient(ellipse at 50% 48%,rgba(52,211,153,.12) 0%,transparent 55%);filter:blur(56px);animation:chatdog-task-breathe 14s ease-in-out infinite alternate}\n  @keyframes chatdog-task-breathe{0%{opacity:.72;transform:scale(1)}100%{opacity:1;transform:scale(1.06)}}\n  .scifi-holo-grid{position:absolute;left:-32%;right:-32%;bottom:-14%;height:64%;transform-origin:50% 100%;transform:perspective(560px) rotateX(68deg);background-image:linear-gradient(to right,rgba(34,211,238,.3) 1px,transparent 1px),linear-gradient(to bottom,rgba(16,185,129,.34) 1px,transparent 1px);background-size:60px 60px;mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);animation:chatdog-grid-scroll 5.2s linear infinite;opacity:.92}\n  @keyframes chatdog-grid-scroll{from{background-position:0 0}to{background-position:0 60px}}\n  .scifi-scan-beam{position:absolute;left:0;right:0;top:-12%;height:140px;background:linear-gradient(to bottom,transparent 0%,rgba(34,211,238,.06) 55%,rgba(52,211,153,.24) 97%,rgba(167,243,208,.55) 100%);opacity:.55;animation:chatdog-scan-beam 9s cubic-bezier(.4,0,.2,1) infinite}\n  @keyframes chatdog-scan-beam{0%{transform:translateY(-15vh);opacity:0}12%{opacity:.55}82%{opacity:.45}100%{transform:translateY(112vh);opacity:0}}\n  .scifi-hud-brackets{position:absolute;inset:14px;pointer-events:none;opacity:.52}\n  .scifi-hud-brackets i{position:absolute;width:22px;height:22px;border-color:rgba(52,211,153,.55);border-style:solid;border-width:0}\n  .scifi-hud-brackets i:nth-child(1){top:0;left:0;border-top-width:1.5px;border-left-width:1.5px;border-top-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(2){top:0;right:0;border-top-width:1.5px;border-right-width:1.5px;border-top-right-radius:4px}\n  .scifi-hud-brackets i:nth-child(3){bottom:0;left:0;border-bottom-width:1.5px;border-left-width:1.5px;border-bottom-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(4){bottom:0;right:0;border-bottom-width:1.5px;border-right-width:1.5px;border-bottom-right-radius:4px}\n  .scifi-transition-sweep{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(56,189,248,.16) 47%,rgba(192,132,252,.22) 50%,rgba(52,211,153,.16) 53%,transparent 70%);transform:translateX(-110%)}\n  .scifi-transition-sweep.is-sweeping{animation:chatdog-phase-sweep .72s cubic-bezier(.22,1,.36,1) forwards}\n  @keyframes chatdog-phase-sweep{0%{opacity:0;transform:translateX(-105%)}22%{opacity:1}100%{opacity:0;transform:translateX(105%)}}\n  .scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 62% 60% at 50% 44%,rgba(2,5,14,.46) 0%,rgba(2,5,14,.16) 58%,transparent 100%),linear-gradient(to top,rgba(2,5,14,.62) 0%,transparent 18%)}\n  .account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 60% at 50% 44%,rgba(2,10,14,.48) 0%,rgba(2,10,14,.18) 58%,transparent 100%),linear-gradient(to top,rgba(2,9,13,.66) 0%,transparent 18%)}\n  .account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}\n  .account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}\n  .account-composer-shell{background:rgba(8,11,20,.86);backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);border-color:rgba(129,140,248,.22);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(79,70,229,.12)}\n  .account-composer-shell:focus-within{border-color:rgba(129,140,248,.46);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 34px rgba(99,102,241,.2)}\n  .account-composer{background:rgba(14,18,30,.86);border-color:rgba(255,255,255,.11)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(4,14,19,.86);border-color:rgba(52,211,153,.24);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(16,185,129,.12)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell:focus-within{border-color:rgba(52,211,153,.52);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 36px rgba(6,182,212,.22)}\n  .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(7,19,26,.88);border-color:rgba(52,211,153,.14)}\n  .account-user-message{background:rgba(24,31,56,.88);border-color:rgba(129,140,248,.32);color:#f3f6fc;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 24px rgba(0,0,0,.32)}\n  .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(10,34,42,.88);border-color:rgba(52,211,153,.32);color:#ecfdf5}\n  .account-assistant-message{padding:13px 16px;border-radius:18px;background:rgba(7,10,20,.78);border:1px solid rgba(148,163,184,.16);color:#eef2f8;backdrop-filter:blur(18px) saturate(125%);-webkit-backdrop-filter:blur(18px) saturate(125%);box-shadow:0 12px 32px rgba(0,0,0,.36);text-shadow:none}\n  .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(4,14,19,.80);border-color:rgba(52,211,153,.18);color:#ecf6f3}\n  .account-home-mode{letter-spacing:.14em;padding-inline-start:.14em;text-shadow:0 0 18px rgba(129,140,248,.4)}\n  .account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}\n  .account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}\n  .account-workspace[data-mode=\"task\"] .account-home-avatar{box-shadow:0 0 0 1px rgba(52,211,153,.42),0 0 34px rgba(16,185,129,.28)}\n  .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{position:relative;overflow:hidden;cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(16,185,129,.12);border:1px solid rgba(52,211,153,.28);color:#d1fae5;box-shadow:0 0 16px rgba(16,185,129,.1)}\n  .account-effort-trigger.is-lock-sheen{animation:chatdog-lock-pulse .85s cubic-bezier(.16,1,.3,1)}\n  .account-effort-trigger.is-lock-sheen::after{content:\"\";position:absolute;inset:0;background:linear-gradient(110deg,transparent 20%,rgba(167,243,208,.55) 48%,rgba(217,241,108,.45) 54%,transparent 80%);transform:translateX(-120%);animation:chatdog-lock-sheen .72s cubic-bezier(.22,1,.36,1) .14s forwards}\n  @keyframes chatdog-lock-pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.7),0 0 28px rgba(34,211,238,.55)}45%{box-shadow:0 0 0 7px rgba(52,211,153,0),0 0 22px rgba(16,185,129,.35)}100%{box-shadow:0 0 16px rgba(16,185,129,.1)}}\n  @keyframes chatdog-lock-sheen{0%{transform:translateX(-120%)}100%{transform:translateX(140%)}}\n  /* AAA Cinematic Mode Transition HUD & Stage Materialization */\n  .scifi-mode-hud{position:absolute;top:60px;left:50%;z-index:6;transform:translateX(-50%);display:grid;grid-template-columns:8px minmax(0,1fr) 8px;align-items:center;column-gap:12px;padding:7px 14px;border-radius:12px;overflow:hidden;isolation:isolate;-webkit-mask-image:-webkit-radial-gradient(white,black);pointer-events:none;opacity:0;visibility:hidden;backdrop-filter:blur(16px) saturate(145%);-webkit-backdrop-filter:blur(16px) saturate(145%);max-width:calc(100% - 32px)}\n  @media(max-width:720px){.scifi-mode-hud{top:56px;padding:6px 12px;column-gap:10px}}\n  .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(4,24,30,.86),rgba(6,38,34,.82));border:1px solid rgba(52,211,153,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(16,185,129,.26),inset 0 1px 0 rgba(167,243,208,.35)}\n  .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(12,16,38,.86),rgba(24,14,44,.82));border:1px solid rgba(129,140,248,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(99,102,241,.26),inset 0 1px 0 rgba(199,210,254,.35)}\n  .scifi-mode-hud.is-playing{visibility:visible;animation:chatdog-aaa-hud 1.12s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-aaa-hud{0%{opacity:0;transform:translateX(-50%) translateY(-8px) scale(.95)}16%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-6px) scale(1.02)}}\n  .scifi-hud-bracket{width:8px;align-self:stretch;min-height:32px;margin-block:1px;border-style:solid;border-width:0;opacity:.92}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#34d399;filter:drop-shadow(0 0 6px rgba(52,211,153,.7))}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#818cf8;filter:drop-shadow(0 0 6px rgba(129,140,248,.7))}\n  .scifi-hud-bracket--l{border-top-width:2px;border-left-width:2px;border-bottom-width:2px;border-radius:3px 0 0 3px}\n  .scifi-hud-bracket--r{border-top-width:2px;border-right-width:2px;border-bottom-width:2px;border-radius:0 3px 3px 0}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--l{animation:chatdog-bracket-l .48s cubic-bezier(.16,1,.3,1) forwards}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--r{animation:chatdog-bracket-r .48s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-bracket-l{0%{transform:translateX(-14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  @keyframes chatdog-bracket-r{0%{transform:translateX(14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  .scifi-hud-core{display:grid;justify-items:stretch;gap:3px;text-align:center;min-width:0}\n  .scifi-hud-kicker{font:700 9.5px/1.1 var(--mono);letter-spacing:.22em;text-indent:.22em;text-transform:uppercase;opacity:.85;white-space:nowrap}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#6ee7b7}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#a5b4fc}\n  .scifi-hud-title{font:700 12.5px/1.25 var(--sans);letter-spacing:.12em;text-indent:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#ecfdf5;text-shadow:0 0 14px rgba(52,211,153,.55)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#eef2ff;text-shadow:0 0 14px rgba(129,140,248,.55)}\n  .scifi-mode-hud.is-playing .scifi-hud-title{animation:chatdog-hud-track .46s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-hud-track{0%{opacity:.35;transform:scale(.96)}100%{opacity:1;transform:scale(1)}}\n  .scifi-hud-bar{width:100%;height:2px;margin-top:2px;border-radius:999px;background:rgba(255,255,255,.14);overflow:hidden}\n  .scifi-hud-bar i{display:block;height:100%;width:100%;transform-origin:center center;transform:scaleX(0)}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bar i{background:linear-gradient(90deg,#06b6d4,#34d399,#d9f16c)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bar i{background:linear-gradient(90deg,#6366f1,#38bdf8,#c084fc)}\n  .scifi-mode-hud.is-playing .scifi-hud-bar i{animation:chatdog-hud-charge .62s cubic-bezier(.22,1,.36,1) .04s forwards}\n  @keyframes chatdog-hud-charge{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}\n  .account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread{animation:chatdog-stage-in-task .54s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread{animation:chatdog-stage-in-chat .5s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-composer-shell{animation:chatdog-composer-snap .48s cubic-bezier(.16,1,.3,1)}\n  @keyframes chatdog-stage-in-task{0%{opacity:.22;transform:scale(.955) translateY(8px);filter:brightness(1.25)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-stage-in-chat{0%{opacity:.28;transform:scale(1.03) translateY(-6px);filter:brightness(1.18)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}\n  .account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}\n  .account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}\n  @media(prefers-color-scheme:light){\n    .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}\n    .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}\n    .scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}\n    .scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}\n    .scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}\n    .scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}\n    .scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}\n    .scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}\n    .scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}\n    .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}\n    .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(13,148,136,.24) 0%,rgba(8,145,178,.14) 42%,transparent 72%)}\n    .scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(8,145,178,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(13,148,136,.18) 0%,transparent 50%)}\n    .scifi-holo-grid{background-image:linear-gradient(to right,rgba(13,148,136,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(8,145,178,.24) 1px,transparent 1px);opacity:.62}\n    .scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(8,145,178,.05) 55%,rgba(13,148,136,.18) 97%,rgba(13,148,136,.35) 100%)}\n    .scifi-hud-brackets i{border-color:rgba(13,148,136,.42)}\n    .scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}\n    .account-home p{color:#4b5870;text-shadow:none}\n    .account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}\n    .account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}\n    .account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}\n    .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(238,250,247,.84);border-color:rgba(13,148,136,.24);box-shadow:0 12px 32px rgba(13,74,68,.1)}\n    .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.9);border-color:rgba(13,148,136,.2)}\n    .account-user-message{background:rgba(234,240,252,.92);border-color:rgba(99,102,241,.24);color:#182036;box-shadow:0 6px 18px rgba(30,41,82,.06)}\n    .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(227,246,241,.92);border-color:rgba(13,148,136,.26);color:#11302b}\n    .account-assistant-message{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.16);color:#182032;box-shadow:0 8px 24px rgba(15,23,42,.06);text-shadow:none}\n    .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(249,254,252,.90);border-color:rgba(13,148,136,.18);color:#142c27}\n    .account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}\n    .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#115e59;box-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(236,253,245,.94),rgba(232,250,248,.92));border-color:rgba(13,148,136,.42);box-shadow:0 12px 30px rgba(13,74,68,.14)}\n    .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(238,242,255,.94),rgba(245,243,255,.92));border-color:rgba(99,102,241,.38);box-shadow:0 12px 30px rgba(49,46,129,.14)}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#0f766e}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#064e3b;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e1b4b;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#0d9488;filter:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#4f46e5;filter:none}\n    .scifi-hud-bar{background:rgba(0,0,0,.08)}\n  }\n\n  /* =========================================================================\n     ChatDOG v2.1.0 — Tier 1/2/3 Workspace UX, Syntax/Math/Tables, Task Board,\n     Grounding Citations, Quick Settings, Manual Theme & Battery-Saver Modes\n     ========================================================================= */\n  .account-top-action{width:34px;height:34px;border-radius:10px;border:1px solid rgba(148,163,184,.2);background:rgba(15,23,42,.52);color:#cbd5e1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease,transform .12s ease;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}\n  .account-top-action:hover{background:rgba(99,102,241,.22);border-color:rgba(129,140,248,.48);color:#f8fafc}\n  .account-top-action:active{transform:scale(.94)}\n  .account-top-action[hidden]{display:none}\n\n  .account-websearch-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#9ca3af;font:500 12.5px/1 var(--sans);cursor:pointer;flex:none;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-websearch-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:#e5e7eb}\n  .account-websearch-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.18);border-color:rgba(56,189,248,.58);color:#bae6fd;box-shadow:0 0 16px rgba(56,189,248,.22)}\n  @media(max-width:520px){.account-websearch-btn span{display:none}.account-websearch-btn{padding:0 9px}}\n\n  .account-assistant-body{min-width:0;flex:1;display:grid;gap:10px}\n  .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;padding-top:6px}\n  .account-msg-act-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#a1a1aa;font:500 12.5px/1 var(--sans);cursor:pointer;transition:background-color .18s ease,border-color .18s ease,color .18s ease,transform .18s ease}\n  .account-msg-act-btn:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);color:#f4f4f5;transform:translateY(-1px)}\n  .account-msg-act-btn:active{transform:translateY(0)}\n  .account-msg-act-btn.is-active{background:rgba(16,185,129,.15);border-color:rgba(16,185,129,.4);color:#6ee7b7}\n  .account-msg-act-btn svg{flex-shrink:0;opacity:.85}\n\n  .account-user-message{position:relative}\n  .account-user-edit-btn{align-self:flex-end;width:fit-content;max-width:max-content;flex:none;display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:3px 10px;border-radius:999px;border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#cbd5e1;font:500 11.5px/1.25 var(--sans);cursor:pointer;opacity:.82;transition:opacity .15s ease,background .15s ease,border-color .15s ease,color .15s ease}\n  .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{opacity:1;background:rgba(129,140,248,.22);border-color:rgba(129,140,248,.46);color:#eef2ff}\n  .account-truncated-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:9px 12px;border-radius:12px;background:rgba(245,158,11,.12);border:1px solid rgba(251,191,36,.36);color:#fde68a;font:500 12.5px/1.4 var(--sans)}\n  .account-continue-btn{flex:none;display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;border:1px solid rgba(251,191,36,.56);background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));color:#fef3c7;font:600 12px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,transform .12s ease,box-shadow .15s ease}\n  .account-continue-btn:hover{background:linear-gradient(135deg,rgba(245,158,11,.46),rgba(234,88,12,.42));transform:translateY(-1px);box-shadow:0 4px 12px rgba(245,158,11,.24)}\n  .account-user-message.is-editing{max-width:100%;width:min(560px,100%)}\n  .account-user-edit-box{display:grid;gap:8px;width:100%}\n  .account-user-edit-input{width:100%;min-height:66px;padding:9px 11px;border-radius:10px;border:1px solid rgba(129,140,248,.45);background:rgba(8,12,24,.78);color:#f8fafc;font:400 14.5px/1.5 var(--sans);resize:vertical}\n  .account-user-edit-actions{display:flex;justify-content:flex-end;gap:8px}\n  .account-user-edit-cancel,.account-user-edit-save{padding:6px 12px;border-radius:8px;font:600 12px/1 var(--sans);cursor:pointer;border:1px solid transparent}\n  .account-user-edit-cancel{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(148,163,184,.22)}\n  .account-user-edit-save{background:linear-gradient(135deg,#6366f1,#38bdf8);color:#ffffff}\n\n  /* Upgraded Code Blocks with Language Header + Syntax Highlighting */\n  .account-code-block{margin:10px 0;border-radius:13px;overflow:hidden;border:1px solid rgba(148,163,184,.2);background:rgba(7,10,20,.92);box-shadow:0 8px 22px rgba(0,0,0,.32)}\n  .account-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(148,163,184,.14)}\n  .account-code-lang{font:600 10.5px/1 var(--mono);letter-spacing:.09em;color:#94a3b8}\n  .account-code-copy{padding:4px 9px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:rgba(255,255,255,.05);color:#cbd5e1;font:500 11.5px/1 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease}\n  .account-code-copy:hover{background:rgba(129,140,248,.22);color:#ffffff}\n  .account-code-copy.is-copied{background:rgba(16,185,129,.22);border-color:rgba(52,211,153,.5);color:#a7f3d0}\n  .account-code-block pre{margin:0!important;padding:12px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;overflow-x:auto;font:400 13px/1.6 var(--mono);color:#e2e8f0}\n  .tok-kw{color:#c084fc;font-weight:600}\n  .tok-str{color:#86efac}\n  .tok-com{color:#64748b;font-style:italic}\n  .tok-num{color:#fbbf24}\n  .tok-fn{color:#38bdf8}\n  .tok-lit{color:#fb7185}\n  .tok-tag{color:#7dd3fc}\n\n  /* Responsive Markdown Tables */\n  .account-md-table-wrap{margin:10px 0;overflow-x:auto;border-radius:12px;border:1px solid rgba(148,163,184,.2);background:rgba(8,12,24,.64)}\n  .account-md-table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.45}\n  .account-md-table th,.account-md-table td{padding:9px 12px;border-bottom:1px solid rgba(148,163,184,.14);text-align:left}\n  .account-md-table th{background:rgba(99,102,241,.14);color:#e0e7ff;font-weight:700;white-space:nowrap}\n  .account-md-table tr:last-child td{border-bottom:0}\n  .account-md-table tbody tr:hover{background:rgba(255,255,255,.03)}\n\n  /* Zero-Dependency Safe LaTeX Math Styling */\n  .account-math-block{margin:10px 0;padding:12px 16px;border-radius:12px;background:rgba(15,23,42,.56);border:1px solid rgba(129,140,248,.22);font:500 17px/1.55 Georgia,\"Times New Roman\",serif;text-align:center;overflow-x:auto;color:#f1f5f9}\n  .account-math-inline{font:500 1.03em/1.2 Georgia,\"Times New Roman\",serif;padding:0 2px;color:#e0e7ff}\n  .math-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 4px;line-height:1.15;font-size:.88em}\n  .math-num{padding:0 4px 2px;border-bottom:1px solid currentColor}\n  .math-den{padding:2px 4px 0}\n  .math-sqrt{display:inline-flex;align-items:baseline;margin:0 2px}\n  .math-sqrt-sign{font-size:1.12em;margin-right:1px}\n  .math-rad{border-top:1px solid currentColor;padding:0 3px}\n  .math-bf{font-weight:700}\n  .math-rm{font-family:var(--sans);font-style:normal}\n\n  /* Grounding Source Citation Chips */\n  .account-sources-bar{display:grid;gap:6px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12)}\n  .account-sources-label{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc}\n  .account-sources-list{display:flex;flex-wrap:wrap;gap:6px}\n  .account-source-chip{display:inline-flex;align-items:center;gap:6px;max-width:260px;padding:5px 10px;border-radius:999px;border:1px solid rgba(56,189,248,.26);background:rgba(14,165,233,.1);color:#e0f2fe;text-decoration:none;font:500 12px/1.2 var(--sans);transition:background .15s ease,border-color .15s ease,transform .12s ease}\n  .account-source-chip:hover{background:rgba(14,165,233,.22);border-color:rgba(56,189,248,.58);transform:translateY(-1px)}\n  .account-source-dot{width:6px;height:6px;border-radius:50%;background:#38bdf8;flex:none}\n  .account-source-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-source-host{color:#7dd3fc;font:400 10.5px var(--mono);flex:none}\n\n  /* Interactive Task Mode Checklist Board & Progress Bar */\n  .account-task-progress{margin:8px 0 10px;padding:10px 12px;border-radius:12px;background:rgba(16,185,129,.1);border:1px solid rgba(52,211,153,.28);display:grid;gap:7px}\n  .account-task-progress.is-complete{background:rgba(16,185,129,.18);border-color:rgba(52,211,153,.58)}\n  .account-task-progress-head{display:flex;align-items:center;justify-content:space-between;font:600 12px/1 var(--sans);color:#a7f3d0}\n  .account-task-progress-pct{font-family:var(--mono);color:#d9f16c}\n  .account-task-progress-track{height:6px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}\n  .account-task-progress-fill{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#06b6d4,#34d399,#d9f16c);transition:width .28s cubic-bezier(.22,1,.36,1)}\n  .account-task-list{list-style:none!important;padding-left:0!important;display:grid;gap:7px;margin:6px 0}\n  .account-task-item{padding:9px 11px;border-radius:11px;border:1px solid rgba(52,211,153,.18);background:rgba(8,22,26,.55);transition:border-color .16s ease,background .16s ease,opacity .16s ease}\n  .account-task-item.is-done{background:rgba(16,185,129,.08);border-color:rgba(52,211,153,.32)}\n  .account-task-item.is-done .account-task-step-body{text-decoration:line-through;opacity:.62}\n  .account-task-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}\n  .account-task-check-label{display:flex;align-items:flex-start;gap:9px;flex:1;min-width:0;cursor:pointer}\n  .account-task-check{width:17px;height:17px;margin-top:2px;flex:none;accent-color:#10b981;cursor:pointer}\n  .account-task-step-body{min-width:0;flex:1}\n  .account-task-ask-btn{flex:none;padding:4px 9px;border-radius:8px;border:1px solid rgba(52,211,153,.3);background:rgba(16,185,129,.12);color:#a7f3d0;font:600 11px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,border-color .15s ease}\n  .account-task-ask-btn:hover{background:rgba(16,185,129,.26);border-color:rgba(110,231,183,.62);color:#ecfdf5}\n\n  /* Sidebar Pin, Rename, Inline Input & Search Snippet */\n  .account-history-row.is-pinned .account-history-open{border-left:2px solid #facc15;padding-left:8px}\n  .account-history-copy{display:grid;gap:2px;min-width:0;flex:1;text-align:left}\n  .account-history-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-snippet{font:400 11px/1.25 var(--sans);font-style:normal;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-actions{display:flex;align-items:center;gap:1px;flex:none}\n  @media(hover:hover) and (pointer:fine){\n    .account-history-actions{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:2px 3px;border-radius:8px;background:rgba(20,22,28,.95);border:1px solid rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(8,9,12,.92);opacity:0;pointer-events:none;transition:opacity .14s ease}\n    .account-history-row:hover .account-history-actions,.account-history-row:focus-within .account-history-actions{opacity:1;pointer-events:auto}\n    .account-history-row:hover .account-history-open small,.account-history-row:focus-within .account-history-open small{opacity:0}\n  }\n  .account-history-pin,.account-history-rename{flex:0 0 24px;width:24px;height:26px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:13px;cursor:pointer;opacity:.65;transition:background .14s ease,color .14s ease,opacity .14s ease}\n  .account-history-pin.is-pinned{color:#facc15;opacity:1}\n  .account-history-row:hover .account-history-pin,.account-history-row:hover .account-history-rename{opacity:1}\n  .account-history-pin:hover,.account-history-rename:hover{background:#2a2d36;color:#e2e8f0}\n  .account-history-rename-form{display:flex;align-items:center;gap:4px;width:100%;padding:2px 0}\n  .account-history-rename-input{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid rgba(129,140,248,.55);background:#121520;color:#f8fafc;font:500 13px/1.2 var(--sans)}\n  .account-history-act-btn{width:26px;height:26px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:#1f2433;color:#e2e8f0;cursor:pointer;display:grid;place-items:center;font-size:13px;flex:none}\n  .account-history-act-btn.is-save{background:#4f46e5;border-color:#6366f1;color:#fff}\n\n  /* In-Workspace Quick Settings Dialog */\n  .account-settings-dialog{padding:0;border:0;background:transparent;max-width:min(500px,calc(100vw - 24px));width:100%;color:#f1f5f9;overflow:visible}\n  .account-settings-dialog::backdrop{background:rgba(3,6,15,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}\n  .account-settings-card{display:grid;gap:16px;padding:22px;border-radius:20px;background:rgba(13,17,30,.96);border:1px solid rgba(129,140,248,.26);box-shadow:0 24px 64px rgba(0,0,0,.65)}\n  .account-settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}\n  .account-settings-head h2{margin:0;font:700 18px/1.25 var(--display);color:#f8fafc}\n  .account-settings-desc{margin:4px 0 0;font:400 12.5px/1.45 var(--sans);color:#94a3b8}\n  .account-settings-group{display:grid;gap:7px}\n  .account-settings-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px}\n  .account-settings-label{font:600 12.5px/1.2 var(--sans);color:#cbd5e1}\n  .account-settings-count{font:500 11px/1 var(--mono);color:#94a3b8}\n  .account-seg-row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(148,163,184,.16)}\n  .account-seg-btn{padding:8px 8px;border:0;border-radius:9px;background:transparent;color:#94a3b8;font:600 12.5px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}\n  .account-seg-btn:hover{color:#e2e8f0;background:rgba(255,255,255,.05)}\n  .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,rgba(99,102,241,.4),rgba(14,165,233,.34));color:#ffffff;box-shadow:0 2px 10px rgba(79,70,229,.28)}\n  .account-settings-textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.24);background:rgba(7,10,20,.82);color:#f1f5f9;font:400 13.5px/1.5 var(--sans);resize:vertical;min-height:76px}\n  .account-settings-textarea:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.22)}\n  .account-settings-hint{margin:0;font:400 11.5px/1.4 var(--sans);color:#94a3b8}\n  .account-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}\n  .account-settings-status{font:500 12px/1 var(--sans);color:#6ee7b7}\n  .account-settings-done{padding:9px 18px;border:0;border-radius:10px;background:linear-gradient(135deg,#6366f1,#0ea5e9);color:#ffffff;font:700 13px/1 var(--sans);cursor:pointer}\n  .account-settings-done:hover{filter:brightness(1.08)}\n\n  /* Floating Undo / Status Toast */\n  .account-toast{position:fixed;left:50%;bottom:26px;z-index:160;transform:translate(-50%,14px);opacity:0;display:inline-flex;align-items:center;gap:10px;max-width:min(460px,calc(100vw - 24px));padding:10px 14px;border-radius:14px;background:rgba(15,23,42,.95);border:1px solid rgba(129,140,248,.38);box-shadow:0 16px 40px rgba(0,0,0,.55);color:#f1f5f9;font:500 13px/1.35 var(--sans);transition:opacity .18s ease,transform .2s cubic-bezier(.22,1,.36,1)}\n  .account-toast.is-visible{opacity:1;transform:translate(-50%,0)}\n  .account-toast[hidden]{display:none}\n  .account-toast-action{padding:5px 11px;border-radius:8px;border:0;background:linear-gradient(135deg,#6366f1,#38bdf8);color:#fff;font:700 12px/1 var(--sans);cursor:pointer;flex:none}\n  .account-toast-close{border:0;background:transparent;color:#94a3b8;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px}\n\n  /* Static Battery-Saver Background Mode */\n  html[data-bg-quality=\"minimal\"] .scifi-gl-canvas,html[data-bg-quality=\"minimal\"] .scifi-canvas,html[data-bg-quality=\"minimal\"] .scifi-layer{display:none!important}\n  html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#0f1526 0%,#070911 58%,#04060c 100%)!important}\n  html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#072226 0%,#051015 58%,#03080c 100%)!important}\n\n  /* Light Mode styling for v2.1 components (System Light OR Manual Light override) */\n  @media(prefers-color-scheme:light){\n    .account-top-action{background:rgba(255,255,255,.82);border-color:rgba(99,102,241,.2);color:#334155}\n    .account-top-action:hover{background:#e0e7ff;color:#1e1b4b}\n    .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}\n    .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1;box-shadow:none}\n    .account-msg-actions{border-top-color:rgba(15,23,42,.09)}\n    .account-msg-act-btn{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.1);color:#64748b}\n    .account-msg-act-btn:hover{background:rgba(99,102,241,.1);border-color:rgba(99,102,241,.3);color:#1e1b4b}\n    .account-msg-act-btn.is-active{background:rgba(16,185,129,.12);border-color:rgba(5,150,105,.35);color:#047857}\n    .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n    .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{background:rgba(99,102,241,.14);border-color:rgba(99,102,241,.36);color:#1e1b4b}\n    .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n    .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n    .account-continue-btn:hover{background:linear-gradient(135deg,#d97706,#b45309);box-shadow:0 4px 12px rgba(217,119,6,.28)}\n    .account-user-edit-input{background:#ffffff;color:#0f172a;border-color:#6366f1}\n    .account-code-block{background:#0f172a;border-color:#cbd5e1;box-shadow:0 6px 18px rgba(15,23,42,.08)}\n    .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n    .account-md-table th{background:#eef2ff;color:#1e1b4b}\n    .account-md-table td{color:#1e293b;border-bottom-color:#e2e8f0}\n    .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-math-inline{color:#1e1b4b}\n    .account-sources-label{color:#0369a1}\n    .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n    .account-source-host{color:#0284c7}\n    .account-task-progress{background:rgba(16,185,129,.08);border-color:rgba(13,148,136,.26)}\n    .account-task-progress-head{color:#0f766e}\n    .account-task-progress-pct{color:#047857}\n    .account-task-progress-track{background:rgba(15,23,42,.09)}\n    .account-task-item{background:rgba(255,255,255,.85);border-color:rgba(13,148,136,.22)}\n    .account-task-ask-btn{background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.28);color:#0f766e}\n    .account-history-pin:hover,.account-history-rename:hover{background:#dce3d8;color:#1e293b}\n    .account-history-rename-input{background:#ffffff;color:#0f172a}\n    .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a;box-shadow:0 24px 60px rgba(15,23,42,.18)}\n    .account-settings-head h2,.account-settings-label{color:#0f172a}\n    .account-settings-desc,.account-settings-hint,.account-settings-count{color:#64748b}\n    .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n    .account-seg-btn{color:#475569}\n    .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n    .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-settings-status{color:#059669}\n    html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#e8eefb 0%,#f4f7fc 60%,#f8fafd 100%)!important}\n    html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#def4ee 0%,#eef9f6 60%,#f5fbf9 100%)!important}\n  }\n  @media(prefers-color-scheme:light) and (hover:hover) and (pointer:fine){\n    .account-history-actions{background:rgba(232,237,229,.96);border-color:#cfd8cc;box-shadow:-12px 0 14px rgba(238,241,233,.94)}\n  }\n\n  /* Explicit Manual Light Override (works even when OS is in Dark mode) */\n  html[data-theme=\"light\"]{color-scheme:light}\n  html[data-theme=\"light\"] .account-workspace{background:#f7f8f3!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-sidebar{background:#eef2f7!important;border-right-color:#dbe3ee!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#d2efe8 0%,#eaf7f3 46%,#f5fbf9 100%)!important}\n  html[data-theme=\"light\"] .account-topbar,html[data-theme=\"light\"] .account-home-title,html[data-theme=\"light\"] .account-app-name{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-home p,html[data-theme=\"light\"] .account-composer-meta,html[data-theme=\"light\"] .account-workspace-note{color:#475569!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-new-chat,html[data-theme=\"light\"] .account-search,html[data-theme=\"light\"] .account-mode-item{background:#ffffff!important;border-color:#d8e1ec!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-mode-item.active{background:#e0e7ff!important;border-color:#818cf8!important;color:#1e1b4b!important}\n  html[data-theme=\"light\"] .account-search input{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-history-open{color:#1e293b!important}\n  html[data-theme=\"light\"] .account-history-open[aria-current=\"true\"]{background:#dfe8f6!important;color:#0f172a!important}\n  html[data-theme=\"light\"] .account-composer-shell{background:rgba(244,247,253,.88)!important;border-color:rgba(99,102,241,.24)!important;box-shadow:0 12px 32px rgba(30,41,82,.1)!important}\n  html[data-theme=\"light\"] .account-composer{background:#ffffff!important;border-color:rgba(99,102,241,.2)!important}\n  html[data-theme=\"light\"] .account-composer textarea{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-effort-trigger{color:#334155!important}\n  html[data-theme=\"light\"] .account-user-message{background:rgba(234,240,252,.94)!important;border-color:rgba(99,102,241,.26)!important;color:#182036!important}\n  html[data-theme=\"light\"] .account-assistant-message{background:rgba(255,255,255,.92)!important;border-color:rgba(99,102,241,.18)!important;color:#182032!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-top-action{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.22);color:#334155}\n  html[data-theme=\"light\"] .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.15);color:#475569}\n  html[data-theme=\"light\"] .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1}\n  html[data-theme=\"light\"] .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}\n  html[data-theme=\"light\"] .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-settings-head h2,html[data-theme=\"light\"] .account-settings-label{color:#0f172a}\n  html[data-theme=\"light\"] .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-seg-btn{color:#475569}\n  html[data-theme=\"light\"] .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n  html[data-theme=\"light\"] .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n  html[data-theme=\"light\"] .account-md-table th{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-md-table td{color:#1e293b}\n  html[data-theme=\"light\"] .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-math-inline{color:#1e1b4b}\n  html[data-theme=\"light\"] .account-task-item{background:rgba(255,255,255,.88);border-color:rgba(13,148,136,.24)}\n  html[data-theme=\"light\"] .account-task-progress-head{color:#0f766e}\n  html[data-theme=\"light\"] .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n  html[data-theme=\"light\"] .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n  html[data-theme=\"light\"] .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n  html[data-theme=\"light\"] .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n  html[data-theme=\"light\"] .account-popover{background:#ffffff;border-color:#cbd5e1;box-shadow:0 16px 40px rgba(15,23,42,.16)}\n  html[data-theme=\"light\"] .account-pop-head,html[data-theme=\"light\"] .account-pop-foot{color:#475569;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-pop-item,html[data-theme=\"light\"] .account-effort-btn{color:#1e293b}\n  html[data-theme=\"light\"] .account-pop-copy b,html[data-theme=\"light\"] .account-effort-name{color:#0f172a}\n  html[data-theme=\"light\"] .account-pop-copy small,html[data-theme=\"light\"] .account-effort-sub{color:#475569}\n  html[data-theme=\"light\"] .account-pop-item:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn[aria-checked=\"true\"]{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout{background:#ffffff;border-color:#cbd5e1;color:#334155}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout:hover{background:#e0e7ff;border-color:#818cf8;color:#1e1b4b}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"light\"] .account-history-actions{background:rgba(238,242,247,.96);border-color:#cbd5e1;box-shadow:-12px 0 14px rgba(238,242,247,.95)}}\n\n  /* Explicit Manual Dark Override (works even when OS is in Light mode) */\n  html[data-theme=\"dark\"]{color-scheme:dark}\n  html[data-theme=\"dark\"] .account-workspace{background:#050609!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-sidebar{background:#0e1017!important;border-right-color:#202534!important;color:#e2e8f0!important}\n  html[data-theme=\"dark\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#111938 0%,#090d1b 42%,#04060d 100%)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#072c38 0%,#051420 44%,#030910 100%)!important}\n  html[data-theme=\"dark\"] .account-topbar,html[data-theme=\"dark\"] .account-home-title,html[data-theme=\"dark\"] .account-app-name{color:#f8fafc!important}\n  html[data-theme=\"dark\"] .account-composer-shell{background:rgba(8,10,20,.82)!important;border-color:rgba(129,140,248,.22)!important}\n  html[data-theme=\"dark\"] .account-composer{background:rgba(16,19,32,.88)!important;border-color:rgba(148,163,184,.18)!important}\n  html[data-theme=\"dark\"] .account-composer textarea{color:#eef2ff!important}\n  html[data-theme=\"dark\"] .account-user-message{background:rgba(18,24,44,.88)!important;border-color:rgba(129,140,248,.28)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-assistant-message{background:rgba(10,13,24,.78)!important;border-color:rgba(148,163,184,.18)!important;color:#eef2f8!important}\n  html[data-theme=\"dark\"] .account-settings-card{background:rgba(13,17,30,.96);border-color:rgba(129,140,248,.28);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-settings-head h2,html[data-theme=\"dark\"] .account-settings-label{color:#f8fafc}\n  html[data-theme=\"dark\"] .account-seg-row{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.16)}\n  html[data-theme=\"dark\"] .account-seg-btn{color:#94a3b8}\n  html[data-theme=\"dark\"] .account-settings-textarea{background:rgba(7,10,20,.82);border-color:rgba(148,163,184,.24);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-user-edit-btn{background:rgba(255,255,255,.06);border-color:rgba(148,163,184,.24);color:#cbd5e1}\n  html[data-theme=\"dark\"] .account-truncated-banner{background:rgba(245,158,11,.12);border-color:rgba(251,191,36,.36);color:#fde68a}\n  html[data-theme=\"dark\"] .account-continue-btn{background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));border-color:rgba(251,191,36,.56);color:#fef3c7}\n  html[data-theme=\"dark\"] .account-profile-actions .account-signout{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.18);color:#cbd5e1}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"dark\"] .account-history-actions{background:rgba(20,22,28,.95);border-color:rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(14,16,23,.94)}}\n\n/* ========== Optimized Interface Animations (v2.4) ========== */\n@media (prefers-reduced-motion: no-preference) {\n  .message-enter {\n    animation: chatdog-msg-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;\n  }\n  .account-user-message.message-enter {\n    animation-name: chatdog-msg-enter-user;\n  }\n  .account-assistant-message.message-enter {\n    animation-name: chatdog-msg-enter-assistant;\n  }\n}\n\n@keyframes chatdog-msg-enter-user {\n  from { opacity: 0; transform: translate3d(12px, 8px, 0) scale(0.97); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n@keyframes chatdog-msg-enter-assistant {\n  from { opacity: 0; transform: translate3d(-8px, 6px, 0) scale(0.98); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n\n/* Smooth hover & interaction polish (zero permanent GPU layer bloat) */\n.account-msg-act-btn,\n.account-user-edit-btn,\n.account-send,\n.account-tool-btn,\n.account-history button,\n.account-new-chat {\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;\n}\n/* Mobile visualViewport height sync */\n.account-workspace {\n  height: var(--chatdog-vvh, 100dvh);\n}\n/* Minimal / Static battery-saver mode disables glass backdrop blur compositing */\nhtml[data-bg-quality=\"minimal\"] .account-user-message,\nhtml[data-bg-quality=\"minimal\"] .account-assistant-message,\nhtml[data-bg-quality=\"minimal\"] .account-composer-shell {\n  backdrop-filter: none !important;\n  -webkit-backdrop-filter: none !important;\n}\n.account-msg-act-btn:hover,\n.account-user-edit-btn:hover {\n  transform: translateY(-1px);\n}\n.account-send.is-ready:hover,\n.account-tool-btn:hover {\n  transform: scale(1.05);\n}\n.account-send:active,\n.account-msg-act-btn:active,\n.account-user-edit-btn:active {\n  transform: scale(0.96);\n}\n\n/* Composer focus glow */\n.account-composer-shell {\n  transition: border-color 0.22s ease, box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1);\n}\n.account-composer-shell:focus-within {\n  border-color: rgba(129, 140, 248, 0.45);\n  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15), 0 16px 42px rgba(0, 0, 0, 0.52);\n}\n\n/* Sidebar & dialog polish */\n.account-sidebar {\n  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;\n}\n#account-delete-dialog,\n.account-popover,\n.account-effort-menu {\n  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);\n}\n\n/* Reduced motion fallback */\n@media (prefers-reduced-motion: reduce) {\n  .message-enter,\n  .account-msg-act-btn,\n  .account-send,\n  .account-sidebar,\n  #account-delete-dialog {\n    animation: none !important;\n    transition: none !important;\n  }\n}\n\n/* Zero-reload in-page Shadow DOM Admin overlay host */\n#chatdog-admin-host {\n  position: fixed;\n  inset: 0;\n  z-index: 9800;\n  overflow-y: auto;\n  overflow-x: hidden;\n  overscroll-behavior: contain;\n  background: #050812;\n}\n#chatdog-admin-host[hidden] {\n  display: none !important;\n}\nhtml.chatdog-admin-open #account-workspace {\n  visibility: hidden;\n  pointer-events: none;\n}\n\n/* Shared cinema-video slide transition between ChatDOG and the admin studio. */\n#chatdog-route-transition {\n  position: fixed;\n  inset: 0;\n  z-index: 12000;\n  display: none;\n  place-items: center;\n  overflow: hidden;\n  color: #f8fafc;\n  background: #050812;\n  pointer-events: auto;\n  will-change: transform;\n}\n.chatdog-route-transition__video {\n  position: absolute;\n  inset: 0;\n  z-index: 0;\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n  object-position: center 26%;\n  filter: saturate(1.12) contrast(1.05) brightness(0.92);\n  transform: scale(1.02);\n  pointer-events: none;\n}\n.chatdog-route-transition__scrim {\n  position: absolute;\n  inset: 0;\n  z-index: 1;\n  background:\n    radial-gradient(ellipse at 50% 38%, rgba(5, 9, 20, .06) 0%, rgba(5, 9, 20, .34) 68%, rgba(4, 7, 15, .64) 100%),\n    linear-gradient(180deg, rgba(5, 8, 18, .22) 0%, rgba(5, 8, 18, .04) 44%, rgba(5, 8, 18, .66) 100%);\n  pointer-events: none;\n}\n#chatdog-route-transition::before {\n  content: \"\";\n  position: absolute;\n  inset: -22%;\n  z-index: 1;\n  background: radial-gradient(ellipse at 28% 38%, rgba(99, 102, 241, .1), transparent 48%), radial-gradient(ellipse at 72% 66%, rgba(34, 211, 238, .08), transparent 46%);\n  pointer-events: none;\n}\n.chatdog-route-transition__card {\n  position: relative;\n  z-index: 2;\n  align-self: end;\n  justify-self: center;\n  margin-bottom: clamp(26px, 6vh, 62px);\n  width: min(352px, calc(100% - 32px));\n  min-height: 92px;\n  padding: 16px 22px 16px 96px;\n  border: 1px solid rgba(203, 213, 225, .24);\n  border-radius: 24px;\n  background: rgba(7, 11, 22, .64);\n  backdrop-filter: blur(14px) saturate(1.3);\n  -webkit-backdrop-filter: blur(14px) saturate(1.3);\n  box-shadow: 0 22px 64px rgba(0, 0, 0, .56), inset 0 1px 0 rgba(255, 255, 255, .14);\n}\n.chatdog-route-transition__eyebrow {\n  margin: 0 0 14px;\n  color: #96dfff;\n  font: 600 10px/1.3 var(--mono);\n  letter-spacing: .23em;\n  text-shadow: 0 2px 10px rgba(0, 0, 0, .55);\n}\n.chatdog-route-transition__title {\n  margin: 0;\n  color: #f8fafc;\n  font-size: 20px;\n  font-weight: 650;\n  letter-spacing: -.025em;\n  text-shadow: 0 2px 14px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__detail {\n  margin: 6px 0 18px;\n  color: #d6e2f5;\n  font-size: 13px;\n  text-shadow: 0 1px 10px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__track {\n  height: 2px;\n  overflow: hidden;\n  border-radius: 999px;\n  background: rgba(148, 163, 184, .18);\n}\n.chatdog-route-transition__track span {\n  display: block;\n  width: 38%;\n  height: 100%;\n  border-radius: inherit;\n  background: linear-gradient(90deg, #818cf8, #38bdf8, #34d399);\n  animation: chatdogRouteProgress 1.35s cubic-bezier(.45, 0, .55, 1) infinite;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  display: grid;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverIn .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOutLeft .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverInLeft .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition {\n  animation: chatdogRouteFailsafe 6.8s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__card {\n  animation: studioEnterRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__card {\n  animation: studioReturnRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\n@keyframes studioEnterRelease {\n  to { opacity: 0; transform: translate3d(0, -12px, 0) scale(1.04); }\n}\n@keyframes studioReturnRelease {\n  to { opacity: 0; transform: translate3d(0, 12px, 0) scale(.9); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n  transform: translate3d(-6%, 0, 0) scale(.98);\n  opacity: .72;\n  transition: transform .42s cubic-bezier(.22, 1, .36, 1), opacity .36s ease;\n  will-change: transform, opacity;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__enter {\n  display: none;\n}\n@keyframes chatdogRouteProgress {\n  from { transform: translateX(-110%); }\n  to { transform: translateX(370%); }\n}\n@keyframes chatdogRouteCoverIn {\n  from { transform: translate3d(100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\n@keyframes chatdogRouteCoverInLeft {\n  from { transform: translate3d(-100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__card {\n  animation: studioFocus .3s cubic-bezier(.22, 1, .36, 1) both;\n}\n@keyframes studioFocus {\n  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.94); }\n  to { opacity: 1; transform: none; }\n}\n@keyframes chatdogRouteCoverOut {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(100%, 0, 0); }\n}\n@keyframes chatdogRouteCoverOutLeft {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(-100%, 0, 0); }\n}\n@keyframes chatdogRouteFailsafe {\n  0%, 82% { opacity: 1; }\n  100% { opacity: 0; visibility: hidden; }\n}\n@media (prefers-reduced-motion: reduce) {\n  #chatdog-route-transition,\n  #chatdog-route-transition * {\n    animation: none !important;\n    transition: none !important;\n  }\n  html[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\n  html[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n    transform: none;\n    opacity: 1;\n    transition: none !important;\n  }\n}\n\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  text-align: left;\n  padding: 16px 22px 16px 96px;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before,\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  content: \"\";\n  display: block;\n  border-radius: 50%;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n  position: absolute;\n  left: 16px;\n  top: 50%;\n  margin-top: -32px;\n  width: 64px;\n  height: 64px;\n  background: conic-gradient(from 30deg, #5af5ff, #666bff 27%, #ff65cd 48%, #754aff 65%, #3fffc2 88%, #5af5ff);\n  box-shadow: 0 0 0 1px #ffffff24, 0 0 16px #37caff55, 0 0 38px #8761ff60;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  position: absolute;\n  left: 19px;\n  top: 50%;\n  margin-top: -29px;\n  width: 58px;\n  height: 58px;\n  box-sizing: border-box;\n  border: 3px solid #0c1221;\n  background:\n    linear-gradient(160deg, #fff2, transparent 35%, transparent 74%, #0a102433),\n    #0c1221 url(\"/chatdog-mark.png\") center/cover no-repeat;\n  background-clip: padding-box;\n  box-shadow: inset 0 0 0 1px #ffffff80, inset 0 -3px 7px #070b1326, 0 0 0 1px #ffffff36;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__eyebrow {\n  color: #96dfff;\n  letter-spacing: .2em;\n  margin: 0 0 3px;\n  font: 600 9.5px/1.25 ui-monospace, monospace;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__title {\n  font: 650 18px/1.3 system-ui, sans-serif;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__detail {\n  margin: 3px 0 0;\n  font: 400 12.5px/1.4 system-ui, sans-serif;\n  color: #d6e2f5;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__track {\n  display: none;\n}\n@media (prefers-reduced-motion: no-preference) {\n  html[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n    animation: studioOrbit 1.8s linear var(--orbit-offset, 0ms) infinite;\n  }\n  html[data-studio-static] .chatdog-route-transition__card::before {\n    animation: none;\n  }\n}\n@keyframes studioOrbit {\n  to { transform: rotate(1turn); }\n}\n\n/* =========================================================================\n   ChatDOG v2.9.0 — Flagship UX: Live Char Counter, Floating Scroll-to-Bottom\n   Pill, Topbar Command Trigger & Spotlight Cmd/Ctrl+K Command Palette\n   ========================================================================= */\n.account-composer-meta {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n}\n.account-char-counter {\n  margin-left: auto;\n  flex: none;\n  font: 500 11px/1 var(--mono);\n  font-variant-numeric: tabular-nums;\n  color: rgba(148, 163, 184, 0.72);\n  letter-spacing: 0.02em;\n  pointer-events: none;\n  user-select: none;\n  transition: color 0.16s ease;\n}\n.account-char-counter.is-warn {\n  color: #fb7185;\n  font-weight: 700;\n}\n\n/* Topbar Quick Command Trigger Pill */\n.account-cmd-trigger {\n  height: 34px;\n  padding: 0 10px;\n  border-radius: 10px;\n  border: 1px solid rgba(148, 163, 184, 0.22);\n  background: rgba(15, 23, 42, 0.56);\n  color: #cbd5e1;\n  display: inline-flex;\n  align-items: center;\n  gap: 7px;\n  font: 500 12px/1 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;\n}\n.account-cmd-trigger:hover {\n  background: rgba(99, 102, 241, 0.22);\n  border-color: rgba(129, 140, 248, 0.52);\n  color: #f8fafc;\n}\n.account-cmd-trigger:active {\n  transform: scale(0.96);\n}\n.account-cmd-kbd {\n  font: 600 10.5px/1 var(--mono);\n  padding: 2px 5px;\n  border-radius: 5px;\n  background: rgba(255, 255, 255, 0.08);\n  border: 1px solid rgba(255, 255, 255, 0.14);\n  color: #e2e8f0;\n  letter-spacing: 0.03em;\n}\n@media (max-width: 560px) {\n  .account-cmd-kbd {\n    display: none;\n  }\n  .account-cmd-trigger {\n    width: 34px;\n    padding: 0;\n    justify-content: center;\n  }\n}\n\n/* Floating Scroll-to-Bottom Pill */\n.account-scroll-bottom-btn {\n  grid-area: 2 / 1;\n  align-self: end;\n  justify-self: center;\n  margin-bottom: 14px;\n  z-index: 15;\n  display: inline-flex;\n  align-items: center;\n  gap: 7px;\n  height: 36px;\n  padding: 0 11px;\n  border-radius: 999px;\n  border: 1px solid rgba(129, 140, 248, 0.42);\n  background: rgba(12, 16, 32, 0.88);\n  color: #eef2ff;\n  font: 600 12px/1 var(--sans);\n  cursor: pointer;\n  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 18px rgba(99, 102, 241, 0.22);\n  backdrop-filter: blur(12px);\n  -webkit-backdrop-filter: blur(12px);\n  opacity: 0;\n  transform: translateY(8px) scale(0.94);\n  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;\n}\n.account-scroll-bottom-btn.is-visible {\n  opacity: 1;\n  transform: translateY(0) scale(1);\n}\n.account-scroll-bottom-btn:hover {\n  background: rgba(30, 41, 78, 0.94);\n  border-color: rgba(165, 180, 252, 0.68);\n  transform: translateY(-2px) scale(1.02);\n}\n.account-scroll-bottom-btn.has-new {\n  border-color: rgba(52, 211, 153, 0.66);\n  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.26)), rgba(10, 18, 28, 0.92);\n  color: #ecfdf5;\n  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 22px rgba(52, 211, 153, 0.32);\n}\n.account-scroll-bottom-label {\n  padding-right: 3px;\n  white-space: nowrap;\n}\n.account-scroll-bottom-btn[hidden] {\n  display: none !important;\n}\n\n/* Spotlight Cmd/Ctrl+K Command Palette */\n.account-cmd-dialog {\n  padding: 0;\n  margin: min(12vh, 96px) auto auto;\n  width: min(580px, calc(100vw - 24px));\n  max-height: min(72vh, 520px);\n  border: 0;\n  background: transparent;\n  overflow: visible;\n  color: #f1f5f9;\n}\n.account-cmd-dialog::backdrop {\n  background: rgba(3, 6, 16, 0.64);\n  backdrop-filter: blur(8px);\n  -webkit-backdrop-filter: blur(8px);\n}\n.account-cmd-card {\n  display: flex;\n  flex-direction: column;\n  max-height: min(72vh, 520px);\n  border-radius: 18px;\n  overflow: hidden;\n  background: rgba(13, 17, 30, 0.96);\n  border: 1px solid rgba(129, 140, 248, 0.34);\n  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;\n}\n.account-cmd-head {\n  display: flex;\n  align-items: center;\n  gap: 11px;\n  padding: 13px 16px;\n  border-bottom: 1px solid rgba(148, 163, 184, 0.16);\n  color: #94a3b8;\n}\n.account-cmd-input {\n  flex: 1;\n  min-width: 0;\n  border: 0;\n  outline: 0;\n  background: transparent;\n  color: #f8fafc;\n  font: 500 15px/1.4 var(--sans);\n}\n.account-cmd-input::placeholder {\n  color: #7c879c;\n}\n.account-cmd-esc {\n  flex: none;\n  padding: 3px 6px;\n  border-radius: 6px;\n  border: 1px solid rgba(148, 163, 184, 0.24);\n  background: rgba(255, 255, 255, 0.05);\n  color: #94a3b8;\n  font: 600 10px/1 var(--mono);\n}\n.account-cmd-list {\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n  padding: 8px;\n  display: grid;\n  gap: 2px;\n  overscroll-behavior: contain;\n}\n.account-cmd-group {\n  padding: 8px 10px 4px;\n  font: 600 10.5px/1.2 var(--mono);\n  letter-spacing: 0.09em;\n  text-transform: uppercase;\n  color: #7c8aa3;\n}\n.account-cmd-item {\n  width: 100%;\n  display: flex;\n  align-items: center;\n  gap: 11px;\n  padding: 9px 11px;\n  border: 1px solid transparent;\n  border-radius: 11px;\n  background: transparent;\n  color: #e2e8f0;\n  text-align: left;\n  font: 500 13.5px/1.35 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;\n}\n.account-cmd-item.is-active,\n.account-cmd-item:hover:not(:disabled) {\n  background: rgba(99, 102, 241, 0.18);\n  border-color: rgba(129, 140, 248, 0.36);\n  color: #ffffff;\n}\n.account-cmd-item:disabled {\n  opacity: 0.45;\n  cursor: not-allowed;\n}\n.account-cmd-item-icon {\n  width: 24px;\n  height: 24px;\n  flex: none;\n  display: grid;\n  place-items: center;\n  border-radius: 7px;\n  background: rgba(255, 255, 255, 0.06);\n  font-size: 13px;\n}\n.account-cmd-item-copy {\n  flex: 1;\n  min-width: 0;\n  display: grid;\n  gap: 2px;\n}\n.account-cmd-item-title {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.account-cmd-item-sub {\n  font-size: 11.5px;\n  color: #94a3b8;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.account-cmd-item-badge {\n  flex: none;\n  padding: 3px 7px;\n  border-radius: 7px;\n  background: rgba(255, 255, 255, 0.06);\n  border: 1px solid rgba(148, 163, 184, 0.2);\n  color: #a5b4fc;\n  font: 600 10.5px/1 var(--mono);\n  white-space: nowrap;\n}\n.account-cmd-empty {\n  padding: 28px 16px;\n  text-align: center;\n  color: #8b96ab;\n  font: 500 13px/1.4 var(--sans);\n}\n.account-cmd-footer {\n  padding: 9px 16px;\n  border-top: 1px solid rgba(148, 163, 184, 0.14);\n  background: rgba(255, 255, 255, 0.02);\n  color: #7c8aa3;\n  font: 500 11px/1.2 var(--mono);\n}\n\n/* Light theme support (system & manual override) */\n@media (prefers-color-scheme: light) {\n  .account-char-counter { color: #64748b; }\n  .account-char-counter.is-warn { color: #dc2626; }\n  .account-cmd-trigger { background: rgba(255, 255, 255, 0.88); border-color: rgba(99, 102, 241, 0.22); color: #334155; }\n  .account-cmd-trigger:hover { background: #eef2ff; border-color: #818cf8; color: #1e1b4b; }\n  .account-cmd-kbd { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }\n  .account-scroll-bottom-btn { background: rgba(255, 255, 255, 0.94); border-color: rgba(99, 102, 241, 0.32); color: #1e293b; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); }\n  .account-scroll-bottom-btn:hover { background: #eef2ff; border-color: #6366f1; }\n  .account-scroll-bottom-btn.has-new { background: linear-gradient(135deg, #ecfdf5, #e0f2fe); border-color: #10b981; color: #065f46; }\n  .account-cmd-card { background: #ffffff; border-color: #cbd5e1; color: #0f172a; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2); }\n  .account-cmd-head { border-bottom-color: #e2e8f0; color: #64748b; }\n  .account-cmd-input { color: #0f172a; }\n  .account-cmd-esc { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }\n  .account-cmd-item { color: #1e293b; }\n  .account-cmd-item.is-active, .account-cmd-item:hover:not(:disabled) { background: #eef2ff; border-color: #a5b4fc; color: #1e1b4b; }\n  .account-cmd-item-icon { background: #f1f5f9; }\n  .account-cmd-item-badge { background: #f1f5f9; border-color: #cbd5e1; color: #4338ca; }\n  .account-cmd-footer { border-top-color: #e2e8f0; background: #f8fafc; color: #64748b; }\n}\nhtml[data-theme=\"light\"] .account-char-counter { color: #64748b; }\nhtml[data-theme=\"light\"] .account-char-counter.is-warn { color: #dc2626; }\nhtml[data-theme=\"light\"] .account-cmd-trigger { background: rgba(255, 255, 255, 0.9); border-color: rgba(99, 102, 241, 0.24); color: #334155; }\nhtml[data-theme=\"light\"] .account-cmd-kbd { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }\nhtml[data-theme=\"light\"] .account-scroll-bottom-btn { background: rgba(255, 255, 255, 0.95); border-color: rgba(99, 102, 241, 0.34); color: #1e293b; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); }\nhtml[data-theme=\"light\"] .account-scroll-bottom-btn.has-new { background: linear-gradient(135deg, #ecfdf5, #e0f2fe); border-color: #10b981; color: #065f46; }\nhtml[data-theme=\"light\"] .account-cmd-card { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }\nhtml[data-theme=\"light\"] .account-cmd-head { border-bottom-color: #e2e8f0; color: #64748b; }\nhtml[data-theme=\"light\"] .account-cmd-input { color: #0f172a; }\nhtml[data-theme=\"light\"] .account-cmd-esc { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }\nhtml[data-theme=\"light\"] .account-cmd-item { color: #1e293b; }\nhtml[data-theme=\"light\"] .account-cmd-item.is-active, html[data-theme=\"light\"] .account-cmd-item:hover:not(:disabled) { background: #eef2ff; border-color: #a5b4fc; color: #1e1b4b; }\nhtml[data-theme=\"light\"] .account-cmd-item-icon { background: #f1f5f9; }\nhtml[data-theme=\"light\"] .account-cmd-item-badge { background: #f1f5f9; border-color: #cbd5e1; color: #4338ca; }\nhtml[data-theme=\"light\"] .account-cmd-footer { border-top-color: #e2e8f0; background: #f8fafc; color: #64748b; }\n\nhtml[data-theme=\"dark\"] .account-cmd-card { background: rgba(13, 17, 30, 0.96); border-color: rgba(129, 140, 248, 0.34); color: #f1f5f9; }\nhtml[data-theme=\"dark\"] .account-cmd-head { border-bottom-color: rgba(148, 163, 184, 0.16); color: #94a3b8; }\nhtml[data-theme=\"dark\"] .account-cmd-input { color: #f8fafc; }\nhtml[data-theme=\"dark\"] .account-cmd-item { color: #e2e8f0; }\nhtml[data-theme=\"dark\"] .account-cmd-item.is-active, html[data-theme=\"dark\"] .account-cmd-item:hover:not(:disabled) { background: rgba(99, 102, 241, 0.22); border-color: rgba(129, 140, 248, 0.42); color: #ffffff; }\nhtml[data-theme=\"dark\"] .account-cmd-footer { border-top-color: rgba(148, 163, 184, 0.14); background: rgba(255, 255, 255, 0.02); color: #7c8aa3; }\nhtml[data-theme=\"dark\"] .account-scroll-bottom-btn { background: rgba(12, 16, 32, 0.9); border-color: rgba(129, 140, 248, 0.44); color: #eef2ff; }\nhtml[data-theme=\"dark\"] .account-cmd-trigger { background: rgba(15, 23, 42, 0.62); border-color: rgba(148, 163, 184, 0.24); color: #cbd5e1; }\nhtml[data-theme=\"dark\"] .account-cmd-kbd { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); color: #e2e8f0; }";
   if (!document.getElementById("chatdog-v2-ui")) {
     const style = document.createElement("style");
     style.id = "chatdog-v2-ui";
@@ -2469,7 +2855,24 @@ function createChatdogAdminConsole(opts) {
       navAriaLabel: "選擇工作區",
       sidebarCloseAria: "收合側欄",
       sidebarOpenAria: "開啟側欄",
-      promptLabelAria: "輸入訊息"
+      promptLabelAria: "輸入訊息",
+      scrollBottomAria: "捲動至最新訊息",
+      scrollBottomNew: "有新回覆",
+      cmdBtnAria: "快速指令面板（⌘K / Ctrl+K）",
+      cmdPlaceholder: "搜尋對話或輸入指令（例如：新對話、深色模式、聯網）…",
+      cmdSecActions: "快速指令",
+      cmdSecConvs: "目前模式對話",
+      cmdEmpty: "找不到符合的對話或指令",
+      cmdHintNav: "↑↓ 選擇 · Enter 執行 · Esc 關閉",
+      cmdSwitchTask: "切換至任務模式（DOG Ultra）",
+      cmdSwitchChat: "切換至對話模式",
+      cmdToggleWebSearch: "開關 Google 聯網搜尋",
+      cmdCycleModel: "切換 DOG 模型（Lite / Pro / Ultra）",
+      cmdToggleTheme: "切換深色 / 淺色主題",
+      cmdToggleSidebar: "展開 / 收合側欄",
+      cmdOpenAdmin: "進入管理後台（Studio Console）",
+      cmdOn: "已開啟",
+      cmdOff: "已關閉"
     },
     "zh-Hans": {
       pageTitle: "ChatDOG — 好点子，值得有人同行",
@@ -2723,7 +3126,24 @@ function createChatdogAdminConsole(opts) {
       navAriaLabel: "选择工作区",
       sidebarCloseAria: "收起侧栏",
       sidebarOpenAria: "打开侧栏",
-      promptLabelAria: "输入消息"
+      promptLabelAria: "输入消息",
+      scrollBottomAria: "滚动至最新消息",
+      scrollBottomNew: "有新回复",
+      cmdBtnAria: "快速命令面板（⌘K / Ctrl+K）",
+      cmdPlaceholder: "搜索对话或输入命令（例如：新对话、深色模式、联网）…",
+      cmdSecActions: "快速命令",
+      cmdSecConvs: "当前模式对话",
+      cmdEmpty: "找不到匹配的对话或命令",
+      cmdHintNav: "↑↓ 选择 · Enter 执行 · Esc 关闭",
+      cmdSwitchTask: "切换至任务模式（DOG Ultra）",
+      cmdSwitchChat: "切换至对话模式",
+      cmdToggleWebSearch: "开关 Google 联网搜索",
+      cmdCycleModel: "切换 DOG 模型（Lite / Pro / Ultra）",
+      cmdToggleTheme: "切换深色 / 浅色主题",
+      cmdToggleSidebar: "展开 / 收起侧栏",
+      cmdOpenAdmin: "进入管理后台（Studio Console）",
+      cmdOn: "已开启",
+      cmdOff: "已关闭"
     },
     en: {
       pageTitle: "ChatDOG — Good company for big ideas",
@@ -2977,7 +3397,24 @@ function createChatdogAdminConsole(opts) {
       navAriaLabel: "Choose workspace",
       sidebarCloseAria: "Collapse sidebar",
       sidebarOpenAria: "Open sidebar",
-      promptLabelAria: "Message input"
+      promptLabelAria: "Message input",
+      scrollBottomAria: "Scroll to latest message",
+      scrollBottomNew: "New reply",
+      cmdBtnAria: "Quick command palette (⌘K / Ctrl+K)",
+      cmdPlaceholder: "Search conversations or jump to a command…",
+      cmdSecActions: "Quick actions",
+      cmdSecConvs: "Conversations",
+      cmdEmpty: "No matching conversations or commands",
+      cmdHintNav: "↑↓ Navigate · Enter Run · Esc Close",
+      cmdSwitchTask: "Switch to Task mode (DOG Ultra)",
+      cmdSwitchChat: "Switch to Chat mode",
+      cmdToggleWebSearch: "Toggle Google Web Search",
+      cmdCycleModel: "Cycle DOG model (Lite / Pro / Ultra)",
+      cmdToggleTheme: "Toggle dark / light theme",
+      cmdToggleSidebar: "Toggle sidebar",
+      cmdOpenAdmin: "Open Admin Studio Console",
+      cmdOn: "On",
+      cmdOff: "Off"
     },
     ja: {
       pageTitle: "ChatDOG — いいアイデアに、いい仲間を",
@@ -3231,7 +3668,24 @@ function createChatdogAdminConsole(opts) {
       navAriaLabel: "ワークスペースを選択",
       sidebarCloseAria: "サイドバーを閉じる",
       sidebarOpenAria: "サイドバーを開く",
-      promptLabelAria: "メッセージ入力"
+      promptLabelAria: "メッセージ入力",
+      scrollBottomAria: "最新のメッセージへスクロール",
+      scrollBottomNew: "新着返信",
+      cmdBtnAria: "クイックコマンド（⌘K / Ctrl+K）",
+      cmdPlaceholder: "会話を検索またはコマンドを実行…",
+      cmdSecActions: "クイックアクション",
+      cmdSecConvs: "会話履歴",
+      cmdEmpty: "一致する会話やコマンドがありません",
+      cmdHintNav: "↑↓ 選択 · Enter 実行 · Esc 閉じる",
+      cmdSwitchTask: "タスクモードへ切替（DOG Ultra）",
+      cmdSwitchChat: "チャットモードへ切替",
+      cmdToggleWebSearch: "ウェブ検索を切替",
+      cmdCycleModel: "DOG モデルを切替（Lite / Pro / Ultra）",
+      cmdToggleTheme: "ダーク / ライトテーマを切替",
+      cmdToggleSidebar: "サイドバーを開閉",
+      cmdOpenAdmin: "管理画面（Studio Console）を開く",
+      cmdOn: "オン",
+      cmdOff: "オフ"
     }
   };
 
@@ -3790,6 +4244,33 @@ function createChatdogAdminConsole(opts) {
     exportBtn.hidden = true;
     exportBtn.textContent = "↓";
     topRightEl.prepend(exportBtn);
+  }
+  let cmdTriggerBtn = q("#account-cmd-btn", workspace);
+  if (topRightEl && !cmdTriggerBtn) {
+    cmdTriggerBtn = document.createElement("button");
+    cmdTriggerBtn.type = "button";
+    cmdTriggerBtn.id = "account-cmd-btn";
+    cmdTriggerBtn.className = "account-cmd-trigger";
+    const cmdIcon = createSvgEl("svg", {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    cmdIcon.append(
+      createSvgEl("circle", { cx: 11, cy: 11, r: 7 }),
+      createSvgEl("line", { x1: 21, y1: 21, x2: 16.65, y2: 16.65 })
+    );
+    const cmdKbd = document.createElement("kbd");
+    cmdKbd.className = "account-cmd-kbd";
+    cmdKbd.textContent = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "") ? "⌘K" : "Ctrl K";
+    cmdTriggerBtn.append(cmdIcon, cmdKbd);
+    topRightEl.prepend(cmdTriggerBtn);
   }
   const composerLeftEl = q(".account-composer-left", workspace);
   if (composerLeftEl && !webSearchBtn) {
@@ -4496,24 +4977,110 @@ function createChatdogAdminConsole(opts) {
   toastCloseBtn.addEventListener("click", hideToast);
 
 
-  // Char counter for composer
-  if (promptInput) {
-    const counter = document.createElement("span");
-    counter.id = "account-char-counter";
-    counter.className = "account-char-counter";
-    counter.style.cssText = "font-size:11px;color:#888;margin-left:auto;padding:0 8px;pointer-events:none;";
-    counter.textContent = `0 / ${MAX_USER_CHARS}`;
-    const shell = promptInput.closest(".account-composer-shell") || promptInput.parentElement;
-    if (shell) shell.appendChild(counter);
-    const updateCounter = () => {
-      const len = [...promptInput.value].length;
-      counter.textContent = `${len} / ${MAX_USER_CHARS}`;
-      counter.style.color = len > MAX_USER_CHARS * 0.9 ? "#e55" : "#888";
-    };
-    promptInput.addEventListener("input", updateCounter);
-    promptInput.maxLength = MAX_USER_CHARS;
-    updateCounter();
+  // Live character counter cleanly docked in .account-composer-meta
+  let promptCharCounter = null;
+  function syncPromptCharCounter() {
+    if (!promptCharCounter || !promptInput) return;
+    const val = promptInput.value || "";
+    const len = val ? [...val].length : 0;
+    promptCharCounter.textContent = `${len} / ${MAX_USER_CHARS}`;
+    promptCharCounter.classList.toggle("is-warn", len > MAX_USER_CHARS * 0.9);
   }
+  if (promptInput) {
+    promptCharCounter = document.createElement("span");
+    promptCharCounter.id = "account-char-counter";
+    promptCharCounter.className = "account-char-counter";
+    promptCharCounter.setAttribute("aria-hidden", "true");
+    const metaRow = q(".account-composer-meta", workspace);
+    if (metaRow) {
+      metaRow.append(promptCharCounter);
+    } else {
+      const shell = promptInput.closest(".account-composer-shell") || promptInput.parentElement;
+      if (shell) shell.appendChild(promptCharCounter);
+    }
+    promptInput.addEventListener("input", syncPromptCharCounter);
+    promptInput.maxLength = MAX_USER_CHARS;
+    syncPromptCharCounter();
+  }
+
+  // Floating Scroll-to-Bottom Pill anchored cleanly above the composer
+  const mainWorkspaceEl = q(".account-main", workspace);
+  let scrollBottomBtn = q("#account-scroll-bottom-btn", workspace);
+  let scrollBottomNewLabel = null;
+  if (mainWorkspaceEl && !scrollBottomBtn) {
+    scrollBottomBtn = document.createElement("button");
+    scrollBottomBtn.type = "button";
+    scrollBottomBtn.id = "account-scroll-bottom-btn";
+    scrollBottomBtn.className = "account-scroll-bottom-btn";
+    scrollBottomBtn.hidden = true;
+    const downSvg = createSvgEl("svg", {
+      width: 16,
+      height: 16,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2.3,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    downSvg.append(createSvgEl("path", { d: "M12 5v14M6 13l6 6 6-6" }));
+    scrollBottomNewLabel = document.createElement("span");
+    scrollBottomNewLabel.className = "account-scroll-bottom-label";
+    scrollBottomNewLabel.hidden = true;
+    scrollBottomBtn.append(downSvg, scrollBottomNewLabel);
+    mainWorkspaceEl.append(scrollBottomBtn);
+  }
+
+  // Quick Command & Conversation Palette (Cmd/Ctrl + K) — pure DOM, zero innerHTML
+  const cmdDialog = document.createElement("dialog");
+  cmdDialog.id = "account-cmd-dialog";
+  cmdDialog.className = "account-cmd-dialog";
+  cmdDialog.setAttribute("aria-label", "Command palette");
+
+  const cmdCard = document.createElement("div");
+  cmdCard.className = "account-cmd-card";
+
+  const cmdSearchWrap = document.createElement("div");
+  cmdSearchWrap.className = "account-cmd-head";
+  const cmdSearchIcon = createSvgEl("svg", {
+    width: 17,
+    height: 17,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 2,
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true"
+  });
+  cmdSearchIcon.append(
+    createSvgEl("circle", { cx: 11, cy: 11, r: 7 }),
+    createSvgEl("line", { x1: 21, y1: 21, x2: 16.65, y2: 16.65 })
+  );
+  const cmdInput = document.createElement("input");
+  cmdInput.id = "account-cmd-input";
+  cmdInput.type = "text";
+  cmdInput.className = "account-cmd-input";
+  cmdInput.autocomplete = "off";
+  cmdInput.spellcheck = false;
+  const cmdEscBadge = document.createElement("kbd");
+  cmdEscBadge.className = "account-cmd-esc";
+  cmdEscBadge.textContent = "ESC";
+  cmdSearchWrap.append(cmdSearchIcon, cmdInput, cmdEscBadge);
+
+  const cmdList = document.createElement("div");
+  cmdList.id = "account-cmd-list";
+  cmdList.className = "account-cmd-list";
+  cmdList.setAttribute("role", "listbox");
+
+  const cmdFooter = document.createElement("div");
+  cmdFooter.id = "account-cmd-footer";
+  cmdFooter.className = "account-cmd-footer";
+
+  cmdCard.append(cmdSearchWrap, cmdList, cmdFooter);
+  cmdDialog.append(cmdCard);
+  document.body.append(cmdDialog);
   // =========================================================================
   // 6. API Helper
   // =========================================================================
@@ -4598,6 +5165,7 @@ function createChatdogAdminConsole(opts) {
       forbidden_origin: t("errBadRequest"),
       method_not_allowed: t("errBadRequest"),
       invalid_request: t("errBadRequest"),
+      invalid_action: t("errBadRequest"),
       invalid_json: t("errBadRequest"),
       unsupported_media_type: t("errBadRequest"),
       request_too_large: t("errBadRequest"),
@@ -4710,7 +5278,6 @@ function createChatdogAdminConsole(opts) {
 
   sidebarBackdrop?.addEventListener("click", () => closeDrawer(true));
   narrowScreen.addEventListener("change", () => closeDrawer(false));
-  window.addEventListener("resize", syncSidebar);
   window.addEventListener("pageshow", syncSidebar);
   syncSidebar();
 
@@ -5416,7 +5983,6 @@ function createChatdogAdminConsole(opts) {
 
       if (activeCode) {
         codeLines.push(line);
-        activeCode.codeEl.textContent = codeLines.join("\n");
         continue;
       }
 
@@ -5729,7 +6295,8 @@ function createChatdogAdminConsole(opts) {
         throw new Error("admin_spa_unsupported");
       }
       ensureAdminFontsLoaded();
-      const response = await fetch(adminHref, {
+      const fragmentUrl = `${adminHref}${adminHref.includes("?") ? "&" : "?"}fragment=1`;
+      const response = await fetch(fragmentUrl, {
         credentials: "same-origin",
         headers: { Accept: "text/html" }
       });
@@ -5804,8 +6371,18 @@ function createChatdogAdminConsole(opts) {
     return adminMountPromise;
   }
 
+  function shouldPrewarmHeavyMedia() {
+    if (isReducedMotion()) return false;
+    try {
+      if (navigator.connection?.saveData) return false;
+    } catch {}
+    return true;
+  }
+
   function scheduleAdminPrewarm(adminHref) {
-    prewarmRouteTransitionVideo();
+    if (shouldPrewarmHeavyMedia()) {
+      prewarmRouteTransitionVideo();
+    }
     if (adminOverlayHost || adminMountPromise) return;
     if (adminPrewarmTimer) {
       clearTimeout(adminPrewarmTimer);
@@ -6291,7 +6868,22 @@ function createChatdogAdminConsole(opts) {
     updateSendButtonState();
     renderPendingAttachments();
 
-    // v2.1 Topbar Export / Settings, Web Search pill & Quick Settings Dialog copy
+    // v2.1 Topbar Export / Settings, Command Palette, Web Search pill & Quick Settings Dialog copy
+    if (cmdTriggerBtn) {
+      cmdTriggerBtn.setAttribute("aria-label", t("cmdBtnAria"));
+      cmdTriggerBtn.title = t("cmdBtnAria");
+    }
+    if (scrollBottomBtn) {
+      scrollBottomBtn.setAttribute("aria-label", t("scrollBottomAria"));
+      scrollBottomBtn.title = t("scrollBottomAria");
+    }
+    if (scrollBottomNewLabel) {
+      scrollBottomNewLabel.textContent = t("scrollBottomNew");
+    }
+    cmdDialog.setAttribute("aria-label", t("cmdBtnAria"));
+    cmdInput.placeholder = t("cmdPlaceholder");
+    cmdInput.setAttribute("aria-label", t("cmdPlaceholder"));
+    cmdFooter.textContent = t("cmdHintNav");
     if (exportBtn) {
       exportBtn.setAttribute("aria-label", t("exportConv"));
       exportBtn.title = t("exportConv");
@@ -7246,6 +7838,7 @@ function createChatdogAdminConsole(opts) {
   }
 
   function updateSendButtonState() {
+    syncPromptCharCounter();
     if (!sendBtn) return;
     const canStop = Boolean(isSending && activeSend && !activeSend.saving);
     if (canStop) {
@@ -7430,14 +8023,197 @@ function createChatdogAdminConsole(opts) {
   // =========================================================================
   // 11. Workspace Thread & History Rendering (FIXES P0 #account-thread hidden!)
   // =========================================================================
+  const dateFormatterCache = new Map();
   function formatDate(ts) {
     const date = new Date(Number(ts) || Date.now());
     if (Number.isNaN(date.getTime())) return "";
+    const langKey = currentLanguage || "default";
     try {
-      return date.toLocaleDateString(currentLanguage);
+      let fmt = dateFormatterCache.get(langKey);
+      if (!fmt) {
+        fmt = new Intl.DateTimeFormat(langKey === "default" ? undefined : langKey);
+        dateFormatterCache.set(langKey, fmt);
+      }
+      return fmt.format(date);
     } catch {
-      return date.toLocaleDateString();
+      return date.toLocaleDateString(currentLanguage);
     }
+  }
+
+  // Mobile soft-keyboard visualViewport height sync (prevents 100dvh jump/overlap)
+  if (window.visualViewport) {
+    let vvhRaf = 0;
+    const syncVisualViewportHeight = () => {
+      vvhRaf = 0;
+      if (workspace.hidden) {
+        document.documentElement.style.removeProperty("--chatdog-vvh");
+        return;
+      }
+      const h = Math.round(window.visualViewport.height || window.innerHeight || 0);
+      if (h > 200) {
+        document.documentElement.style.setProperty("--chatdog-vvh", `${h}px`);
+      }
+    };
+    const queueVisualViewportSync = () => {
+      if (!vvhRaf) vvhRaf = requestAnimationFrame(syncVisualViewportHeight);
+    };
+    window.visualViewport.addEventListener("resize", queueVisualViewportSync, { passive: true });
+    window.addEventListener("orientationchange", queueVisualViewportSync, { passive: true });
+  }
+
+  function createUserEditButton(msgIndex) {
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "account-user-edit-btn";
+    const editIcon = createSvgEl("svg", {
+      width: 12,
+      height: 12,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    editIcon.append(
+      createSvgEl("path", { d: "M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" }),
+      createSvgEl("path", { d: "M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" })
+    );
+    const editLbl = document.createElement("span");
+    editLbl.textContent = t("editMsg");
+    editBtn.append(editIcon, editLbl);
+    editBtn.setAttribute("aria-label", t("editMsg"));
+    editBtn.title = t("editMsg");
+    editBtn.addEventListener("click", () => {
+      if (isSending) return;
+      editingUserMsgIndex = msgIndex;
+      renderThread();
+    });
+    return editBtn;
+  }
+
+  function buildAssistantActionBar(rawContent, { canRegenerate = false, onRegenerate = null } = {}) {
+    const actions = document.createElement("div");
+    actions.className = "account-msg-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "account-msg-act-btn account-act-copy";
+    const copyIcon = createSvgEl("svg", {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    copyIcon.append(
+      createSvgEl("rect", { x: 9, y: 9, width: 13, height: 13, rx: 2, ry: 2 }),
+      createSvgEl("path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" })
+    );
+    const copyLbl = document.createElement("span");
+    copyLbl.className = "account-act-lbl";
+    copyLbl.textContent = t("copyMsg");
+    copyBtn.append(copyIcon, copyLbl);
+    copyBtn.setAttribute("aria-label", t("copyMsg"));
+    copyBtn.title = t("copyMsg");
+    copyBtn.addEventListener("click", async () => {
+      const ok = await copyTextToClipboard(rawContent);
+      if (ok) {
+        copyLbl.textContent = t("copiedMsg");
+        copyBtn.classList.add("is-active");
+        setTimeout(() => {
+          copyLbl.textContent = t("copyMsg");
+          copyBtn.classList.remove("is-active");
+        }, 1600);
+      }
+    });
+    actions.append(copyBtn);
+
+    const ttsBtn = document.createElement("button");
+    ttsBtn.type = "button";
+    ttsBtn.className = "account-msg-act-btn account-act-tts";
+    ttsBtn.setAttribute("aria-pressed", "false");
+    const ttsLbl = document.createElement("span");
+    ttsLbl.className = "account-act-lbl";
+    ttsLbl.textContent = t("ttsPlay");
+    const ttsIcon = createSvgEl("svg", {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 2,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    ttsIcon.append(
+      createSvgEl("polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }),
+      createSvgEl("path", { d: "M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" })
+    );
+    ttsBtn.append(ttsIcon, ttsLbl);
+    ttsBtn.setAttribute("aria-label", t("ttsPlay"));
+    ttsBtn.title = t("ttsPlay");
+    ttsBtn.addEventListener("click", () => toggleTtsSpeak(ttsBtn, rawContent));
+    actions.append(ttsBtn);
+
+    if (canRegenerate && typeof onRegenerate === "function") {
+      const regenBtn = document.createElement("button");
+      regenBtn.type = "button";
+      regenBtn.className = "account-msg-act-btn account-act-regen";
+      const regenLbl = document.createElement("span");
+      regenLbl.className = "account-act-lbl";
+      regenLbl.textContent = t("regenerateMsg");
+      const regenIcon = createSvgEl("svg", {
+        width: 14,
+        height: 14,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 2,
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+        "aria-hidden": "true"
+      });
+      regenIcon.append(
+        createSvgEl("polyline", { points: "23 4 23 10 17 10" }),
+        createSvgEl("polyline", { points: "1 20 1 14 7 14" }),
+        createSvgEl("path", { d: "M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" })
+      );
+      regenBtn.append(regenIcon, regenLbl);
+      regenBtn.setAttribute("aria-label", t("regenerateMsg"));
+      regenBtn.title = t("regenerateMsg");
+      regenBtn.addEventListener("click", onRegenerate);
+      actions.append(regenBtn);
+    }
+
+    return actions;
+  }
+
+  function createTruncatedNoticeBar(msgIndex, allowContinue) {
+    const notice = document.createElement("div");
+    notice.className = "account-truncated-banner";
+    const noteSpan = document.createElement("span");
+    noteSpan.textContent = "⚠ " + t("truncatedNotice");
+    notice.append(noteSpan);
+    if (allowContinue) {
+      const contBtn = document.createElement("button");
+      contBtn.type = "button";
+      contBtn.className = "account-continue-btn";
+      contBtn.textContent = "↳ " + t("continueMsg");
+      contBtn.addEventListener("click", () => {
+        if (isSending) return;
+        stopActiveTts();
+        sendChatMessage(t("continuePrompt"), false, null, { appendToAssistantIndex: msgIndex });
+      });
+      notice.append(contBtn);
+    }
+    return notice;
   }
 
   function isViewingActiveSend() {
@@ -7701,82 +8477,15 @@ function createChatdogAdminConsole(opts) {
       }
 
       if (msgIndex !== null && !effectivePending && !busySending && text) {
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "account-user-edit-btn";
-        editBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg> ${t("editMsg")}`;
-        editBtn.setAttribute("aria-label", t("editMsg"));
-        editBtn.title = t("editMsg");
-        editBtn.addEventListener("click", () => {
-          if (isSending) return;
-          editingUserMsgIndex = msgIndex;
-          renderThread();
-        });
-        div.append(editBtn);
+        div.append(createUserEditButton(msgIndex));
       }
 
       return div;
     };
 
     const createAssistantActionBar = (rawContent, msgIndex) => {
-      const actions = document.createElement("div");
-      actions.className = "account-msg-actions";
-
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "account-msg-act-btn account-act-copy";
-      const copyIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      copyIcon.setAttribute("width", "14");
-      copyIcon.setAttribute("height", "14");
-      copyIcon.setAttribute("viewBox", "0 0 24 24");
-      copyIcon.setAttribute("fill", "none");
-      copyIcon.setAttribute("stroke", "currentColor");
-      copyIcon.setAttribute("stroke-width", "2");
-      copyIcon.setAttribute("stroke-linecap", "round");
-      copyIcon.setAttribute("stroke-linejoin", "round");
-      copyIcon.innerHTML = '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>';
-      const copyLbl = document.createElement("span");
-      copyLbl.className = "account-act-lbl";
-      copyLbl.textContent = t("copyMsg");
-      copyBtn.append(copyIcon, copyLbl);
-      copyBtn.setAttribute("aria-label", t("copyMsg"));
-      copyBtn.title = t("copyMsg");
-      copyBtn.addEventListener("click", async () => {
-        const ok = await copyTextToClipboard(rawContent);
-        if (ok) {
-          copyLbl.textContent = t("copiedMsg");
-          copyBtn.classList.add("is-active");
-          setTimeout(() => {
-            copyLbl.textContent = t("copyMsg");
-            copyBtn.classList.remove("is-active");
-          }, 1600);
-        }
-      });
-      actions.append(copyBtn);
-
-      const ttsBtn = document.createElement("button");
-      ttsBtn.type = "button";
-      ttsBtn.className = "account-msg-act-btn account-act-tts";
-      ttsBtn.setAttribute("aria-pressed", "false");
-      const ttsLbl = document.createElement("span");
-      ttsLbl.className = "account-act-lbl";
-      ttsLbl.textContent = t("ttsPlay");
-      const ttsIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      ttsIcon.setAttribute("width", "14");
-      ttsIcon.setAttribute("height", "14");
-      ttsIcon.setAttribute("viewBox", "0 0 24 24");
-      ttsIcon.setAttribute("fill", "none");
-      ttsIcon.setAttribute("stroke", "currentColor");
-      ttsIcon.setAttribute("stroke-width", "2");
-      ttsIcon.setAttribute("stroke-linecap", "round");
-      ttsIcon.setAttribute("stroke-linejoin", "round");
-      ttsIcon.innerHTML = '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>';
-      ttsBtn.append(ttsIcon, ttsLbl);
-      ttsBtn.setAttribute("aria-label", t("ttsPlay"));
-      ttsBtn.title = t("ttsPlay");
-      ttsBtn.addEventListener("click", () => toggleTtsSpeak(ttsBtn, rawContent));
-      actions.append(ttsBtn);
-
+      let canRegenerate = false;
+      let onRegenerate = null;
       if (msgIndex === lastAssistantIdx && !effectivePending && !busySending) {
         let prevUserIdx = -1;
         for (let k = msgIndex - 1; k >= 0; k -= 1) {
@@ -7789,37 +8498,17 @@ function createChatdogAdminConsole(opts) {
           const prevUser = savedMessages[prevUserIdx];
           const prevText = typeof prevUser?.content === "string" ? prevUser.content.trim() : "";
           if (prevText) {
-            const regenBtn = document.createElement("button");
-            regenBtn.type = "button";
-            regenBtn.className = "account-msg-act-btn account-act-regen";
-            const regenLbl = document.createElement("span");
-            regenLbl.className = "account-act-lbl";
-            regenLbl.textContent = t("regenerateMsg");
-            const regenIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-            regenIcon.setAttribute("width", "14");
-            regenIcon.setAttribute("height", "14");
-            regenIcon.setAttribute("viewBox", "0 0 24 24");
-            regenIcon.setAttribute("fill", "none");
-            regenIcon.setAttribute("stroke", "currentColor");
-            regenIcon.setAttribute("stroke-width", "2");
-            regenIcon.setAttribute("stroke-linecap", "round");
-            regenIcon.setAttribute("stroke-linejoin", "round");
-            regenIcon.innerHTML = '<polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>';
-            regenBtn.append(regenIcon, regenLbl);
-            regenBtn.setAttribute("aria-label", t("regenerateMsg"));
-            regenBtn.title = t("regenerateMsg");
-            regenBtn.addEventListener("click", () => {
+            canRegenerate = true;
+            onRegenerate = () => {
               if (isSending) return;
               stopActiveTts();
               const prefixMessages = savedMessages.slice(0, prevUserIdx);
               sendChatMessage(prevText, false, null, { baseMessagesOverride: prefixMessages });
-            });
-            actions.append(regenBtn);
+            };
           }
         }
       }
-
-      return actions;
+      return buildAssistantActionBar(rawContent, { canRegenerate, onRegenerate });
     };
 
     const renderAssistantBubble = (
@@ -7839,24 +8528,7 @@ function createChatdogAdminConsole(opts) {
       bodyWrap.append(contentNode);
 
       if (truncated && msgIndex !== null) {
-        const notice = document.createElement("div");
-        notice.className = "account-truncated-banner";
-        const noteSpan = document.createElement("span");
-        noteSpan.textContent = "⚠ " + t("truncatedNotice");
-        notice.append(noteSpan);
-        if (!effectivePending && !busySending) {
-          const contBtn = document.createElement("button");
-          contBtn.type = "button";
-          contBtn.className = "account-continue-btn";
-          contBtn.textContent = "↳ " + t("continueMsg");
-          contBtn.addEventListener("click", () => {
-            if (isSending) return;
-            stopActiveTts();
-            sendChatMessage(t("continuePrompt"), false, null, { appendToAssistantIndex: msgIndex });
-          });
-          notice.append(contBtn);
-        }
-        bodyWrap.append(notice);
+        bodyWrap.append(createTruncatedNoticeBar(msgIndex, !effectivePending && !busySending));
       }
 
       const sourcesBar = renderSourcesBar(sources);
@@ -7947,7 +8619,393 @@ function createChatdogAdminConsole(opts) {
     } else {
       threadSection.scrollTop = threadSection.scrollHeight;
     }
+    syncScrollToBottomButton({ resetNew: !scrollToStart });
   }
+
+  // Floating Scroll-to-Bottom Pill (passive rAF-throttled listener + unread delta badge)
+  let scrollBottomHasNew = false;
+  function syncScrollToBottomButton({ hasNewDelta = false, resetNew = false } = {}) {
+    if (!scrollBottomBtn || !threadSection) return;
+    if (threadSection.hidden || workspace.hidden) {
+      scrollBottomHasNew = false;
+      scrollBottomBtn.hidden = true;
+      scrollBottomBtn.classList.remove("is-visible", "has-new");
+      if (scrollBottomNewLabel) scrollBottomNewLabel.hidden = true;
+      return;
+    }
+    const distanceFromBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight;
+    const farFromBottom = distanceFromBottom > 160;
+    if (!farFromBottom || resetNew) {
+      scrollBottomHasNew = false;
+    } else if (hasNewDelta) {
+      scrollBottomHasNew = true;
+    }
+    scrollBottomBtn.hidden = !farFromBottom;
+    scrollBottomBtn.classList.toggle("is-visible", farFromBottom);
+    scrollBottomBtn.classList.toggle("has-new", farFromBottom && scrollBottomHasNew);
+    if (scrollBottomNewLabel) {
+      scrollBottomNewLabel.hidden = !(farFromBottom && scrollBottomHasNew);
+    }
+  }
+
+  if (threadSection && scrollBottomBtn) {
+    let threadScrollRaf = 0;
+    threadSection.addEventListener(
+      "scroll",
+      () => {
+        if (threadScrollRaf) return;
+        threadScrollRaf = requestAnimationFrame(() => {
+          threadScrollRaf = 0;
+          syncScrollToBottomButton();
+        });
+      },
+      { passive: true }
+    );
+    scrollBottomBtn.addEventListener("click", () => {
+      if (!threadSection) return;
+      scrollBottomHasNew = false;
+      scrollBottomBtn.hidden = true;
+      scrollBottomBtn.classList.remove("is-visible", "has-new");
+      if (scrollBottomNewLabel) scrollBottomNewLabel.hidden = true;
+      threadSection.scrollTo({
+        top: threadSection.scrollHeight,
+        behavior: isReducedMotion() ? "auto" : "smooth"
+      });
+    });
+  }
+
+  function toggleWorkspaceSidebar() {
+    if (narrowScreen.matches) {
+      if (workspace.classList.contains("sidebar-open")) {
+        closeDrawer(true);
+      } else {
+        workspace.classList.remove("sidebar-collapsed");
+        workspace.classList.add("sidebar-open");
+        syncSidebar();
+        requestAnimationFrame(() => sideToggle?.focus({ preventScroll: true }));
+      }
+    } else {
+      const collapsed = workspace.classList.toggle("sidebar-collapsed");
+      syncSidebar();
+      if (collapsed) topToggle?.focus({ preventScroll: true });
+    }
+  }
+
+  // Quick Command & Conversation Palette (Cmd/Ctrl + K)
+  let cmdItems = [];
+  let cmdActiveIndex = 0;
+  let cmdReturnFocusEl = null;
+  let cmdClosedAt = 0;
+
+  function closeCommandPalette({ restoreFocus = true } = {}) {
+    cmdClosedAt = performance.now();
+    if (cmdDialog.open) cmdDialog.close();
+    if (restoreFocus && cmdReturnFocusEl && typeof cmdReturnFocusEl.focus === "function" && document.contains(cmdReturnFocusEl)) {
+      cmdReturnFocusEl.focus({ preventScroll: true });
+    }
+    cmdReturnFocusEl = null;
+  }
+
+  function buildCommandPaletteEntries(rawQuery) {
+    const query = String(rawQuery || "").trim().toLowerCase();
+    const isTask = chatMode === "task";
+    const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+    const mod = isMac ? "⌘" : "Ctrl+";
+
+    const effortNextMap = { low: "medium", medium: "high", high: "low" };
+    const effortLabelMap = {
+      low: `${t("effortLowModel")} · ${t("effortLow")}`,
+      medium: `${t("effortMediumModel")} · ${t("effortMedium")}`,
+      high: `${t("effortHighModel")} · ${t("effortHigh")}`
+    };
+
+    const actions = [
+      {
+        id: "act:new",
+        section: "actions",
+        icon: "＋",
+        title: isTask ? t("newTask") : t("newChat"),
+        badge: `${mod}⇧O`,
+        keywords: "new chat task reset 新對話 新任務 新对话 新建 create",
+        run: () => startNewConversation()
+      },
+      {
+        id: "act:mode",
+        section: "actions",
+        icon: isTask ? "💬" : "⚡",
+        title: isTask ? t("cmdSwitchChat") : t("cmdSwitchTask"),
+        badge: isTask ? t("chatModeName") : "DOG Ultra",
+        keywords: "mode switch chat task 切換 模式 對話 任務 ultra",
+        run: () => switchChatMode(isTask ? "chat" : "task")
+      },
+      {
+        id: "act:websearch",
+        section: "actions",
+        icon: "🌐",
+        title: t("cmdToggleWebSearch"),
+        badge: webSearchEnabled ? t("cmdOn") : t("cmdOff"),
+        keywords: "web search google grounding 聯網 搜尋 联网 搜索",
+        disabled: isSending,
+        run: () => {
+          if (!isSending) setWebSearchEnabled(!webSearchEnabled, { persist: true });
+        }
+      }
+    ];
+
+    if (!isTask) {
+      const nextEff = effortNextMap[thinkingEffort] || "low";
+      actions.push({
+        id: "act:model",
+        section: "actions",
+        icon: "✦",
+        title: t("cmdCycleModel"),
+        badge: `${effortLabelMap[thinkingEffort]} → ${effortLabelMap[nextEff]}`,
+        keywords: "model dog lite pro ultra effort 思考 強度 模型 深度 極速 均衡",
+        disabled: isSending,
+        run: () => {
+          if (!isSending) setThinkingEffort(nextEff);
+        }
+      });
+    }
+
+    actions.push(
+      {
+        id: "act:theme",
+        section: "actions",
+        icon: "◐",
+        title: t("cmdToggleTheme"),
+        badge:
+          themePreference === "dark"
+            ? t("settingsThemeDark")
+            : themePreference === "light"
+              ? t("settingsThemeLight")
+              : t("settingsThemeAuto"),
+        keywords: "theme dark light appearance 主題 深色 淺色 浅色 外觀 テーマ",
+        run: () => {
+          const isCurrentlyDark =
+            themePreference === "dark" ||
+            (themePreference === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+          applyThemePreference(isCurrentlyDark ? "light" : "dark", { persist: true });
+        }
+      },
+      {
+        id: "act:sidebar",
+        section: "actions",
+        icon: "◧",
+        title: t("cmdToggleSidebar"),
+        badge: `${mod}B`,
+        keywords: "sidebar drawer toggle 側欄 侧栏 展開 收合",
+        run: () => toggleWorkspaceSidebar()
+      },
+      {
+        id: "act:settings",
+        section: "actions",
+        icon: "⚙",
+        title: t("settingsTitle"),
+        badge: `${mod},`,
+        keywords: "settings preferences language rtx custom instructions 設定 设置 語言 语言",
+        run: () => openSettingsDialog()
+      }
+    );
+
+    if (activeConversation && Array.isArray(activeConversation.messages) && activeConversation.messages.length > 0) {
+      actions.push({
+        id: "act:export",
+        section: "actions",
+        icon: "↓",
+        title: t("exportConv"),
+        badge: ".md",
+        keywords: "export markdown download 匯出 导出 下載 下载",
+        run: () => exportActiveConversation()
+      });
+    }
+
+    if (currentUser?.role === "admin") {
+      const adminHref = location.pathname.startsWith("/api/app") ? "/api/admin" : "/admin";
+      actions.push({
+        id: "act:admin",
+        section: "actions",
+        icon: "⌘",
+        title: t("cmdOpenAdmin"),
+        badge: "ADMIN",
+        keywords: "admin studio console backend 管理 後台 后台 系統 系統健康",
+        run: () => openAdminOverlay(adminHref)
+      });
+    }
+
+    const matchedActions = actions.filter(item => {
+      if (!query) return true;
+      return `${item.title} ${item.badge || ""} ${item.keywords || ""}`.toLowerCase().includes(query);
+    });
+
+    const convSorted = cachedConversations.slice().sort((a, b) => {
+      const aPin = pinnedConvIds.has(String(a.id)) ? 1 : 0;
+      const bPin = pinnedConvIds.has(String(b.id)) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+    });
+
+    const matchedConvs = [];
+    for (const conv of convSorted) {
+      if (matchedConvs.length >= 12) break;
+      const titleStr = String(conv.title || t("historyFallback"));
+      let matched = !query || titleStr.toLowerCase().includes(query);
+      let sub = "";
+      if (!matched) {
+        sub = getSearchMatchSnippet(conv, query);
+        matched = Boolean(sub);
+      }
+      if (!matched) continue;
+      const idStr = String(conv.id);
+      matchedConvs.push({
+        id: `conv:${idStr}`,
+        section: "convs",
+        icon: pinnedConvIds.has(idStr) ? "★" : "◷",
+        title: titleStr,
+        sub,
+        badge: formatDate(conv.updatedAt),
+        run: () => openConversationById(idStr)
+      });
+    }
+
+    return { matchedActions, matchedConvs };
+  }
+
+  function syncCommandPaletteActive() {
+    const btns = qa(".account-cmd-item", cmdList);
+    btns.forEach((btn, idx) => {
+      const active = idx === cmdActiveIndex;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+      if (active) {
+        btn.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function renderCommandPaletteItems() {
+    const { matchedActions, matchedConvs } = buildCommandPaletteEntries(cmdInput.value);
+    cmdItems = [...matchedActions, ...matchedConvs];
+    cmdActiveIndex = 0;
+    cmdList.replaceChildren();
+
+    if (!cmdItems.length) {
+      const empty = document.createElement("div");
+      empty.className = "account-cmd-empty";
+      empty.textContent = t("cmdEmpty");
+      cmdList.append(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    let flatIdx = 0;
+    const appendGroup = (label, list) => {
+      if (!list.length) return;
+      const groupTitle = document.createElement("div");
+      groupTitle.className = "account-cmd-group";
+      groupTitle.textContent = label;
+      frag.append(groupTitle);
+      for (const item of list) {
+        const myIdx = flatIdx++;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "account-cmd-item" + (myIdx === 0 ? " is-active" : "");
+        btn.setAttribute("role", "option");
+        btn.setAttribute("aria-selected", String(myIdx === 0));
+        if (item.disabled) btn.disabled = true;
+
+        const iconEl = document.createElement("span");
+        iconEl.className = "account-cmd-item-icon";
+        iconEl.setAttribute("aria-hidden", "true");
+        iconEl.textContent = item.icon || "•";
+
+        const copyEl = document.createElement("span");
+        copyEl.className = "account-cmd-item-copy";
+        const titleEl = document.createElement("span");
+        titleEl.className = "account-cmd-item-title";
+        titleEl.textContent = item.title;
+        copyEl.append(titleEl);
+        if (item.sub) {
+          const subEl = document.createElement("small");
+          subEl.className = "account-cmd-item-sub";
+          subEl.textContent = item.sub;
+          copyEl.append(subEl);
+        }
+
+        btn.append(iconEl, copyEl);
+        if (item.badge) {
+          const badgeEl = document.createElement("span");
+          badgeEl.className = "account-cmd-item-badge";
+          badgeEl.textContent = item.badge;
+          btn.append(badgeEl);
+        }
+
+        btn.addEventListener("mouseenter", () => {
+          cmdActiveIndex = myIdx;
+          syncCommandPaletteActive();
+        });
+        btn.addEventListener("click", () => {
+          if (item.disabled) return;
+          closeCommandPalette({ restoreFocus: false });
+          item.run();
+        });
+        frag.append(btn);
+      }
+    };
+
+    appendGroup(t("cmdSecActions"), matchedActions);
+    appendGroup(t("cmdSecConvs"), matchedConvs);
+    cmdList.append(frag);
+  }
+
+  function openCommandPalette() {
+    if (!currentUser || workspace.hidden || document.documentElement.classList.contains("chatdog-admin-open")) return;
+    if (performance.now() - cmdClosedAt < 220) return;
+    if (cmdDialog.open) {
+      closeCommandPalette();
+      return;
+    }
+    closeComposerPopovers();
+    const activeBefore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cmdReturnFocusEl = activeBefore;
+    if (activeBefore && activeBefore === cmdTriggerBtn) {
+      activeBefore.blur();
+    }
+    cmdInput.value = "";
+    renderCommandPaletteItems();
+    cmdDialog.showModal();
+    cmdInput.focus({ preventScroll: true });
+  }
+
+  cmdInput.addEventListener("input", renderCommandPaletteItems);
+  cmdDialog.addEventListener("keydown", event => {
+    if (!cmdDialog.open || event.isComposing || event.keyCode === 229) return;
+    if (!cmdItems.length) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      cmdActiveIndex = (cmdActiveIndex + 1) % cmdItems.length;
+      syncCommandPaletteActive();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      cmdActiveIndex = (cmdActiveIndex - 1 + cmdItems.length) % cmdItems.length;
+      syncCommandPaletteActive();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      const chosen = cmdItems[cmdActiveIndex];
+      if (chosen && !chosen.disabled) {
+        closeCommandPalette({ restoreFocus: false });
+        chosen.run();
+      }
+    }
+  });
+  cmdDialog.addEventListener("click", event => {
+    if (event.target === cmdDialog) closeCommandPalette();
+  });
+  cmdDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    closeCommandPalette();
+  });
 
   function syncActiveHistorySelection() {
     if (!historyList) return;
@@ -8257,20 +9315,30 @@ function createChatdogAdminConsole(opts) {
     const query = (searchInput?.value || "").trim().toLowerCase();
     historyList.replaceChildren();
 
-    const filtered = cachedConversations
-      .filter(conv => {
-        if (!query) return true;
-        if ((conv.title || "").toLowerCase().includes(query)) return true;
-        return (conv.messages || []).some(m => String(m?.content || "").toLowerCase().includes(query));
-      })
-      .sort((a, b) => {
-        const aPin = pinnedConvIds.has(String(a.id)) ? 1 : 0;
-        const bPin = pinnedConvIds.has(String(b.id)) ? 1 : 0;
-        if (aPin !== bPin) return bPin - aPin;
-        return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
-      });
+    // Single-pass filter + snippet extraction (avoids scanning every conversation twice)
+    const filteredEntries = [];
+    for (const conv of cachedConversations) {
+      if (!query) {
+        filteredEntries.push({ item: conv, snippet: "" });
+        continue;
+      }
+      if ((conv.title || "").toLowerCase().includes(query)) {
+        filteredEntries.push({ item: conv, snippet: "" });
+        continue;
+      }
+      const snippet = getSearchMatchSnippet(conv, query);
+      if (snippet) {
+        filteredEntries.push({ item: conv, snippet });
+      }
+    }
+    filteredEntries.sort((a, b) => {
+      const aPin = pinnedConvIds.has(String(a.item.id)) ? 1 : 0;
+      const bPin = pinnedConvIds.has(String(b.item.id)) ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+      return (Number(b.item.updatedAt) || 0) - (Number(a.item.updatedAt) || 0);
+    });
 
-    if (!filtered.length) {
+    if (!filteredEntries.length) {
       const empty = document.createElement("div");
       empty.className = "account-empty";
       empty.textContent = query
@@ -8283,7 +9351,7 @@ function createChatdogAdminConsole(opts) {
     }
 
     const fragment = document.createDocumentFragment();
-    for (const item of filtered) {
+    for (const { item, snippet } of filteredEntries) {
       const itemId = String(item.id);
       const isDeleting = deletingIds.has(itemId);
       const isBusyConv = Boolean(activeSend && String(activeSend.convId) === itemId);
@@ -8351,7 +9419,6 @@ function createChatdogAdminConsole(opts) {
       label.className = "account-history-title";
       label.textContent = (isPinned ? "★ " : "◷　") + (item.title || t("historyFallback"));
       copyWrap.append(label);
-      const snippet = getSearchMatchSnippet(item, query);
       if (snippet) {
         const snipEl = document.createElement("em");
         snipEl.className = "account-history-snippet";
@@ -8480,6 +9547,7 @@ function createChatdogAdminConsole(opts) {
       promptInput.value = "";
       modeDrafts[chatMode] = "";
       promptInput.style.height = "auto";
+      syncPromptCharCounter();
       if (!matchMedia("(pointer: coarse)").matches && !promptInput.disabled) promptInput.focus();
     }
     clearPendingAttachments();
@@ -8494,6 +9562,7 @@ function createChatdogAdminConsole(opts) {
     stopActiveTts();
     editingUserMsgIndex = null;
     renamingConvId = null;
+    if (cmdDialog.open) cmdDialog.close();
     closeComposerPopovers();
     if (promptInput) modeDrafts[chatMode] = promptInput.value;
     modeAttachments[chatMode] = pendingAttachments.slice();
@@ -8519,6 +9588,7 @@ function createChatdogAdminConsole(opts) {
     stopActiveTts();
     editingUserMsgIndex = null;
     renamingConvId = null;
+    if (cmdDialog.open) cmdDialog.close();
     closeComposerPopovers();
     setSendingState(false);
     chatMode = "chat";
@@ -8586,6 +9656,12 @@ function createChatdogAdminConsole(opts) {
     // Zero-reload cinema-video SPA transition for Admin Studio
     if (adminLink && adminLink.dataset.transitionReady !== "true") {
       adminLink.dataset.transitionReady = "true";
+      const warmOnIntent = () => {
+        if (shouldPrewarmHeavyMedia()) prewarmRouteTransitionVideo();
+        ensureAdminOverlayMounted(adminLink.href).catch(() => {});
+      };
+      adminLink.addEventListener("pointerenter", warmOnIntent, { passive: true });
+      adminLink.addEventListener("focus", warmOnIntent, { passive: true });
       adminLink.addEventListener("click", (e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
@@ -9582,7 +10658,14 @@ void main() {
         }
       }
 
-      initContext();
+      // Lazy-init WebGL2: never compile shaders or allocate GPU VRAM on the signed-out landing page!
+      let initAttempted = false;
+      function ensureInit() {
+        if (active) return true;
+        if (initAttempted) return false;
+        initAttempted = true;
+        return initContext();
+      }
 
       glCanvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
@@ -9598,9 +10681,8 @@ void main() {
         }
       });
 
-      function resize(cssW, cssH) {
-        lastCssW = cssW;
-        lastCssH = cssH;
+      let glResizeTimer = 0;
+      function applyGlResize(cssW, cssH) {
         if (!active || !gl) return;
         const maxDpr = cssW > 1800 ? 1.25 : 1.5;
         const scale = Math.min(window.devicePixelRatio || 1, maxDpr);
@@ -9612,6 +10694,25 @@ void main() {
         glCanvas.width = glW;
         glCanvas.height = glH;
         rebuildFbos();
+      }
+
+      function resize(cssW, cssH, { immediate = false } = {}) {
+        lastCssW = cssW;
+        lastCssH = cssH;
+        if (!active || !gl) return;
+        if (immediate || !fboScene || !glW || !glH) {
+          if (glResizeTimer) {
+            clearTimeout(glResizeTimer);
+            glResizeTimer = 0;
+          }
+          applyGlResize(cssW, cssH);
+          return;
+        }
+        if (glResizeTimer) clearTimeout(glResizeTimer);
+        glResizeTimer = setTimeout(() => {
+          glResizeTimer = 0;
+          applyGlResize(lastCssW, lastCssH);
+        }, 120);
       }
 
       function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl) {
@@ -9674,6 +10775,7 @@ void main() {
         get active() {
           return active;
         },
+        ensureInit,
         resize,
         rebuildFbos,
         render
@@ -9686,6 +10788,10 @@ void main() {
     let width = 0;
     let height = 0;
     let dpr = 1;
+    let mainRectLeft = 0;
+    let mainRectTop = 0;
+    let mainRectWidth = 1;
+    let mainRectHeight = 1;
     let rafId = 0;
     let lastTs = 0;
     let elapsed = 0;
@@ -9796,13 +10902,43 @@ void main() {
       return 0.44;
     }
 
-    function resize() {
+    // Cached offscreen radial-glow sprites (eliminates ~52 createRadialGradient allocations per frame)
+    const glowSpriteCache = new Map();
+    function getGlowSprite(key, innerColor, midColor, outerColor) {
+      let sprite = glowSpriteCache.get(key);
+      if (sprite) return sprite;
+      const size = 48;
+      const half = size / 2;
+      const off = document.createElement("canvas");
+      off.width = size;
+      off.height = size;
+      const octx = off.getContext("2d");
+      if (octx) {
+        const g = octx.createRadialGradient(half, half, 0, half, half, half);
+        g.addColorStop(0, innerColor);
+        g.addColorStop(0.48, midColor);
+        g.addColorStop(1, outerColor);
+        octx.fillStyle = g;
+        octx.fillRect(0, 0, size, size);
+      }
+      glowSpriteCache.set(key, off);
+      return off;
+    }
+
+    function resize({ immediateGl = false } = {}) {
       const rect = mainEl.getBoundingClientRect();
+      mainRectLeft = rect.left;
+      mainRectTop = rect.top;
+      mainRectWidth = Math.max(1, rect.width);
+      mainRectHeight = Math.max(1, rect.height);
       const nextW = Math.max(1, Math.round(rect.width));
       const nextH = Math.max(1, Math.round(rect.height));
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
       targetFocusY = measureFocusY(rect);
-      if (nextW === width && nextH === height && nextDpr === dpr) return;
+      if (nextW === width && nextH === height && nextDpr === dpr) {
+        if (immediateGl && glEngine.active) glEngine.resize(width, height, { immediate: true });
+        return;
+      }
       width = nextW;
       height = nextH;
       dpr = nextDpr;
@@ -9810,7 +10946,7 @@ void main() {
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      glEngine.resize(width, height);
+      glEngine.resize(width, height, { immediate: immediateGl });
       if (reduceMq.matches && !workspace.hidden) {
         drawFrame(0);
       }
@@ -9874,7 +11010,12 @@ void main() {
         screenNodes[i] = { x: nx, y: ny, n };
       }
 
+      // Quantized 3-bucket filament batching (3 strokes instead of ~100 individual stroke() calls per frame)
       ctx.lineWidth = 0.85;
+      const linkBuckets = [[], [], []];
+      const cursorSegments = [];
+      const cRad = 165;
+      const cRadSq = cRad * cRad;
       for (let i = 0; i < screenNodes.length; i += 1) {
         const a = screenNodes[i];
         for (let j = i + 1; j < screenNodes.length; j += 1) {
@@ -9884,34 +11025,46 @@ void main() {
           const d2 = dx * dx + dy * dy;
           if (d2 > linkDistSq) continue;
           const ratio = 1 - Math.sqrt(d2) / linkDist;
-          const lineAlpha = ratio * ratio * (isLight ? 0.28 : 0.44 + energyBoost * 0.16);
-          ctx.strokeStyle = isLight
-            ? `rgba(79,70,229,${lineAlpha})`
-            : `rgba(129,140,248,${lineAlpha})`;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.stroke();
+          const bucketIdx = ratio > 0.66 ? 2 : ratio > 0.33 ? 1 : 0;
+          linkBuckets[bucketIdx].push(a.x, a.y, b.x, b.y);
         }
         if (pointerActive) {
           const cdx = a.x - cursorScreenX;
           const cdy = a.y - cursorScreenY;
           const cd2 = cdx * cdx + cdy * cdy;
-          const cRad = 165;
-          if (cd2 < cRad * cRad) {
-            const cRatio = 1 - Math.sqrt(cd2) / cRad;
-            ctx.strokeStyle = isLight
-              ? `rgba(14,165,233,${cRatio * 0.34})`
-              : `rgba(56,189,248,${cRatio * 0.44})`;
-            ctx.beginPath();
-            ctx.moveTo(a.x, a.y);
-            ctx.lineTo(cursorScreenX, cursorScreenY);
-            ctx.stroke();
+          if (cd2 < cRadSq) {
+            cursorSegments.push(a.x, a.y);
           }
         }
       }
+      const baseAlpha = isLight ? 0.28 : 0.44 + energyBoost * 0.16;
+      const bucketMultipliers = [0.18, 0.48, 0.88];
+      for (let bi = 0; bi < 3; bi += 1) {
+        const segs = linkBuckets[bi];
+        if (!segs.length) continue;
+        const lineAlpha = baseAlpha * bucketMultipliers[bi];
+        ctx.strokeStyle = isLight ? `rgba(79,70,229,${lineAlpha})` : `rgba(129,140,248,${lineAlpha})`;
+        ctx.beginPath();
+        for (let k = 0; k < segs.length; k += 4) {
+          ctx.moveTo(segs[k], segs[k + 1]);
+          ctx.lineTo(segs[k + 2], segs[k + 3]);
+        }
+        ctx.stroke();
+      }
+      if (cursorSegments.length) {
+        ctx.strokeStyle = isLight ? "rgba(14,165,233,0.28)" : "rgba(56,189,248,0.36)";
+        ctx.beginPath();
+        for (let k = 0; k < cursorSegments.length; k += 2) {
+          ctx.moveTo(cursorSegments[k], cursorSegments[k + 1]);
+          ctx.lineTo(cursorScreenX, cursorScreenY);
+        }
+        ctx.stroke();
+      }
 
-      // Traveling photon pulses along active nearby links
+      // Traveling photon pulses along active nearby links (sprite-blitted, zero per-frame gradient allocation)
+      const pulseSprite = isLight
+        ? getGlowSprite("pulse-l", "rgba(14,165,233,0.9)", "rgba(99,102,241,0.38)", "rgba(56,189,248,0)")
+        : getGlowSprite("pulse-d", "rgba(186,230,253,0.95)", "rgba(129,140,248,0.45)", "rgba(56,189,248,0)");
       for (let i = 0; i < pulses.length; i += 1) {
         const p = pulses[i];
         if (dt > 0) p.t += p.speed * dt * speedScale;
@@ -9939,45 +11092,37 @@ void main() {
         const pxPos = na.x + dx * p.t;
         const pyPos = na.y + dy * p.t;
         const glowR = 5.5 + energyBoost * 2.5;
-        const grad = ctx.createRadialGradient(pxPos, pyPos, 0, pxPos, pyPos, glowR);
-        grad.addColorStop(0, isLight ? "rgba(14,165,233,0.9)" : "rgba(186,230,253,0.95)");
-        grad.addColorStop(0.5, isLight ? "rgba(99,102,241,0.38)" : "rgba(129,140,248,0.45)");
-        grad.addColorStop(1, "rgba(56,189,248,0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(pxPos, pyPos, glowR, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(pulseSprite, pxPos - glowR, pyPos - glowR, glowR * 2, glowR * 2);
       }
 
-      // Draw crisp jewel-like star-nodes (pinpoint diamond core + tight radial halo)
+      // Draw crisp jewel-like star-nodes (cached glow sprites + single batched core pass)
+      const nodeSprites = {
+        cyan: isLight
+          ? getGlowSprite("cyan-l", "rgba(2,132,199,0.72)", "rgba(14,165,233,0.2)", "rgba(56,189,248,0)")
+          : getGlowSprite("cyan-d", "rgba(125,211,252,0.85)", "rgba(56,189,248,0.28)", "rgba(56,189,248,0)"),
+        violet: isLight
+          ? getGlowSprite("violet-l", "rgba(124,58,237,0.7)", "rgba(147,51,234,0.18)", "rgba(168,85,247,0)")
+          : getGlowSprite("violet-d", "rgba(216,180,254,0.82)", "rgba(168,85,247,0.26)", "rgba(168,85,247,0)"),
+        indigo: isLight
+          ? getGlowSprite("indigo-l", "rgba(67,56,202,0.72)", "rgba(79,70,229,0.18)", "rgba(99,102,241,0)")
+          : getGlowSprite("indigo-d", "rgba(165,180,252,0.85)", "rgba(99,102,241,0.26)", "rgba(99,102,241,0)")
+      };
       for (let i = 0; i < screenNodes.length; i += 1) {
         const { x, y, n } = screenNodes[i];
         const pulse = 0.78 + 0.22 * Math.sin(elapsed * 1.8 + n.phase);
-        const haloR = n.r * (2.8 + energyBoost * 1.1);
-        const g = ctx.createRadialGradient(x, y, 0, x, y, haloR);
-        if (n.tone === "cyan") {
-          g.addColorStop(0, isLight ? "rgba(2,132,199,0.72)" : "rgba(125,211,252,0.85)");
-          g.addColorStop(0.45, isLight ? "rgba(14,165,233,0.2)" : "rgba(56,189,248,0.28)");
-          g.addColorStop(1, "rgba(56,189,248,0)");
-        } else if (n.tone === "violet") {
-          g.addColorStop(0, isLight ? "rgba(124,58,237,0.7)" : "rgba(216,180,254,0.82)");
-          g.addColorStop(0.45, isLight ? "rgba(147,51,234,0.18)" : "rgba(168,85,247,0.26)");
-          g.addColorStop(1, "rgba(168,85,247,0)");
-        } else {
-          g.addColorStop(0, isLight ? "rgba(67,56,202,0.72)" : "rgba(165,180,252,0.85)");
-          g.addColorStop(0.45, isLight ? "rgba(79,70,229,0.18)" : "rgba(99,102,241,0.26)");
-          g.addColorStop(1, "rgba(99,102,241,0)");
-        }
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(x, y, haloR * pulse, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = isLight ? "rgba(30,41,82,0.85)" : "rgba(241,245,255,0.95)";
-        ctx.beginPath();
-        ctx.arc(x, y, Math.max(0.9, n.r * 0.55), 0, Math.PI * 2);
-        ctx.fill();
+        const haloR = n.r * (2.8 + energyBoost * 1.1) * pulse;
+        const sprite = nodeSprites[n.tone] || nodeSprites.indigo;
+        ctx.drawImage(sprite, x - haloR, y - haloR, haloR * 2, haloR * 2);
       }
+      ctx.fillStyle = isLight ? "rgba(30,41,82,0.85)" : "rgba(241,245,255,0.95)";
+      ctx.beginPath();
+      for (let i = 0; i < screenNodes.length; i += 1) {
+        const { x, y, n } = screenNodes[i];
+        const coreR = Math.max(0.9, n.r * 0.55);
+        ctx.moveTo(x + coreR, y);
+        ctx.arc(x, y, coreR, 0, Math.PI * 2);
+      }
+      ctx.fill();
 
       // 3. Precision 3D-Projected Sacred-Geometry Astrolabe (2D fallback; keep 3D Gargantua unobstructed when WebGL active)
       if (!glEngine.active) {
@@ -10728,18 +11873,30 @@ void main() {
 
     function loop(ts) {
       rafId = 0;
-      if (workspace.hidden || document.hidden || reduceMq.matches || bgQualityPreference === "minimal") return;
+      if (
+        workspace.hidden ||
+        document.hidden ||
+        reduceMq.matches ||
+        bgQualityPreference === "minimal" ||
+        document.documentElement.classList.contains("chatdog-admin-open")
+      ) {
+        return;
+      }
       if (document.documentElement.dataset.chatdogRouteTransition === "admin-leaving") {
         lastTs = 0;
         return;
       }
+      // Cap Balanced battery-saver mode to ~30 FPS (cuts GPU/power draw in half while staying silky)
+      if (bgQualityPreference === "balanced" && lastTs && ts - lastTs < 32) {
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
       if (pointerDirty) {
         pointerDirty = false;
-        const rect = mainEl.getBoundingClientRect();
-        cursorScreenX = pointerX - rect.left;
-        cursorScreenY = pointerY - rect.top;
-        targetPx = Math.max(-0.5, Math.min(0.5, cursorScreenX / Math.max(1, rect.width) - 0.5));
-        targetPy = Math.max(-0.5, Math.min(0.5, cursorScreenY / Math.max(1, rect.height) - 0.5));
+        cursorScreenX = pointerX - mainRectLeft;
+        cursorScreenY = pointerY - mainRectTop;
+        targetPx = Math.max(-0.5, Math.min(0.5, cursorScreenX / mainRectWidth - 0.5));
+        targetPy = Math.max(-0.5, Math.min(0.5, cursorScreenY / mainRectHeight - 0.5));
       }
       const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 0.016;
       lastTs = ts;
@@ -10800,37 +11957,27 @@ void main() {
         };
       });
 
-      // 2. Diagonal chromatic veil sweep
-      if (sweepEl) {
-        sweepEl.classList.remove("is-sweeping");
-        void sweepEl.offsetWidth;
-        sweepEl.classList.add("is-sweeping");
-      }
-
-      // 3. AAA Tactical HUD Banner + Stage Materialization + DOG Ultra Lock-On Sheen
+      // 2-3. Batch class removals -> SINGLE forced reflow -> class additions (was 4 layout flushes!)
       if (hudClearTimer) {
         clearTimeout(hudClearTimer);
         hudClearTimer = null;
       }
+      if (sweepEl) sweepEl.classList.remove("is-sweeping");
       if (hudEl) {
         hudEl.dataset.dir = nextDir;
         if (hudKickerEl) hudKickerEl.textContent = isToTask ? t("hudTaskKicker") : t("hudChatKicker");
         if (hudTitleEl) hudTitleEl.textContent = isToTask ? t("hudTaskTitle") : t("hudChatTitle");
         hudEl.classList.remove("is-playing");
-        void hudEl.offsetWidth;
-        hudEl.classList.add("is-playing");
       }
       mainEl.classList.remove("is-entering-task", "is-entering-chat");
-      void mainEl.offsetWidth;
-      mainEl.classList.add(isToTask ? "is-entering-task" : "is-entering-chat");
+      if (effortTrigger) effortTrigger.classList.remove("is-lock-sheen");
 
-      if (effortTrigger) {
-        effortTrigger.classList.remove("is-lock-sheen");
-        if (isToTask) {
-          void effortTrigger.offsetWidth;
-          effortTrigger.classList.add("is-lock-sheen");
-        }
-      }
+      void mainEl.offsetWidth;
+
+      if (sweepEl) sweepEl.classList.add("is-sweeping");
+      if (hudEl) hudEl.classList.add("is-playing");
+      mainEl.classList.add(isToTask ? "is-entering-task" : "is-entering-chat");
+      if (effortTrigger && isToTask) effortTrigger.classList.add("is-lock-sheen");
 
       hudClearTimer = setTimeout(() => {
         hudClearTimer = null;
@@ -10853,7 +12000,9 @@ void main() {
         }
         return;
       }
-      resize();
+      // Lazy-init WebGL2 only once the workspace is actually visible & not minimal!
+      glEngine.ensureInit();
+      resize({ immediateGl: true });
       if (glEngine.active) glEngine.rebuildFbos();
       if (sweep) triggerModeTransition(chatMode);
       if (reduceMq.matches) {
@@ -10978,6 +12127,114 @@ void main() {
     if (!promptInput) return;
     promptInput.style.height = "auto";
     promptInput.style.height = Math.min(promptInput.scrollHeight, 150) + "px";
+    if (typeof syncPromptCharCounter === "function") syncPromptCharCounter();
+  }
+
+  function splitSettledMarkdownBlocks(rawText) {
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    const settled = [];
+    let cur = [];
+    let inCodeFence = false;
+    let inMathBlock = false;
+    const isListLine = s => /^(\s*)([-*+] |\d+[.)] )/.test(s);
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!inCodeFence && trimmed === "$$") {
+        inMathBlock = !inMathBlock;
+        cur.push(line);
+        continue;
+      }
+      if (!inMathBlock && /^```/.test(trimmed)) {
+        if (!inCodeFence && /^```[^`]+```$/.test(trimmed)) {
+          cur.push(line);
+          continue;
+        }
+        inCodeFence = !inCodeFence;
+        cur.push(line);
+        continue;
+      }
+
+      if (!inCodeFence && !inMathBlock && !trimmed) {
+        let nextIdx = i + 1;
+        while (nextIdx < lines.length && !lines[nextIdx].trim()) nextIdx += 1;
+        if (nextIdx < lines.length && cur.length > 0) {
+          const nextLine = lines[nextIdx];
+          const curHasList = cur.some(isListLine);
+          if (curHasList && isListLine(nextLine)) {
+            cur.push(line);
+            continue;
+          }
+          settled.push(cur.join("\n"));
+          cur = [];
+          i = nextIdx - 1;
+          continue;
+        }
+      }
+      cur.push(line);
+    }
+    return { settled, tail: cur.join("\n") };
+  }
+
+  function reconcileStreamingReply(bodyWrap, fullText, streamState) {
+    if (!streamState.replyRoot || !bodyWrap.contains(streamState.replyRoot)) {
+      const root = document.createElement("div");
+      root.className = "account-reply";
+      root.dataset.streamIncremental = "1";
+      const anchor = document.createComment("stream-tail");
+      root.append(anchor);
+      bodyWrap.replaceChildren(root);
+      streamState.replyRoot = root;
+      streamState.tailAnchor = anchor;
+      streamState.settledTexts = [];
+    }
+
+    const { settled, tail } = splitSettledMarkdownBlocks(fullText);
+    const root = streamState.replyRoot;
+    const anchor = streamState.tailAnchor;
+
+    let matchCount = 0;
+    while (
+      matchCount < streamState.settledTexts.length &&
+      matchCount < settled.length &&
+      streamState.settledTexts[matchCount] === settled[matchCount]
+    ) {
+      matchCount += 1;
+    }
+
+    if (matchCount < streamState.settledTexts.length) {
+      root.replaceChildren(anchor);
+      streamState.settledTexts = [];
+      matchCount = 0;
+    }
+
+    for (let i = matchCount; i < settled.length; i += 1) {
+      const blockNode = renderMarkdownReply(settled[i], { isStreaming: false });
+      const frag = document.createDocumentFragment();
+      while (blockNode.firstChild) frag.append(blockNode.firstChild);
+      root.insertBefore(frag, anchor);
+      streamState.settledTexts.push(settled[i]);
+    }
+
+    while (anchor.nextSibling) {
+      anchor.nextSibling.remove();
+    }
+
+    if (tail.trim()) {
+      const tailNode = renderStreamingReplyNode(tail);
+      const frag = document.createDocumentFragment();
+      while (tailNode.firstChild) frag.append(tailNode.firstChild);
+      root.append(frag);
+    } else {
+      const cursor = document.createElement("span");
+      cursor.className = "account-stream-cursor";
+      cursor.setAttribute("aria-hidden", "true");
+      root.append(cursor);
+    }
+    streamState.lastTail = tail;
+    return root;
   }
 
   function renderStreamingReplyNode(text) {
@@ -11178,7 +12435,9 @@ void main() {
       prompt: text,
       rawAttachments: turnAttachments,
       storedAttachments,
-      streamText: ""
+      streamText: "",
+      streamState: { replyRoot: null, tailAnchor: null, settledTexts: [], lastTail: "" },
+      historyRendered: false
     };
     activeSend = sendJob;
     const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
@@ -11209,20 +12468,19 @@ void main() {
         bubble.classList.remove("is-waiting");
         delete bubble.dataset.effort;
         const avatar = q(".account-assistant-avatar", bubble);
-        const bodyWrap = q(".account-assistant-body", bubble);
-        const contentNode = renderStreamingReplyNode(sendJob.streamText);
-        if (bodyWrap) {
-          bodyWrap.replaceChildren(contentNode);
-        } else if (avatar) {
-          const nextWrap = document.createElement("div");
-          nextWrap.className = "account-assistant-body";
-          nextWrap.append(contentNode);
-          bubble.replaceChildren(avatar, nextWrap);
-        } else {
-          bubble.replaceChildren(contentNode);
+        let bodyWrap = q(".account-assistant-body", bubble);
+        if (!bodyWrap) {
+          bodyWrap = document.createElement("div");
+          bodyWrap.className = "account-assistant-body";
+          if (avatar) bubble.replaceChildren(avatar, bodyWrap);
+          else bubble.replaceChildren(bodyWrap);
         }
+        reconcileStreamingReply(bodyWrap, sendJob.streamText, sendJob.streamState);
         if (nearBottom) {
           threadSection.scrollTop = threadSection.scrollHeight;
+        }
+        if (typeof syncScrollToBottomButton === "function") {
+          syncScrollToBottomButton({ hasNewDelta: !nearBottom });
         }
       } else {
         renderThread({ loading: true, animate: false });
@@ -11333,10 +12591,97 @@ void main() {
           messages: savedConversation.messages.slice()
         };
         pendingTurn = null;
-        renderThread({ animate: !streamedVisibly });
+
+        // Fast-path in-place finalization: preserves committed DOM, user selection & <pre> scroll!
+        const liveBubble =
+          streamedVisibly && !isContinueAppend && threadSection
+            ? q('[data-streaming-bubble="true"]', threadSection)
+            : null;
+        const liveRoot = sendJob.streamState?.replyRoot;
+        const liveAnchor = sendJob.streamState?.tailAnchor;
+        const canFinalizeInPlace = Boolean(
+          liveBubble &&
+            liveRoot &&
+            liveAnchor &&
+            liveBubble.contains(liveRoot) &&
+            liveRoot.contains(liveAnchor) &&
+            sendJob.streamText.trim() === cleanReply
+        );
+
+        if (canFinalizeInPlace) {
+          if (exportBtn) exportBtn.hidden = false;
+          qa(".account-stream-cursor", liveRoot).forEach(el => el.remove());
+          while (liveAnchor.nextSibling) {
+            liveAnchor.nextSibling.remove();
+          }
+          const finalTail = String(sendJob.streamState.lastTail || "");
+          if (finalTail.trim()) {
+            const finalTailNode = renderMarkdownReply(finalTail, { isStreaming: false });
+            const frag = document.createDocumentFragment();
+            while (finalTailNode.firstChild) frag.append(finalTailNode.firstChild);
+            liveRoot.append(frag);
+          }
+          liveAnchor.remove();
+          delete liveRoot.dataset.streamIncremental;
+
+          const assistantIdx = savedConversation.messages.length - 1;
+          const userIdx = assistantIdx - 1;
+          if (requestMode === "task") {
+            enhanceTaskChecklistBoard(liveRoot, {
+              interactiveChecklist: true,
+              convId: String(savedConversation.id),
+              msgIndex: assistantIdx
+            });
+          }
+
+          delete liveBubble.dataset.streamingBubble;
+          liveBubble.classList.remove("is-waiting");
+          delete liveBubble.dataset.effort;
+
+          // Only the newest assistant message keeps the Regenerate button
+          qa(".account-act-regen", threadSection).forEach(btn => btn.remove());
+
+          // Attach Edit button to the finalized user bubble immediately preceding this reply
+          const prevUserBubble = liveBubble.previousElementSibling;
+          if (
+            prevUserBubble?.classList?.contains("account-user-message") &&
+            userIdx >= 0 &&
+            text &&
+            !q(".account-user-edit-btn", prevUserBubble)
+          ) {
+            prevUserBubble.append(createUserEditButton(userIdx));
+          }
+
+          const bodyWrap = q(".account-assistant-body", liveBubble);
+          if (bodyWrap) {
+            if (stopped || truncated) {
+              bodyWrap.append(createTruncatedNoticeBar(assistantIdx, true));
+            }
+            const sourcesBar = renderSourcesBar(sources);
+            if (sourcesBar) bodyWrap.append(sourcesBar);
+            const regenPrefix = savedConversation.messages.slice(0, Math.max(0, userIdx));
+            bodyWrap.append(
+              buildAssistantActionBar(cleanReply, {
+                canRegenerate: Boolean(text),
+                onRegenerate: text
+                  ? () => {
+                      if (isSending) return;
+                      stopActiveTts();
+                      sendChatMessage(text, false, null, { baseMessagesOverride: regenPrefix });
+                    }
+                  : null
+              })
+            );
+          }
+        } else {
+          renderThread({ animate: !streamedVisibly });
+        }
+
         if (nearBottom && threadSection) threadSection.scrollTop = threadSection.scrollHeight;
+        if (typeof syncScrollToBottomButton === "function") syncScrollToBottomButton();
       }
       if (requestMode === chatMode) {
+        sendJob.historyRendered = true;
         renderHistoryList();
       }
       if (chatStatus) chatStatus.textContent = stopped ? t("stoppedStatus") : t("idleStatus");
@@ -11380,6 +12725,7 @@ void main() {
     if (!isRetry) {
       promptInput.value = "";
       promptInput.style.height = "auto";
+      if (typeof syncPromptCharCounter === "function") syncPromptCharCounter();
       modeDrafts[requestMode] = "";
       pendingAttachments = [];
       modeAttachments[requestMode] = [];
@@ -11518,12 +12864,12 @@ void main() {
       }
       if (!activeSend) {
         setSendingState(false);
-        if (finishedCurrent && currentUser && sendJob.mode === chatMode) {
+        if (finishedCurrent && currentUser && sendJob.mode === chatMode && !sendJob.historyRendered) {
           renderHistoryList();
         }
         const activeEl = document.activeElement;
         const focusInSidebarOrDialog =
-          sidebar?.contains(activeEl) || securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open;
+          sidebar?.contains(activeEl) || securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open;
         if (
           currentUser &&
           !workspace.hidden &&
@@ -11561,7 +12907,7 @@ void main() {
   document.addEventListener("keydown", event => {
     if (document.documentElement.classList.contains("chatdog-admin-open")) return;
     if (event.key === "Escape" && !event.defaultPrevented) {
-      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open) return;
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open) return;
       if ((attachMenu && !attachMenu.hidden) || (effortBar && !effortBar.hidden)) {
         const focusWhich = attachMenu && !attachMenu.hidden ? "attach" : "effort";
         closeComposerPopovers({ focusTrigger: focusWhich });
@@ -12020,6 +13366,7 @@ void main() {
   });
 
   exportBtn?.addEventListener("click", exportActiveConversation);
+  cmdTriggerBtn?.addEventListener("click", openCommandPalette);
 
   function openSettingsDialog() {
     settingsCustomInput.value = customInstructionsText;
@@ -12046,10 +13393,37 @@ void main() {
   });
   document.addEventListener("keydown", event => {
     if (document.documentElement.classList.contains("chatdog-admin-open")) return;
-    if ((event.metaKey || event.ctrlKey) && event.key === "," && currentUser && !workspace.hidden) {
+    if (!currentUser || workspace.hidden) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod || event.altKey) return;
+    const keyLower = String(event.key || "").toLowerCase();
+
+    if (keyLower === "k" && !event.shiftKey) {
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open) return;
+      event.preventDefault();
+      if (cmdDialog.open) closeCommandPalette();
+      else openCommandPalette();
+      return;
+    }
+    if (event.key === "," && !event.shiftKey) {
+      if (cmdDialog.open) closeCommandPalette({ restoreFocus: false });
       event.preventDefault();
       if (settingsDialog.open) settingsDialog.close();
       else openSettingsDialog();
+      return;
+    }
+    if (keyLower === "o" && event.shiftKey) {
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open) return;
+      event.preventDefault();
+      startNewConversation();
+      return;
+    }
+    if (keyLower === "b" && !event.shiftKey) {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || document.activeElement?.isContentEditable) return;
+      if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open || cmdDialog.open) return;
+      event.preventDefault();
+      toggleWorkspaceSidebar();
     }
   });
 
@@ -12062,8 +13436,20 @@ void main() {
 
   newChatBtn?.addEventListener("click", startNewConversation);
 
-  // Instant client-side search (zero network requests per keystroke!)
-  searchInput?.addEventListener("input", renderHistoryList);
+  // Instant client-side search (90ms debounce on typing, immediate on clear, zero network requests!)
+  let historySearchDebounce = 0;
+  searchInput?.addEventListener("input", () => {
+    if (historySearchDebounce) clearTimeout(historySearchDebounce);
+    if (!(searchInput.value || "").trim()) {
+      historySearchDebounce = 0;
+      renderHistoryList();
+      return;
+    }
+    historySearchDebounce = setTimeout(() => {
+      historySearchDebounce = 0;
+      renderHistoryList();
+    }, 90);
+  });
 
   // Sign out (keeps background inert while login overlay stays open!)
   signoutBtn?.addEventListener("click", async () => {

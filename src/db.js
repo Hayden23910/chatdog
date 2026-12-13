@@ -96,32 +96,53 @@ export function buildSessionCookieHeader(request, token, maxAgeSeconds = SESSION
   return attributes.join("; ");
 }
 
+const SESSION_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
+let lastSessionPruneAt = 0;
+
+function scheduleSessionPrune(db, now, ctx) {
+  if (!db || !ctx || typeof ctx.waitUntil !== "function") return;
+  if (now - lastSessionPruneAt < SESSION_PRUNE_INTERVAL_MS) return;
+  lastSessionPruneAt = now;
+  ctx.waitUntil(
+    db
+      .prepare("DELETE FROM sessions WHERE expires_at <= ?")
+      .bind(now)
+      .run()
+      .catch(() => {})
+  );
+}
+
+export function buildAuditLogStatement(db, { actor, action, targetUserId = null, targetUsername = null, detail = "", ip = "", now = Date.now() }) {
+  return db
+    .prepare(
+      "INSERT INTO admin_audit_logs (id, actor_id, actor_username, action, target_user_id, target_username, detail, ip, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .bind(
+      crypto.randomUUID(),
+      String(actor?.id || "system"),
+      String(actor?.username || "system"),
+      String(action || "unknown").slice(0, 48),
+      targetUserId ? String(targetUserId) : null,
+      targetUsername ? String(targetUsername).slice(0, 64) : null,
+      String(detail || "").slice(0, 240),
+      String(ip || "").slice(0, 64),
+      now
+    );
+}
+
 export async function createSession(request, db, userId, ctx = null) {
   const now = Date.now();
   const expiresAt = now + SESSION_TTL_MS;
   const token = randomToken(32);
   const tokenHash = await sha256Base64(token);
 
-  const cleanupPromise = db
-    .prepare("DELETE FROM sessions WHERE expires_at <= ?")
-    .bind(now)
-    .run()
-    .catch(() => {});
+  await db
+    .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+    .bind(tokenHash, userId, expiresAt, now)
+    .run();
 
-  if (ctx && typeof ctx.waitUntil === "function") {
-    ctx.waitUntil(cleanupPromise);
-    await db
-      .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
-      .bind(tokenHash, userId, expiresAt, now)
-      .run();
-  } else {
-    await db.batch([
-      db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
-      db
-        .prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
-        .bind(tokenHash, userId, expiresAt, now)
-    ]);
-  }
+  scheduleSessionPrune(db, now, ctx);
 
   return {
     token,
@@ -331,7 +352,6 @@ export async function rotatePasswordAndRevokeState(
           "WHERE user_id = ? AND status IN ('pending', 'approved')"
       )
       .bind(now, userId),
-    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     insertSessionStmt
   ]);
 
@@ -344,7 +364,7 @@ export async function rotatePasswordAndRevokeState(
     }
     throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
   }
-  void ctx;
+  scheduleSessionPrune(db, now, ctx);
   return session;
 }
 
@@ -492,8 +512,6 @@ export async function submitPasswordResetRequest(env, rawUsername, rawNote = "")
     return { recorded: false };
   }
 
-  await expireStaleResetRequests(db, now);
-
   const existingPending = await db
     .prepare("SELECT id FROM password_reset_requests WHERE user_id = ? AND status = 'pending' LIMIT 1")
     .bind(user.id)
@@ -535,98 +553,117 @@ function mapResetRequestRow(row) {
   };
 }
 
-export async function listPasswordResetRequests(db) {
-  const now = Date.now();
-  await expireStaleResetRequests(db, now);
+function buildExpireResetStmt(db, now) {
+  return db
+    .prepare(
+      "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
+        "WHERE status = 'approved' AND code_expires_at IS NOT NULL AND code_expires_at <= ?"
+    )
+    .bind(now, now);
+}
 
-  const cols =
-    "id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at";
-  const [pendingRes, approvedRes, completedRes, rejectedRes, expiredRes] = await db.batch([
-    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100`),
-    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'approved' ORDER BY created_at DESC LIMIT 100`),
-    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'completed' ORDER BY created_at DESC LIMIT 50`),
-    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 50`),
-    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'expired' ORDER BY created_at DESC LIMIT 50`)
-  ]);
-
+function combineResetRequestResults(pendingRes, approvedRes, completedRes, rejectedRes, expiredRes) {
   const archive = [
     ...(completedRes?.results || []),
     ...(rejectedRes?.results || []),
     ...(expiredRes?.results || [])
   ].sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
 
-  const activeRows = [
-    ...(pendingRes?.results || []),
-    ...(approvedRes?.results || [])
-  ];
+  const activeRows = [...(pendingRes?.results || []), ...(approvedRes?.results || [])];
   const archiveBudget = Math.max(0, 100 - activeRows.length);
-  const combined = [
-    ...activeRows,
-    ...archive.slice(0, archiveBudget)
-  ];
-
-  return combined.map(mapResetRequestRow);
+  return [...activeRows, ...archive.slice(0, archiveBudget)].map(mapResetRequestRow);
 }
 
-export async function approvePasswordResetRequest(db, adminUser, requestId) {
+export async function listPasswordResetRequests(db) {
   const now = Date.now();
-  await expireStaleResetRequests(db, now);
+  const cols =
+    "id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at";
+  const [, pendingRes, approvedRes, completedRes, rejectedRes, expiredRes] = await db.batch([
+    buildExpireResetStmt(db, now),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'approved' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'completed' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'expired' ORDER BY created_at DESC LIMIT 50`)
+  ]);
+  return combineResetRequestResults(pendingRes, approvedRes, completedRes, rejectedRes, expiredRes);
+}
 
-  const reqRow = await db
-    .prepare("SELECT id, user_id, username, status FROM password_reset_requests WHERE id = ? LIMIT 1")
+export async function approvePasswordResetRequest(db, adminUser, requestId, auditCtx = null) {
+  const now = Date.now();
+  const row = await db
+    .prepare(
+      "SELECT r.id AS req_id, r.user_id, r.status AS req_status, r.code_expires_at, " +
+        "u.username AS user_username, u.role AS user_role, u.status AS user_status " +
+        "FROM password_reset_requests r " +
+        "LEFT JOIN users u ON u.id = r.user_id " +
+        "WHERE r.id = ? LIMIT 1"
+    )
     .bind(requestId)
     .first();
 
-  if (!reqRow || !["pending", "approved"].includes(reqRow.status)) {
+  const isExpiredApproved =
+    row && row.req_status === "approved" && row.code_expires_at !== null && Number(row.code_expires_at) <= now;
+  if (!row || !["pending", "approved"].includes(row.req_status) || isExpiredApproved) {
+    if (isExpiredApproved) {
+      await buildExpireResetStmt(db, now).run().catch(() => {});
+    }
     throw new AppError("not_found", "搵唔到待處理嘅重設密碼申請。", 404);
   }
 
-  const targetUser = await db
-    .prepare("SELECT id, username, role, status FROM users WHERE id = ? LIMIT 1")
-    .bind(reqRow.user_id)
-    .first();
-
-  if (!targetUser || targetUser.role === "admin" || targetUser.status !== "active") {
+  if (!row.user_username || row.user_role === "admin" || row.user_status !== "active") {
     throw new AppError("invalid_target", "此會員帳戶目前無法重設密碼。", 400);
   }
 
   const resetCode = generateResetCode();
-  const codeHash = await hashResetCode(resetCode, reqRow.id);
+  const codeHash = await hashResetCode(resetCode, row.req_id);
   const expiresAt = now + RESET_CODE_TTL_MS;
 
-  const batchResults = await db.batch([
+  const statements = [
     db
       .prepare(
         "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
           "WHERE user_id = ? AND status = 'approved' AND id != ? " +
           "AND EXISTS (SELECT 1 FROM password_reset_requests WHERE id = ? AND status IN ('pending', 'approved'))"
       )
-      .bind(now, targetUser.id, reqRow.id, reqRow.id),
+      .bind(now, row.user_id, row.req_id, row.req_id),
     db
       .prepare(
         "UPDATE password_reset_requests " +
           "SET status = 'approved', code_hash = ?, code_expires_at = ?, attempts = 0, resolved_by = ?, updated_at = ? " +
           "WHERE id = ? AND status IN ('pending', 'approved')"
       )
-      .bind(codeHash, expiresAt, adminUser.username, now, reqRow.id)
-  ]);
+      .bind(codeHash, expiresAt, adminUser.username, now, row.req_id)
+  ];
+  if (auditCtx) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: adminUser,
+        action: row.req_status === "approved" ? "reissue_reset_code" : "approve_reset",
+        targetUserId: row.user_id,
+        targetUsername: row.user_username,
+        detail: row.req_status === "approved" ? "重新發放 30 分鐘重設碼" : "批核忘記密碼申請並發放重設碼",
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  const batchResults = await db.batch(statements);
 
   if (!batchResults?.[1]?.meta?.changes) {
     throw new AppError("not_found", "呢宗申請已被處理或撤銷，請重新整理。", 409);
   }
 
   return {
-    id: reqRow.id,
-    username: targetUser.username,
+    id: row.req_id,
+    username: row.user_username,
     resetCode,
     expiresAt
   };
 }
 
-export async function issueDirectResetCodeForMember(db, adminUser, targetUserId) {
+export async function issueDirectResetCodeForMember(db, adminUser, targetUserId, auditCtx = null) {
   const now = Date.now();
-  await expireStaleResetRequests(db, now);
-
   const targetUser = await db
     .prepare("SELECT id, username, role, status FROM users WHERE id = ? LIMIT 1")
     .bind(targetUserId)
@@ -644,7 +681,7 @@ export async function issueDirectResetCodeForMember(db, adminUser, targetUserId)
   const codeHash = await hashResetCode(resetCode, id);
   const expiresAt = now + RESET_CODE_TTL_MS;
 
-  await db.batch([
+  const statements = [
     db
       .prepare(
         "UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? " +
@@ -658,7 +695,21 @@ export async function issueDirectResetCodeForMember(db, adminUser, targetUserId)
           "VALUES (?, ?, ?, ?, 'approved', ?, ?, 0, ?, ?, ?)"
       )
       .bind(id, targetUser.id, targetUser.username, "管理員直接發放重設碼", codeHash, expiresAt, now, now, adminUser.username)
-  ]);
+  ];
+  if (auditCtx) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: adminUser,
+        action: "issue_direct_code",
+        targetUserId: targetUser.id,
+        targetUsername: targetUser.username,
+        detail: "直接為會員產生 30 分鐘一次性重設碼",
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  await db.batch(statements);
 
   return {
     id,
@@ -668,18 +719,39 @@ export async function issueDirectResetCodeForMember(db, adminUser, targetUserId)
   };
 }
 
-export async function rejectPasswordResetRequest(db, adminUser, requestId) {
+export async function rejectPasswordResetRequest(db, adminUser, requestId, auditCtx = null) {
   const now = Date.now();
-  const res = await db
-    .prepare(
-      "UPDATE password_reset_requests " +
-        "SET status = 'rejected', code_hash = NULL, code_expires_at = NULL, resolved_by = ?, updated_at = ? " +
-        "WHERE id = ? AND status IN ('pending', 'approved')"
-    )
-    .bind(adminUser.username, now, requestId)
-    .run();
-
-  if (!res?.meta?.changes) {
+  const existing = await db
+    .prepare("SELECT id, user_id, username, status FROM password_reset_requests WHERE id = ? AND status IN ('pending', 'approved') LIMIT 1")
+    .bind(requestId)
+    .first();
+  if (!existing) {
+    throw new AppError("not_found", "搵唔到可以拒絕嘅申請。", 404);
+  }
+  const statements = [
+    db
+      .prepare(
+        "UPDATE password_reset_requests " +
+          "SET status = 'rejected', code_hash = NULL, code_expires_at = NULL, resolved_by = ?, updated_at = ? " +
+          "WHERE id = ? AND status IN ('pending', 'approved')"
+      )
+      .bind(adminUser.username, now, requestId)
+  ];
+  if (auditCtx) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: adminUser,
+        action: existing.status === "approved" ? "revoke_reset_code" : "reject_reset",
+        targetUserId: existing.user_id,
+        targetUsername: existing.username,
+        detail: existing.status === "approved" ? "撤銷已發放的重設碼" : "拒絕忘記密碼申請",
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  const results = await db.batch(statements);
+  if (!results?.[0]?.meta?.changes) {
     throw new AppError("not_found", "搵唔到可以拒絕嘅申請。", 404);
   }
   return { id: requestId };
@@ -716,7 +788,6 @@ export async function completePasswordResetWithCode(
   }
 
   const now = Date.now();
-  await expireStaleResetRequests(db, now);
 
   const user = await db
     .prepare("SELECT id, username, role, status, created_at FROM users WHERE username = ? COLLATE NOCASE LIMIT 1")
@@ -790,7 +861,6 @@ export async function completePasswordResetWithCode(
           "WHERE user_id = ? AND id != ? AND status IN ('pending', 'approved')"
       )
       .bind(now, user.id, reqRow.id),
-    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
     insertSessionStmt
   ]);
 
@@ -798,11 +868,18 @@ export async function completePasswordResetWithCode(
     throw new AppError("account_disabled", "呢個帳戶暫時未能使用，請聯絡管理員。", 403);
   }
 
-  void ctx;
+  scheduleSessionPrune(db, now, ctx);
   return { user, session };
 }
 
-export async function updateMemberStatus(db, userId, nextStatus, now = Date.now()) {
+export async function updateMemberStatus(db, userId, nextStatus, now = Date.now(), auditCtx = null) {
+  const target = await db
+    .prepare("SELECT id, username FROM users WHERE id = ? AND role != 'admin' LIMIT 1")
+    .bind(userId)
+    .first();
+  if (!target) {
+    throw new AppError("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
+  }
   const statements = [
     db
       .prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND role != 'admin'")
@@ -819,36 +896,33 @@ export async function updateMemberStatus(db, userId, nextStatus, now = Date.now(
         .bind(now, userId)
     );
   }
+  if (auditCtx?.actor) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: auditCtx.actor,
+        action: nextStatus === "disabled" ? "disable_user" : "enable_user",
+        targetUserId: target.id,
+        targetUsername: target.username,
+        detail: nextStatus === "disabled" ? "停用會員帳戶並撤銷登入階段" : "重新啟用會員帳戶",
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
   const results = await db.batch(statements);
   if (!results?.[0]?.meta?.changes) {
     throw new AppError("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
   }
 }
 
-export async function listAdminUsersWithStats(db, now = Date.now()) {
-  const [usersRes, convRes, sessRes] = await db.batch([
-    db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
-    db.prepare(
-      "SELECT user_id, COUNT(*) AS total, " +
-        "SUM(CASE WHEN mode = 'chat' THEN 1 ELSE 0 END) AS chats, " +
-        "SUM(CASE WHEN mode = 'task' THEN 1 ELSE 0 END) AS tasks, " +
-        "MAX(updated_at) AS last_conv_at " +
-        "FROM conversations GROUP BY user_id"
-    ),
-    db
-      .prepare(
-        "SELECT user_id, COUNT(*) AS active_sessions, MAX(created_at) AS last_login_at " +
-          "FROM sessions WHERE expires_at > ? GROUP BY user_id"
-      )
-      .bind(now)
-  ]);
-
+function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now) {
   const convMap = new Map();
   for (const row of convRes?.results || []) {
     convMap.set(row.user_id, {
       total: Number(row.total || 0),
       chats: Number(row.chats || 0),
       tasks: Number(row.tasks || 0),
+      storageBytes: Number(row.storage_bytes || 0),
       lastConvAt: Number(row.last_conv_at || 0)
     });
   }
@@ -872,10 +946,11 @@ export async function listAdminUsersWithStats(db, now = Date.now()) {
   let chatConversations = 0;
   let taskConversations = 0;
   let activeSessions = 0;
+  let totalStorageBytes = 0;
 
   const users = (usersRes?.results || []).map(row => {
     const pub = toPublicUser(row);
-    const conv = convMap.get(row.id) || { total: 0, chats: 0, tasks: 0, lastConvAt: 0 };
+    const conv = convMap.get(row.id) || { total: 0, chats: 0, tasks: 0, storageBytes: 0, lastConvAt: 0 };
     const sess = sessMap.get(row.id) || { activeSessions: 0, lastLoginAt: 0 };
     const createdAt = Number(row.created_at || 0);
     const updatedAt = Number(row.updated_at || createdAt || 0);
@@ -890,6 +965,7 @@ export async function listAdminUsersWithStats(db, now = Date.now()) {
     chatConversations += conv.chats;
     taskConversations += conv.tasks;
     activeSessions += sess.activeSessions;
+    totalStorageBytes += conv.storageBytes;
 
     return {
       ...pub,
@@ -897,6 +973,7 @@ export async function listAdminUsersWithStats(db, now = Date.now()) {
       conversationCount: conv.total,
       chatCount: conv.chats,
       taskCount: conv.tasks,
+      storageBytes: conv.storageBytes,
       activeSessions: sess.activeSessions,
       lastActiveAt
     };
@@ -914,12 +991,97 @@ export async function listAdminUsersWithStats(db, now = Date.now()) {
       totalConversations,
       chatConversations,
       taskConversations,
-      activeSessions
+      activeSessions,
+      totalStorageBytes
     }
   };
 }
 
-export async function revokeMemberSessions(db, userId) {
+export async function listAdminUsersWithStats(db, now = Date.now()) {
+  const [usersRes, convRes, sessRes] = await db.batch([
+    db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
+    db.prepare(
+      "SELECT user_id, COUNT(*) AS total, " +
+        "SUM(CASE WHEN mode = 'chat' THEN 1 ELSE 0 END) AS chats, " +
+        "SUM(CASE WHEN mode = 'task' THEN 1 ELSE 0 END) AS tasks, " +
+        "SUM(LENGTH(messages_json)) AS storage_bytes, " +
+        "MAX(updated_at) AS last_conv_at " +
+        "FROM conversations GROUP BY user_id"
+    ),
+    db
+      .prepare(
+        "SELECT user_id, COUNT(*) AS active_sessions, MAX(created_at) AS last_login_at " +
+          "FROM sessions WHERE expires_at > ? GROUP BY user_id"
+      )
+      .bind(now)
+  ]);
+
+  return buildAdminUserStatsOutput(usersRes, convRes, sessRes, now);
+}
+
+export async function getAdminOverview(db, now = Date.now()) {
+  const cols =
+    "id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at";
+  const [
+    ,
+    usersRes,
+    convRes,
+    sessRes,
+    expiredSessRes,
+    pendingRes,
+    approvedRes,
+    completedRes,
+    rejectedRes,
+    expiredRes,
+    auditRes
+  ] = await db.batch([
+    buildExpireResetStmt(db, now),
+    db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
+    db.prepare(
+      "SELECT user_id, COUNT(*) AS total, " +
+        "SUM(CASE WHEN mode = 'chat' THEN 1 ELSE 0 END) AS chats, " +
+        "SUM(CASE WHEN mode = 'task' THEN 1 ELSE 0 END) AS tasks, " +
+        "SUM(LENGTH(messages_json)) AS storage_bytes, " +
+        "MAX(updated_at) AS last_conv_at " +
+        "FROM conversations GROUP BY user_id"
+    ),
+    db
+      .prepare(
+        "SELECT user_id, COUNT(*) AS active_sessions, MAX(created_at) AS last_login_at " +
+          "FROM sessions WHERE expires_at > ? GROUP BY user_id"
+      )
+      .bind(now),
+    db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE expires_at <= ?").bind(now),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'approved' ORDER BY created_at DESC LIMIT 100`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'completed' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'rejected' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(`SELECT ${cols} FROM password_reset_requests WHERE status = 'expired' ORDER BY created_at DESC LIMIT 50`),
+    db.prepare(
+      "SELECT id, actor_id, actor_username, action, target_user_id, target_username, detail, created_at " +
+        "FROM admin_audit_logs ORDER BY created_at DESC LIMIT 40"
+    )
+  ]);
+
+  const { users, summary } = buildAdminUserStatsOutput(usersRes, convRes, sessRes, now);
+  const requests = combineResetRequestResults(pendingRes, approvedRes, completedRes, rejectedRes, expiredRes);
+  const auditLogs = (auditRes?.results || []).map(row => ({
+    id: row.id,
+    actorId: row.actor_id,
+    actorUsername: row.actor_username,
+    action: row.action,
+    targetUserId: row.target_user_id || null,
+    targetUsername: row.target_username || null,
+    detail: row.detail || "",
+    createdAt: Number(row.created_at) || 0
+  }));
+  const expiredSessions = Number(expiredSessRes?.results?.[0]?.n || 0);
+
+  return { users, summary, requests, auditLogs, expiredSessions };
+}
+
+export async function revokeMemberSessions(db, userId, auditCtx = null) {
+  const now = Date.now();
   const target = await db
     .prepare("SELECT id, username FROM users WHERE id = ? AND role != 'admin' LIMIT 1")
     .bind(userId)
@@ -927,15 +1089,30 @@ export async function revokeMemberSessions(db, userId) {
   if (!target) {
     throw new AppError("not_found", "搵唔到可以管理嘅會員帳戶。", 404);
   }
-  const res = await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId).run();
+  const statements = [db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId)];
+  if (auditCtx?.actor) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: auditCtx.actor,
+        action: "revoke_sessions",
+        targetUserId: target.id,
+        targetUsername: target.username,
+        detail: "強制登出會員全部裝置階段",
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  const results = await db.batch(statements);
   return {
     id: target.id,
     username: target.username,
-    revokedSessions: Number(res?.meta?.changes || 0)
+    revokedSessions: Number(results?.[0]?.meta?.changes || 0)
   };
 }
 
-export async function deleteMemberAccount(db, userId) {
+export async function deleteMemberAccount(db, userId, auditCtx = null) {
+  const now = Date.now();
   const target = await db
     .prepare("SELECT id, username FROM users WHERE id = ? AND role != 'admin' LIMIT 1")
     .bind(userId)
@@ -943,18 +1120,141 @@ export async function deleteMemberAccount(db, userId) {
   if (!target) {
     throw new AppError("not_found", "搵唔到可以刪除嘅會員帳戶。", 404);
   }
-  const results = await db.batch([
+  const statements = [
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM password_reset_requests WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM conversations WHERE user_id = ?").bind(userId),
     db.prepare("DELETE FROM users WHERE id = ? AND role != 'admin'").bind(userId)
-  ]);
+  ];
+  if (auditCtx?.actor) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: auditCtx.actor,
+        action: "delete_user",
+        targetUserId: target.id,
+        targetUsername: target.username,
+        detail: "永久刪除會員帳戶及所有雲端資料",
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  const results = await db.batch(statements);
   if (!results?.[3]?.meta?.changes) {
     throw new AppError("not_found", "搵唔到可以刪除嘅會員帳戶。", 404);
   }
   return {
     id: target.id,
     username: target.username
+  };
+}
+
+export async function bulkUpdateMembers(db, adminUser, rawUserIds, action, { ip = "", now = Date.now() } = {}) {
+  if (!Array.isArray(rawUserIds) || rawUserIds.length === 0) {
+    throw new AppError("invalid_request", "請先選擇最少一位會員。", 400);
+  }
+  if (!["revoke-sessions", "disable", "enable"].includes(action)) {
+    throw new AppError("invalid_action", "不支援的批次操作類型。", 400);
+  }
+  const uniqueIds = Array.from(
+    new Set(
+      rawUserIds
+        .filter(id => typeof id === "string" && id.trim() && id.trim() !== adminUser.id)
+        .map(id => id.trim())
+    )
+  ).slice(0, 50);
+
+  if (uniqueIds.length === 0) {
+    throw new AppError("invalid_target", "沒有可操作嘅會員帳戶。", 400);
+  }
+
+  const placeholders = uniqueIds.map(() => "?").join(", ");
+  const eligibleRes = await db
+    .prepare(`SELECT id, username FROM users WHERE id IN (${placeholders}) AND role != 'admin'`)
+    .bind(...uniqueIds)
+    .all();
+  const targets = eligibleRes?.results || [];
+  if (targets.length === 0) {
+    throw new AppError("not_found", "找不到符合條件的非管理員帳戶。", 404);
+  }
+
+  const targetIds = targets.map(t => t.id);
+  const targetPh = targetIds.map(() => "?").join(", ");
+  const statements = [];
+
+  if (action === "revoke-sessions") {
+    statements.push(db.prepare(`DELETE FROM sessions WHERE user_id IN (${targetPh})`).bind(...targetIds));
+  } else if (action === "disable") {
+    statements.push(
+      db.prepare(`UPDATE users SET status = 'disabled', updated_at = ? WHERE id IN (${targetPh}) AND role != 'admin'`).bind(now, ...targetIds),
+      db.prepare(`DELETE FROM sessions WHERE user_id IN (${targetPh})`).bind(...targetIds),
+      db
+        .prepare(
+          `UPDATE password_reset_requests SET status = 'expired', code_hash = NULL, code_expires_at = NULL, updated_at = ? ` +
+            `WHERE user_id IN (${targetPh}) AND status IN ('pending', 'approved')`
+        )
+        .bind(now, ...targetIds)
+    );
+  } else {
+    statements.push(
+      db.prepare(`UPDATE users SET status = 'active', updated_at = ? WHERE id IN (${targetPh}) AND role != 'admin'`).bind(now, ...targetIds)
+    );
+  }
+
+  const actionMeta = {
+    "revoke-sessions": { code: "bulk_revoke_sessions", label: "批次強制登出" },
+    disable: { code: "bulk_disable_users", label: "批次停用帳戶" },
+    enable: { code: "bulk_enable_users", label: "批次啟用帳戶" }
+  }[action];
+
+  const previewNames = targets.slice(0, 4).map(t => t.username).join("、") + (targets.length > 4 ? ` 等 ${targets.length} 戶` : "");
+  statements.push(
+    buildAuditLogStatement(db, {
+      actor: adminUser,
+      action: actionMeta.code,
+      targetUserId: null,
+      targetUsername: `${targets.length} 位會員`,
+      detail: `${actionMeta.label}：${previewNames}`,
+      ip,
+      now
+    })
+  );
+
+  const results = await db.batch(statements);
+  return {
+    action,
+    affectedUsers: targets.length,
+    revokedSessions: action === "revoke-sessions" ? Number(results?.[0]?.meta?.changes || 0) : action === "disable" ? Number(results?.[1]?.meta?.changes || 0) : 0
+  };
+}
+
+export async function runAdminHousekeeping(db, adminUser, { ip = "", now = Date.now() } = {}) {
+  const archiveCutoff = now - 7 * 24 * 60 * 60 * 1000;
+  const results = await db.batch([
+    db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    buildExpireResetStmt(db, now),
+    db
+      .prepare("DELETE FROM password_reset_requests WHERE status IN ('expired', 'rejected') AND updated_at < ?")
+      .bind(archiveCutoff),
+    db
+      .prepare(
+        "DELETE FROM admin_audit_logs WHERE id NOT IN (SELECT id FROM admin_audit_logs ORDER BY created_at DESC LIMIT 200)"
+      ),
+    buildAuditLogStatement(db, {
+      actor: adminUser,
+      action: "housekeeping",
+      targetUserId: null,
+      targetUsername: "Cloudflare D1",
+      detail: "執行資料庫過期工作階段與舊重設紀錄清理",
+      ip,
+      now
+    })
+  ]);
+
+  return {
+    prunedSessions: Number(results?.[0]?.meta?.changes || 0),
+    expiredCodes: Number(results?.[1]?.meta?.changes || 0),
+    prunedResetRecords: Number(results?.[2]?.meta?.changes || 0)
   };
 }
 

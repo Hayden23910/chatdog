@@ -98,7 +98,10 @@ function createMockAssets({ legacyHtml = false } = {}) {
       if (pathname === "/app.js" && !legacyHtml) {
         return new Response(PUBLIC_APP_JS, {
           status: 200,
-          headers: { "Content-Type": "application/javascript; charset=utf-8" }
+          headers: {
+            "Content-Type": "application/javascript; charset=utf-8",
+            ETag: `W/"asset-app-${PUBLIC_APP_JS.length}"`
+          }
         });
       }
       if (pathname === "/manifest.webmanifest") {
@@ -130,13 +133,13 @@ function makeEnv(overrides = {}) {
 
 const ORIGIN = "https://chatdog.bigvincent.workers.dev";
 
-function makeReq(pathName, { method = "GET", body = undefined, cookie = "", origin = ORIGIN, fetchSite = "same-origin", ip = "203.0.113.10" } = {}) {
-  const headers = new Headers();
-  headers.set("CF-Connecting-IP", ip);
-  if (origin !== null) headers.set("Origin", origin);
-  if (fetchSite !== null) headers.set("Sec-Fetch-Site", fetchSite);
-  if (cookie) headers.set("Cookie", cookie);
-  if (body !== undefined) headers.set("Content-Type", "application/json");
+function makeReq(pathName, { method = "GET", body = undefined, cookie = "", origin = ORIGIN, fetchSite = "same-origin", ip = "203.0.113.10", headers: extraHeaders = {} } = {}) {
+  const headers = new Headers(extraHeaders);
+  if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", ip);
+  if (origin !== null && !headers.has("Origin")) headers.set("Origin", origin);
+  if (fetchSite !== null && !headers.has("Sec-Fetch-Site")) headers.set("Sec-Fetch-Site", fetchSite);
+  if (cookie && !headers.has("Cookie")) headers.set("Cookie", cookie);
+  if (body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   return new Request(ORIGIN + pathName, {
     method,
     headers,
@@ -2251,7 +2254,7 @@ test("Audit hardening: HTML conditional headers, /admin HEAD/405, inline SSE err
     async (url, init) => {
       const parsed = JSON.parse(init.body);
       seenPrompt = parsed.contents[0].parts[0].text;
-      if (url.includes("/models/gemini-4-hydrogen:")) {
+      if (url.includes("/models/gemini-3.5-flash-lite:")) {
         return new Response("not-json", { status: 200, headers: { "Content-Type": "application/json" } });
       }
       return new Response(JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "好清晰" }] } }] }), {
@@ -3766,7 +3769,7 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   assert.ok(PUBLIC_INDEX_HTML.includes('src="/admin-transition-bg.mp4"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('poster="/admin-transition-poster.jpg"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__scrim"'));
-  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.8.1" defer></script>'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.9.0" defer></script>'));
 
   for (const marker of [
     "function createChatdogAdminConsole(",
@@ -3787,7 +3790,7 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   }
 
   const swRaw = fs.readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
-  assert.ok(swRaw.includes("chatdog-static-v2.8.0"));
+  assert.ok(swRaw.includes("chatdog-static-v2.9.0"));
   assert.ok(swRaw.includes('"/admin-transition-poster.jpg"'));
   assert.equal(swRaw.includes("/admin-transition-bg.mp4"), false, "Do not precache MP4 in SW so Range streaming stays native");
 
@@ -3820,6 +3823,230 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
     assert.equal(adminHtml.includes("innerHTML"), false);
   }
 });
+
+test("v2.9.0 Top-tier full-stack optimization: D1 audit/indexes, Admin Studio overview/bulk/housekeeping, edge ETag/immutable, transcribe 15-RPM, zero innerHTML, lazy WebGL, Cmd+K & scroll-bottom", async () => {
+  resetRateLimitsForTests();
+  const env = makeEnv();
+
+  // 1) Verify migration 0004 indexes & admin_audit_logs table exist and redundant indexes are dropped
+  const indexRows = env.DB.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map(r => r.name);
+  assert.ok(indexRows.includes("idx_sessions_user_expires_created"));
+  assert.ok(indexRows.includes("idx_reset_requests_status_expires"));
+  assert.ok(indexRows.includes("idx_admin_audit_logs_created"));
+  assert.equal(indexRows.includes("idx_sessions_user_id"), false);
+  assert.equal(indexRows.includes("idx_users_username_nocase"), false);
+
+  // 2) Verify immutable caching on /app.js?v=2.9.0, 304 ETag on /app.js, HEAD / fast-path, and Permissions-Policy / COOP headers
+  const versionedAppRes = await handleFetch(makeReq("/app.js?v=2.9.0"), env);
+  assert.equal(versionedAppRes.status, 200);
+  assert.equal(versionedAppRes.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
+  const appEtag = versionedAppRes.headers.get("ETag");
+  assert.ok(appEtag && appEtag.startsWith('W/"'));
+  assert.match(versionedAppRes.headers.get("Permissions-Policy") || "", /microphone=\(self\)/);
+  assert.equal(versionedAppRes.headers.get("Cross-Origin-Opener-Policy"), "same-origin");
+
+  const notModAppRes = await handleFetch(
+    makeReq("/app.js", { headers: { "If-None-Match": appEtag } }),
+    env
+  );
+  assert.equal(notModAppRes.status, 304);
+
+  const headHomeRes = await handleFetch(makeReq("/", { method: "HEAD" }), env);
+  assert.equal(headHomeRes.status, 200);
+  assert.equal((await headHomeRes.text()).length, 0);
+
+  // 3) Register admin + 2 members and test ETag/304 on /api/conversations
+  const adminReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword290!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(adminReg.status, 201);
+  const adminCookie = extractCookie(adminReg);
+
+  const m1Reg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "MemberAlpha", password: "MemberPassword290!" }
+    }),
+    env
+  );
+  assert.equal(m1Reg.status, 201);
+  const m1Cookie = extractCookie(m1Reg);
+  const m1Id = (await m1Reg.json()).user.id;
+
+  const m2Reg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "MemberBeta", password: "MemberPassword290!" }
+    }),
+    env
+  );
+  assert.equal(m2Reg.status, 201);
+  const m2Id = (await m2Reg.json()).user.id;
+
+  const saveConvRes = await handleFetch(
+    makeReq("/api/conversations", {
+      method: "POST",
+      cookie: m1Cookie,
+      body: {
+        id: "conv-etag-290",
+        mode: "chat",
+        title: "Storage Test",
+        messages: [
+          { role: "user", content: "Hello ChatDOG v2.9.0", at: Date.now() },
+          { role: "assistant", content: "Hi! Storage & ETag tracking active.", at: Date.now() }
+        ]
+      }
+    }),
+    env
+  );
+  assert.equal(saveConvRes.status, 200);
+
+  const convList1 = await handleFetch(makeReq("/api/conversations?mode=chat", { cookie: m1Cookie }), env);
+  assert.equal(convList1.status, 200);
+  const convEtag = convList1.headers.get("ETag");
+  assert.ok(convEtag && convEtag.startsWith('W/"'));
+  const convList304 = await handleFetch(
+    makeReq("/api/conversations?mode=chat", { cookie: m1Cookie, headers: { "If-None-Match": convEtag } }),
+    env
+  );
+  assert.equal(convList304.status, 304);
+
+  // 4) Verify GET /admin?fragment=1 omits inline script & standalone transition curtain (>40% smaller!)
+  const fullAdminHtml = await (await handleFetch(makeReq("/admin", { cookie: adminCookie }), env)).text();
+  const fragAdminHtml = await (await handleFetch(makeReq("/admin?fragment=1", { cookie: adminCookie }), env)).text();
+  assert.ok(fragAdminHtml.includes('class="shell"'));
+  assert.ok(fragAdminHtml.includes('class="health-strip"'));
+  assert.ok(fragAdminHtml.includes('id="health-pools"'));
+  assert.ok(fragAdminHtml.includes('id="housekeeping-btn"'));
+  assert.ok(fragAdminHtml.includes('id="bulk-action-bar"'));
+  assert.ok(fragAdminHtml.includes('id="audit-logs"'));
+  assert.equal(fragAdminHtml.includes("<script>"), false);
+  assert.equal(fragAdminHtml.includes('id="admin-route-transition"'), false);
+  assert.ok(fragAdminHtml.length < fullAdminHtml.length * 0.65);
+
+  // 5) Verify GET /api/admin/overview single-batch payload (storageBytes, health, modelPools, auditLogs) on BOTH Workers!
+  for (const fetcher of [req => handleFetch(req, env), req => quickEditWorker.fetch(req, env)]) {
+    const ovRes = await fetcher(makeReq("/api/admin/overview", { cookie: adminCookie }));
+    assert.equal(ovRes.status, 200);
+    const ov = await ovRes.json();
+    assert.equal(ov.ok, true);
+    assert.equal(ov.summary.totalUsers, 3);
+    assert.ok(ov.summary.totalStorageBytes > 0);
+    const m1Row = ov.users.find(u => u.id === m1Id);
+    assert.ok(m1Row && m1Row.storageBytes > 0);
+    assert.ok(typeof ov.health.d1LatencyMs === "number" && ov.health.d1LatencyMs >= 0);
+    assert.ok(Array.isArray(ov.health.modelPools) && ov.health.modelPools.length === 3);
+    assert.equal(JSON.stringify(ov.health).toLowerCase().includes("gemini"), false, "Must never leak upstream model names");
+  }
+
+  // 6) Verify POST /api/admin/users/bulk (atomic disable + admin protection + audit log entry)
+  const adminUserId = env.DB.db.prepare("SELECT id FROM users WHERE username = 'Hayden'").get().id;
+  const bulkRes = await handleFetch(
+    makeReq("/api/admin/users/bulk", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { userIds: [m1Id, m2Id, adminUserId], action: "disable" }
+    }),
+    env
+  );
+  assert.equal(bulkRes.status, 200);
+  const bulkData = await bulkRes.json();
+  assert.equal(bulkData.ok, true);
+  assert.equal(bulkData.affectedUsers, 2, "Admin account must be skipped/protected during bulk disable");
+  assert.equal(env.DB.db.prepare("SELECT status FROM users WHERE id = ?").get(adminUserId).status, "active");
+
+  // Re-enable via bulk
+  const bulkEnableRes = await handleFetch(
+    makeReq("/api/admin/users/bulk", {
+      method: "POST",
+      cookie: adminCookie,
+      body: { userIds: [m1Id, m2Id], action: "enable" }
+    }),
+    env
+  );
+  assert.equal(bulkEnableRes.status, 200);
+  assert.equal((await bulkEnableRes.json()).affectedUsers, 2);
+
+  // 7) Verify POST /api/admin/housekeeping cleans expired sessions + writes audit log
+  const expiredTs = Date.now() - 60_000;
+  env.DB.db
+    .prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
+    .run("expired-hash-290", m1Id, expiredTs - 10_000, expiredTs);
+  const hkRes = await handleFetch(
+    makeReq("/api/admin/housekeeping", { method: "POST", cookie: adminCookie, body: {} }),
+    env
+  );
+  assert.equal(hkRes.status, 200);
+  const hkData = await hkRes.json();
+  assert.equal(hkData.ok, true);
+  assert.ok(hkData.prunedSessions >= 1);
+
+  const ovAfterRes = await handleFetch(makeReq("/api/admin/overview", { cookie: adminCookie }), env);
+  const ovAfter = await ovAfterRes.json();
+  assert.ok(ovAfter.auditLogs.length >= 3);
+  assert.ok(ovAfter.auditLogs.some(l => l.action === "housekeeping"));
+  assert.ok(ovAfter.auditLogs.some(l => l.action === "bulk_disable_users"));
+  assert.ok(ovAfter.auditLogs.some(l => l.action === "bulk_enable_users"));
+
+  // 8) Verify /api/transcribe routes to 15-RPM primary model (gemini-3.5-flash-lite) first
+  const seenUrls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    seenUrls.push(String(url));
+    if (String(url).includes("generativelanguage.googleapis.com")) {
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Testing 15-RPM transcription." }] } }]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return origFetch(url, init);
+  };
+  try {
+    const trRes = await handleFetch(
+      makeReq("/api/transcribe", {
+        method: "POST",
+        cookie: adminCookie,
+        body: { mimeType: "audio/webm", data: toBase64(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])), language: "en" }
+      }),
+      env
+    );
+    assert.equal(trRes.status, 200);
+    const trData = await trRes.json();
+    assert.equal(trData.text, "Testing 15-RPM transcription.");
+    assert.ok(seenUrls[0]?.includes("/models/gemini-3.5-flash-lite:generateContent"), `Expected 15-RPM model first, got ${seenUrls[0]}`);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 9) Frontend zero-innerHTML, lazy WebGL, incremental streaming, Cmd/Ctrl+K palette & Scroll-to-Bottom Pill guards
+  assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/, "public/app.js must have ZERO .innerHTML usage");
+  assert.ok(PUBLIC_INDEX_HTML.includes("interactive-widget=resizes-content"));
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="chatdog-gfonts"') && PUBLIC_INDEX_HTML.includes('media="print"'));
+  assert.equal(PUBLIC_INDEX_HTML.includes(".muzzle{"), false, "Dead CSS dog markup must be pruned");
+  for (const marker of [
+    "ensureInit()",
+    "splitSettledMarkdownBlocks",
+    "reconcileStreamingReply",
+    "account-cmd-dialog",
+    "account-cmd-btn",
+    "account-scroll-bottom-btn",
+    "syncScrollToBottomButton",
+    "syncPromptCharCounter",
+    "fragment=1",
+    "/api/admin/overview",
+    "/api/admin/users/bulk",
+    "/api/admin/housekeeping"
+  ]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected v2.9.0 marker ${marker} in public/app.js`);
+  }
+});
+
 
 
 

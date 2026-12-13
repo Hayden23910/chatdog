@@ -24,11 +24,13 @@ import {
   assertAdminCode,
   authenticateUser,
   buildSessionInsert,
+  bulkUpdateMembers,
   completePasswordResetWithCode,
   createSession,
   createUserAccount,
   deleteMemberAccount,
   deleteSessionByRequest,
+  getAdminOverview,
   getSessionUser,
   importLegacyHistoryForUser,
   issueDirectResetCodeForMember,
@@ -39,11 +41,13 @@ import {
   requireDb,
   revokeMemberSessions,
   rotatePasswordAndRevokeState,
+  runAdminHousekeeping,
   submitPasswordResetRequest,
   toPublicUser,
   toSafeMillis,
   updateMemberStatus
 } from "./db.js";
+import { getModelPoolHealth } from "./chat.js";
 import { checkRateLimit } from "./rate-limit.js";
 import { renderUpgradePage } from "./pages.js";
 
@@ -361,7 +365,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       return jsonResponse({ ok: true, imported });
     }
 
-    // --- Conversations: List ---
+    // --- Conversations: List (with optional ETag / 304 fast-path) ---
     if (path === "/api/conversations" && request.method === "GET") {
       const user = await getSessionUser(request, env);
       if (!user) return failResponse("not_signed_in", "請先登入。", 401);
@@ -370,6 +374,33 @@ export async function handleApiRequest(request, env, ctx = null) {
       if (mode !== "chat" && mode !== "task") {
         return failResponse("invalid_mode", "模式必須係 chat 或 task。", 400);
       }
+
+      const ifNoneMatch = request.headers.get("If-None-Match");
+      if (ifNoneMatch) {
+        const metaRow = await db
+          .prepare(
+            "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS max_u " +
+              "FROM conversations WHERE user_id = ? AND mode = ?"
+          )
+          .bind(user.id, mode)
+          .first();
+        const count = Math.min(200, Number(metaRow?.n || 0));
+        const maxUpdatedAt = Number(metaRow?.max_u || 0);
+        const fastEtag = `W/"conv-${mode}-${count}-${maxUpdatedAt}"`;
+        if (ifNoneMatch === fastEtag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              "X-Content-Type-Options": "nosniff",
+              "X-Frame-Options": "DENY",
+              "Referrer-Policy": "strict-origin-when-cross-origin",
+              "Cache-Control": "no-store",
+              ETag: fastEtag
+            }
+          });
+        }
+      }
+
       const result = await db
         .prepare(
           "SELECT id, mode, title, messages_json, created_at, updated_at " +
@@ -378,6 +409,7 @@ export async function handleApiRequest(request, env, ctx = null) {
         .bind(user.id, mode)
         .all();
 
+      let maxUpdatedAt = 0;
       const conversations = (result.results || []).map(row => {
         let messages = [];
         try {
@@ -386,17 +418,20 @@ export async function handleApiRequest(request, env, ctx = null) {
         } catch {
           messages = [];
         }
+        const updatedAt = Number(row.updated_at) || 0;
+        if (updatedAt > maxUpdatedAt) maxUpdatedAt = updatedAt;
         return {
           id: row.id,
           mode: row.mode,
           title: row.title,
           messages,
           createdAt: Number(row.created_at) || 0,
-          updatedAt: Number(row.updated_at) || 0
+          updatedAt
         };
       });
 
-      return jsonResponse({ ok: true, conversations });
+      const etag = `W/"conv-${mode}-${conversations.length}-${maxUpdatedAt}"`;
+      return jsonResponse({ ok: true, conversations }, 200, { ETag: etag });
     }
 
     // --- Conversations: Create / Update ---
@@ -589,16 +624,59 @@ export async function handleApiRequest(request, env, ctx = null) {
       return jsonResponse({ ok: true, id });
     }
 
+    // --- Admin: Unified Single-Batch Studio Overview (users + requests + auditLogs + system health) ---
+    if (path === "/api/admin/overview" && request.method === "GET") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
+      const startedAt = Date.now();
+      const { users, summary, requests, auditLogs, expiredSessions } = await getAdminOverview(db, startedAt);
+      const d1LatencyMs = Math.max(0, Date.now() - startedAt);
+      return jsonResponse({
+        ok: true,
+        users,
+        summary,
+        requests,
+        auditLogs,
+        health: {
+          d1LatencyMs,
+          colo: request.cf?.colo || "LOCAL",
+          expiredSessions,
+          totalStorageBytes: summary.totalStorageBytes || 0,
+          modelPools: getModelPoolHealth(Date.now())
+        },
+        serverTime: Date.now()
+      });
+    }
+
+    // --- Admin: One-Click D1 Housekeeping (prune expired sessions & aged reset archive) ---
+    if (path === "/api/admin/housekeeping" && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-housekeeping", admin.id, 10, 60 * 1000);
+      const result = await runAdminHousekeeping(db, admin, { ip, now: Date.now() });
+      return jsonResponse({ ok: true, ...result });
+    }
+
+    // --- Admin: Atomic Bulk Member Actions (revoke-sessions / disable / enable) ---
+    if (path === "/api/admin/users/bulk" && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 30, 60 * 1000);
+      const body = await readJsonBody(request, 32 * 1024);
+      const result = await bulkUpdateMembers(db, admin, body.userIds, body.action, { ip, now: Date.now() });
+      return jsonResponse({ ok: true, ...result });
+    }
+
     // --- Admin: List Users (with per-user activity stats + global summary) ---
     if (path === "/api/admin/users" && request.method === "GET") {
-      await requireAdminUser(request, env);
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
       const { users, summary } = await listAdminUsersWithStats(db, Date.now());
       return jsonResponse({ ok: true, users, summary });
     }
 
     // --- Admin: List Password Reset Requests ---
     if (path === "/api/admin/reset-requests" && request.method === "GET") {
-      await requireAdminUser(request, env);
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
       const requests = await listPasswordResetRequests(db);
       return jsonResponse({ ok: true, requests });
     }
@@ -611,7 +689,7 @@ export async function handleApiRequest(request, env, ctx = null) {
         path.slice("/api/admin/reset-requests/".length, -"/approve".length)
       );
       if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
-      const issued = await approvePasswordResetRequest(db, admin, id);
+      const issued = await approvePasswordResetRequest(db, admin, id, { actor: admin, ip });
       return jsonResponse({ ok: true, ...issued });
     }
 
@@ -623,7 +701,7 @@ export async function handleApiRequest(request, env, ctx = null) {
         path.slice("/api/admin/reset-requests/".length, -"/reject".length)
       );
       if (!id) return failResponse("not_found", "搵唔到該重設密碼申請。", 404);
-      await rejectPasswordResetRequest(db, admin, id);
+      await rejectPasswordResetRequest(db, admin, id, { actor: admin, ip });
       return jsonResponse({ ok: true, id });
     }
 
@@ -637,7 +715,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       if (!userId || userId === admin.id || userId.includes("/")) {
         return failResponse("invalid_target", "無法為呢個帳戶產生重設碼。", 400);
       }
-      const issued = await issueDirectResetCodeForMember(db, admin, userId);
+      const issued = await issueDirectResetCodeForMember(db, admin, userId, { actor: admin, ip });
       return jsonResponse({ ok: true, ...issued });
     }
 
@@ -651,7 +729,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       if (!userId || userId === admin.id || userId.includes("/")) {
         return failResponse("invalid_target", "無法強制登出呢個帳戶。", 400);
       }
-      const revoked = await revokeMemberSessions(db, userId);
+      const revoked = await revokeMemberSessions(db, userId, { actor: admin, ip });
       return jsonResponse({ ok: true, ...revoked });
     }
 
@@ -663,7 +741,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       if (!userId || userId === admin.id || userId.includes("/")) {
         return failResponse("invalid_target", "無法刪除呢個帳戶。", 400);
       }
-      const deleted = await deleteMemberAccount(db, userId);
+      const deleted = await deleteMemberAccount(db, userId, { actor: admin, ip });
       return jsonResponse({ ok: true, ...deleted });
     }
 
@@ -682,7 +760,7 @@ export async function handleApiRequest(request, env, ctx = null) {
         return failResponse("invalid_status", "帳戶狀態無效。", 400);
       }
 
-      await updateMemberStatus(db, id, body.status, Date.now());
+      await updateMemberStatus(db, id, body.status, Date.now(), { actor: admin, ip });
       return jsonResponse({ ok: true });
     }
 

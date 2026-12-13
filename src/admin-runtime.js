@@ -64,6 +64,25 @@ export function createChatdogAdminConsole(opts) {
   const userTabs = qAll("[data-user-filter]");
   const reqSection = byId("requests-section");
   const usersSection = byId("users-section");
+  const usersFilteredMeta = byId("users-filtered-meta");
+
+  const healthColo = byId("health-colo");
+  const healthLatency = byId("health-latency");
+  const healthStorage = byId("health-storage");
+  const healthExpired = byId("health-expired");
+  const healthPools = byId("health-pools");
+  const housekeepingBtn = byId("housekeeping-btn");
+
+  const selectAllUsersCb = byId("select-all-users");
+  const bulkActionBar = byId("bulk-action-bar");
+  const bulkCountEl = byId("bulk-count");
+  const bulkRevokeBtn = byId("bulk-revoke-btn");
+  const bulkDisableBtn = byId("bulk-disable-btn");
+  const bulkEnableBtn = byId("bulk-enable-btn");
+  const bulkClearBtn = byId("bulk-clear-btn");
+
+  const auditLogsEl = byId("audit-logs");
+  const auditCountEl = byId("audit-count");
 
   const confirmDialog = byId("admin-confirm-dialog");
   const confirmTag = byId("confirm-tag");
@@ -87,6 +106,7 @@ export function createChatdogAdminConsole(opts) {
   const detailStatResets = byId("detail-stat-resets");
   const detailCreated = byId("detail-created");
   const detailLastActive = byId("detail-last-active");
+  const detailStorage = byId("detail-storage");
   const detailHistory = byId("detail-reset-history");
   const detailActions = byId("detail-actions");
   const detailCloseBtn = byId("detail-close-btn");
@@ -113,16 +133,27 @@ export function createChatdogAdminConsole(opts) {
   let cachedRequests = [];
   let cachedUsers = [];
   let cachedSummary = null;
+  let cachedAuditLogs = [];
+  let cachedHealth = null;
+  let usersById = new Map();
+  let usersByName = new Map();
+  const selectedUserIds = new Set();
   let reqFilter = "all";
   let userFilter = "all";
   let userSort = "created";
+  let overviewReqSeq = 0;
   let resetReqSeq = 0;
   let usersReqSeq = 0;
   let autoSyncEnabled = false;
   let pendingRefreshes = 0;
   let autoSyncTimerId = 0;
+  let liveTickTimerId = 0;
+  let reqSearchTimerId = 0;
+  let userSearchTimerId = 0;
   let toastTimerId = 0;
+  let toastHideTimerId = 0;
   let activeDetailUserId = "";
+  let lastFocusBeforeDialog = null;
   let pendingConfirmAction = null;
   let pendingConfirmMatch = "";
   let adminRouteFailSafeTimer = 0;
@@ -149,6 +180,9 @@ export function createChatdogAdminConsole(opts) {
     }
     vid.muted = true;
     vid.playsInline = true;
+    if (vid.preload === "none") {
+      vid.preload = "auto";
+    }
     if (restart && vid.paused && vid.readyState >= 1) {
       try {
         vid.currentTime = 0;
@@ -242,18 +276,78 @@ export function createChatdogAdminConsole(opts) {
 
   function showToast(text, tone) {
     if (!toastEl || !toastText) return;
+    if (toastTimerId) {
+      clearTimeout(toastTimerId);
+      toastTimerId = 0;
+    }
+    if (toastHideTimerId) {
+      clearTimeout(toastHideTimerId);
+      toastHideTimerId = 0;
+    }
     toastText.textContent = text || "";
     if (toastDot) toastDot.setAttribute("data-tone", tone || "info");
     toastEl.setAttribute("data-tone", tone || "info");
     toastEl.hidden = false;
     requestAnimationFrame(() => toastEl.classList.add("is-visible"));
-    if (toastTimerId) clearTimeout(toastTimerId);
     toastTimerId = setTimeout(() => {
+      toastTimerId = 0;
       toastEl.classList.remove("is-visible");
-      setTimeout(() => {
+      toastHideTimerId = setTimeout(() => {
+        toastHideTimerId = 0;
         if (!toastEl.classList.contains("is-visible")) toastEl.hidden = true;
       }, 220);
     }, 3200);
+  }
+
+  function formatBytes(bytes) {
+    const num = Math.max(0, Number(bytes) || 0);
+    if (num < 1024) return num + " B";
+    if (num < 1024 * 1024) return (num / 1024).toFixed(1) + " KB";
+    return (num / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function rebuildUserLookupMaps() {
+    usersById = new Map();
+    usersByName = new Map();
+    for (const u of cachedUsers) {
+      if (u && u.id) usersById.set(u.id, u);
+      if (u && u.username) usersByName.set(String(u.username).toLowerCase(), u);
+    }
+    for (const id of Array.from(selectedUserIds)) {
+      const found = usersById.get(id);
+      if (!found || found.role === "admin") selectedUserIds.delete(id);
+    }
+  }
+
+  function tickLiveTimestamps() {
+    if (!isActive || isDestroyed || document.hidden) return;
+    const relNodes = qAll("[data-rel-ts]");
+    for (const el of relNodes) {
+      const ts = Number(el.getAttribute("data-rel-ts") || 0);
+      if (!ts) continue;
+      const prefix = el.getAttribute("data-rel-prefix") || "";
+      el.textContent = prefix + formatRelative(ts);
+    }
+    const expNodes = qAll("[data-exp-ts]");
+    for (const el of expNodes) {
+      const exp = Number(el.getAttribute("data-exp-ts") || 0);
+      if (!exp) continue;
+      el.textContent = "剩餘 " + formatRemainingShort(exp);
+    }
+  }
+
+  function stopLiveTicker() {
+    if (liveTickTimerId) {
+      clearInterval(liveTickTimerId);
+      liveTickTimerId = 0;
+    }
+  }
+
+  function syncLiveTicker() {
+    stopLiveTicker();
+    if (!isActive || isDestroyed) return;
+    const hasActiveCodes = cachedRequests.some((r) => r.status === "approved" && Number(r.codeExpiresAt || 0) > Date.now());
+    liveTickTimerId = setInterval(tickLiveTimestamps, hasActiveCodes ? 1000 : 30000);
   }
 
   function setStatus(text, tone, actionLinkHref, actionLinkLabel) {
@@ -750,6 +844,7 @@ export function createChatdogAdminConsole(opts) {
 
     const userCounts = {
       all: cachedUsers.length,
+      online: cachedUsers.filter((u) => (u.activeSessions || 0) > 0).length,
       member: cachedUsers.filter((u) => u.role !== "admin").length,
       admin: cachedUsers.filter((u) => u.role === "admin").length,
       disabled: cachedUsers.filter((u) => u.status !== "active").length
@@ -846,8 +941,24 @@ export function createChatdogAdminConsole(opts) {
     btn.addEventListener("click", () => setUserFilter(btn.getAttribute("data-user-filter") || "all"));
   });
 
-  if (reqSearch) reqSearch.addEventListener("input", () => renderResetRequests());
-  if (userSearch) userSearch.addEventListener("input", () => renderUsers());
+  if (reqSearch) {
+    reqSearch.addEventListener("input", () => {
+      if (reqSearchTimerId) clearTimeout(reqSearchTimerId);
+      reqSearchTimerId = setTimeout(() => {
+        reqSearchTimerId = 0;
+        renderResetRequests();
+      }, 100);
+    });
+  }
+  if (userSearch) {
+    userSearch.addEventListener("input", () => {
+      if (userSearchTimerId) clearTimeout(userSearchTimerId);
+      userSearchTimerId = setTimeout(() => {
+        userSearchTimerId = 0;
+        renderUsers();
+      }, 100);
+    });
+  }
   if (userSortSelect) {
     userSortSelect.addEventListener("change", () => {
       userSort = userSortSelect.value || "created";
@@ -1015,7 +1126,7 @@ export function createChatdogAdminConsole(opts) {
 
   // --- Member Detail Inspector Modal ---
   function renderUserDetailModal(userId) {
-    const user = cachedUsers.find((u) => u.id === userId);
+    const user = usersById.get(userId) || cachedUsers.find((u) => u.id === userId);
     if (!user || !detailDialog) return;
     activeDetailUserId = user.id;
     const isAdmin = user.role === "admin";
@@ -1052,6 +1163,9 @@ export function createChatdogAdminConsole(opts) {
     if (detailCreated) detailCreated.textContent = formatDate(user.createdAt);
     if (detailLastActive) {
       detailLastActive.textContent = formatRelative(user.lastActiveAt) + " · " + formatDate(user.lastActiveAt);
+    }
+    if (detailStorage) {
+      detailStorage.textContent = formatBytes(user.storageBytes || 0);
     }
 
     if (detailHistory) {
@@ -1125,7 +1239,17 @@ export function createChatdogAdminConsole(opts) {
     }
   }
 
+  function restoreDialogFocus() {
+    if (lastFocusBeforeDialog && typeof lastFocusBeforeDialog.focus === "function" && lastFocusBeforeDialog.isConnected) {
+      try {
+        lastFocusBeforeDialog.focus({ preventScroll: true });
+      } catch {}
+    }
+    lastFocusBeforeDialog = null;
+  }
+
   function openUserDetail(userId) {
+    lastFocusBeforeDialog = (rootNode && rootNode.activeElement) || document.activeElement;
     renderUserDetailModal(userId);
     if (detailDialog && !detailDialog.open) detailDialog.showModal();
   }
@@ -1137,6 +1261,10 @@ export function createChatdogAdminConsole(opts) {
     });
   }
   if (detailDialog) {
+    detailDialog.addEventListener("close", () => {
+      activeDetailUserId = "";
+      restoreDialogFocus();
+    });
     detailDialog.addEventListener("click", (ev) => {
       if (ev.target === detailDialog) {
         activeDetailUserId = "";
@@ -1156,6 +1284,7 @@ export function createChatdogAdminConsole(opts) {
   function getFilteredSortedUsers() {
     const q = (userSearch ? userSearch.value : "").trim().toLowerCase();
     const list = cachedUsers.filter((user) => {
+      if (userFilter === "online" && (user.activeSessions || 0) <= 0) return false;
       if (userFilter === "admin" && user.role !== "admin") return false;
       if (userFilter === "member" && user.role === "admin") return false;
       if (userFilter === "disabled" && user.status === "active") return false;
@@ -1167,6 +1296,8 @@ export function createChatdogAdminConsole(opts) {
       copy.sort((a, b) => (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0));
     } else if (userSort === "conversations") {
       copy.sort((a, b) => (Number(b.conversationCount) || 0) - (Number(a.conversationCount) || 0));
+    } else if (userSort === "storage") {
+      copy.sort((a, b) => (Number(b.storageBytes) || 0) - (Number(a.storageBytes) || 0));
     } else if (userSort === "name") {
       copy.sort((a, b) =>
         String(a.username || "").localeCompare(String(b.username || ""), undefined, { sensitivity: "base" })
@@ -1175,6 +1306,192 @@ export function createChatdogAdminConsole(opts) {
       copy.sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
     }
     return copy;
+  }
+
+  function syncBulkBarUI(visibleMembers) {
+    const count = selectedUserIds.size;
+    if (bulkActionBar) bulkActionBar.hidden = count === 0;
+    if (bulkCountEl) bulkCountEl.textContent = "已選取 " + count + " 位會員";
+    if (selectAllUsersCb) {
+      const selectable = Array.isArray(visibleMembers)
+        ? visibleMembers.filter((u) => u.role !== "admin")
+        : getFilteredSortedUsers().filter((u) => u.role !== "admin");
+      const allSelected = selectable.length > 0 && selectable.every((u) => selectedUserIds.has(u.id));
+      const someSelected = selectable.some((u) => selectedUserIds.has(u.id));
+      selectAllUsersCb.checked = allSelected;
+      selectAllUsersCb.indeterminate = !allSelected && someSelected;
+      selectAllUsersCb.disabled = selectable.length === 0;
+    }
+  }
+
+  function promptBulkAction(action, label, desc, danger) {
+    const ids = Array.from(selectedUserIds);
+    if (!ids.length) return;
+    openConfirmDialog({
+      tag: "BULK OPERATION",
+      title: label + "（共 " + ids.length + " 位會員）？",
+      desc,
+      confirmLabel: "確認" + label,
+      danger: Boolean(danger),
+      onConfirm: async () => {
+        try {
+          const res = await api("/api/admin/users/bulk", {
+            method: "POST",
+            body: JSON.stringify({ userIds: ids, action })
+          });
+          selectedUserIds.clear();
+          const msg =
+            "已完成" + label + "（影響 " + Number(res.affectedUsers || 0) + " 位會員" +
+            (res.revokedSessions ? "，清除 " + res.revokedSessions + " 個階段" : "") + "）。";
+          setStatus(msg, "ok");
+          showToast(msg, "ok");
+          await loadAll({ silent: true });
+        } catch (error) {
+          handleApiError(error);
+        }
+      }
+    });
+  }
+
+  if (selectAllUsersCb) {
+    selectAllUsersCb.addEventListener("change", () => {
+      const selectable = getFilteredSortedUsers().filter((u) => u.role !== "admin");
+      if (selectAllUsersCb.checked) {
+        for (const u of selectable) selectedUserIds.add(u.id);
+      } else {
+        for (const u of selectable) selectedUserIds.delete(u.id);
+      }
+      renderUsers();
+    });
+  }
+  if (bulkRevokeBtn) {
+    bulkRevokeBtn.addEventListener("click", () =>
+      promptBulkAction("revoke-sessions", "批次強制登出", "即時清除已選取會員的全部雲端登入裝置，保留帳戶及對話紀錄。", false)
+    );
+  }
+  if (bulkDisableBtn) {
+    bulkDisableBtn.addEventListener("click", () =>
+      promptBulkAction("disable", "批次停用帳戶", "停用已選取會員帳戶、強制登出全部裝置，並作廢任何未使用重設碼。", true)
+    );
+  }
+  if (bulkEnableBtn) {
+    bulkEnableBtn.addEventListener("click", () =>
+      promptBulkAction("enable", "批次啟用帳戶", "重新啟用已選取會員帳戶，對方可立即重新登入 ChatDOG。", false)
+    );
+  }
+  if (bulkClearBtn) {
+    bulkClearBtn.addEventListener("click", () => {
+      selectedUserIds.clear();
+      renderUsers();
+    });
+  }
+
+  // --- System Health & Housekeeping + Audit Log Renderers ---
+  function renderHealth() {
+    if (!cachedHealth) return;
+    if (healthColo) healthColo.textContent = String(cachedHealth.colo || "LOCAL");
+    if (healthLatency) healthLatency.textContent = Number(cachedHealth.d1LatencyMs || 0) + " ms";
+    if (healthStorage) healthStorage.textContent = formatBytes(cachedHealth.totalStorageBytes || 0);
+    if (healthExpired) healthExpired.textContent = String(Number(cachedHealth.expiredSessions || 0)) + " 個";
+    if (healthPools && Array.isArray(cachedHealth.modelPools)) {
+      const frag = document.createDocumentFragment();
+      for (const pool of cachedHealth.modelPools) {
+        const pill = document.createElement("span");
+        pill.className = "pool-pill";
+        pill.setAttribute("data-state", pool.status || "healthy");
+        const dot = document.createElement("span");
+        dot.className = "pool-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const txt = document.createElement("span");
+        const suffix = pool.status === "healthy" ? "正常" : "冷卻 " + (pool.retryAfterSec || 0) + "s";
+        txt.textContent = String(pool.label || pool.tier) + " · " + suffix;
+        pill.append(dot, txt);
+        frag.append(pill);
+      }
+      healthPools.replaceChildren(frag);
+    }
+  }
+
+  if (housekeepingBtn) {
+    housekeepingBtn.addEventListener("click", async () => {
+      housekeepingBtn.disabled = true;
+      try {
+        const res = await api("/api/admin/housekeeping", { method: "POST", body: "{}" });
+        const msg =
+          "清理完成：移除 " +
+          Number(res.prunedSessions || 0) +
+          " 個過期階段、" +
+          Number(res.prunedResetRecords || 0) +
+          " 筆舊重設紀錄。";
+        setStatus(msg, "ok");
+        showToast("D1 資料庫清理完成", "ok");
+        await loadAll({ silent: true });
+      } catch (error) {
+        handleApiError(error);
+      } finally {
+        housekeepingBtn.disabled = false;
+      }
+    });
+  }
+
+  const AUDIT_ACTION_META = {
+    approve_reset: { label: "批核重設", cls: "badge badge-approved" },
+    reissue_reset_code: { label: "重發重設碼", cls: "badge badge-approved" },
+    issue_direct_code: { label: "直接發碼", cls: "badge badge-approved" },
+    reject_reset: { label: "拒絕申請", cls: "badge badge-danger" },
+    revoke_reset_code: { label: "撤銷重設碼", cls: "badge badge-danger" },
+    disable_user: { label: "停用帳戶", cls: "badge badge-danger" },
+    enable_user: { label: "啟用帳戶", cls: "badge badge-done" },
+    revoke_sessions: { label: "強制登出", cls: "badge badge-pending" },
+    delete_user: { label: "刪除帳戶", cls: "badge badge-danger" },
+    bulk_revoke_sessions: { label: "批次登出", cls: "badge badge-pending" },
+    bulk_disable_users: { label: "批次停用", cls: "badge badge-danger" },
+    bulk_enable_users: { label: "批次啟用", cls: "badge badge-done" },
+    housekeeping: { label: "資料庫清理", cls: "badge badge-lime" }
+  };
+
+  function renderAuditLogs() {
+    if (!auditLogsEl) return;
+    if (auditCountEl) {
+      auditCountEl.textContent = cachedAuditLogs.length + " 筆紀錄";
+    }
+    if (!cachedAuditLogs.length) {
+      const empty = document.createElement("div");
+      empty.className = "detail-empty";
+      empty.textContent = "目前暫未有管理員操作日誌；執行任何核碼、狀態調整或清理後會即時記錄。";
+      auditLogsEl.replaceChildren(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const log of cachedAuditLogs) {
+      const row = document.createElement("div");
+      row.className = "audit-row";
+      const meta = AUDIT_ACTION_META[log.action] || { label: log.action, cls: "badge badge-muted" };
+      const badge = document.createElement("span");
+      badge.className = meta.cls;
+      badge.textContent = meta.label;
+
+      const main = document.createElement("div");
+      main.className = "audit-main";
+      const headline = document.createElement("div");
+      headline.className = "audit-headline";
+      headline.textContent =
+        String(log.actorUsername || "admin") + (log.targetUsername ? " → " + log.targetUsername : "");
+      const detail = document.createElement("div");
+      detail.className = "audit-detail";
+      detail.textContent = log.detail || "—";
+      main.append(headline, detail);
+
+      const timeEl = document.createElement("div");
+      timeEl.className = "audit-time";
+      timeEl.setAttribute("data-rel-ts", String(log.createdAt || 0));
+      timeEl.textContent = formatRelative(log.createdAt);
+      timeEl.title = formatDate(log.createdAt);
+
+      row.append(badge, main, timeEl);
+      frag.append(row);
+    }
+    auditLogsEl.replaceChildren(frag);
   }
 
   function sanitizeCsvCell(val) {
@@ -1268,7 +1585,8 @@ export function createChatdogAdminConsole(opts) {
       const tr = document.createElement("tr");
       tr.className = item.status === "pending" ? "row-highlight" : "";
 
-      const matchedUser = cachedUsers.find((u) => u.id === item.userId || u.username === item.username);
+      const matchedUser =
+        usersById.get(item.userId) || usersByName.get(String(item.username || "").toLowerCase()) || null;
       const nameTd = createAvatarCell(
         item.username,
         false,
@@ -1297,6 +1615,7 @@ export function createChatdogAdminConsole(opts) {
       timeTd.className = "mono-cell";
       const rel = document.createElement("div");
       rel.className = "primary-time";
+      rel.setAttribute("data-rel-ts", String(item.createdAt || 0));
       rel.textContent = formatRelative(item.createdAt);
       rel.title = formatDate(item.createdAt);
       const exact = document.createElement("div");
@@ -1306,6 +1625,7 @@ export function createChatdogAdminConsole(opts) {
       if (item.status === "approved" && item.codeExpiresAt) {
         const sub = document.createElement("div");
         sub.className = "sub-time";
+        sub.setAttribute("data-exp-ts", String(item.codeExpiresAt));
         sub.textContent = "剩餘 " + formatRemainingShort(item.codeExpiresAt);
         timeTd.append(sub);
       } else if (item.status === "completed" && item.usedAt) {
@@ -1407,10 +1727,18 @@ export function createChatdogAdminConsole(opts) {
     const fragment = document.createDocumentFragment();
     const filtered = getFilteredSortedUsers();
 
+    if (usersFilteredMeta) {
+      usersFilteredMeta.textContent =
+        filtered.length !== cachedUsers.length
+          ? "顯示 " + filtered.length + " / " + cachedUsers.length + " 戶"
+          : "";
+    }
+    syncBulkBarUI(filtered);
+
     if (!filtered.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 5;
+      td.colSpan = 6;
       td.className = "empty-cell";
       td.textContent = cachedUsers.length ? "目前無符合篩選或搜尋條件的帳戶。" : "目前未有帳戶。";
       tr.append(td);
@@ -1422,6 +1750,23 @@ export function createChatdogAdminConsole(opts) {
       const tr = document.createElement("tr");
       const isAdmin = user.role === "admin";
       const isOnline = (user.activeSessions || 0) > 0;
+
+      const checkTd = document.createElement("td");
+      checkTd.className = "col-check";
+      if (!isAdmin) {
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.className = "user-select-cb";
+        cb.checked = selectedUserIds.has(user.id);
+        cb.setAttribute("aria-label", "選取會員 " + user.username);
+        cb.addEventListener("change", () => {
+          if (cb.checked) selectedUserIds.add(user.id);
+          else selectedUserIds.delete(user.id);
+          syncBulkBarUI(filtered);
+        });
+        checkTd.append(cb);
+      }
+
       const nameTd = createAvatarCell(user.username, isAdmin, isOnline, () => openUserDetail(user.id));
 
       const roleStatusTd = document.createElement("td");
@@ -1440,7 +1785,9 @@ export function createChatdogAdminConsole(opts) {
       activityTd.className = "activity-cell";
       const convLine = document.createElement("div");
       convLine.className = "activity-main";
-      convLine.textContent = (user.chatCount || 0) + " 對話 · " + (user.taskCount || 0) + " 任務";
+      convLine.textContent =
+        (user.chatCount || 0) + " 對話 · " + (user.taskCount || 0) + " 任務" +
+        (user.storageBytes ? " · " + formatBytes(user.storageBytes) : "");
       const sessLine = document.createElement("div");
       sessLine.className = isOnline ? "activity-online" : "sub-muted";
       sessLine.textContent = isOnline ? user.activeSessions + " 裝置在線" : "目前離線";
@@ -1450,6 +1797,8 @@ export function createChatdogAdminConsole(opts) {
       timeTd.className = "mono-cell";
       const lastAct = document.createElement("div");
       lastAct.className = "primary-time";
+      lastAct.setAttribute("data-rel-ts", String(user.lastActiveAt || 0));
+      lastAct.setAttribute("data-rel-prefix", "活躍：");
       lastAct.textContent = "活躍：" + formatRelative(user.lastActiveAt);
       lastAct.title = "最後活躍：" + formatDate(user.lastActiveAt);
       const createdSub = document.createElement("div");
@@ -1487,7 +1836,7 @@ export function createChatdogAdminConsole(opts) {
       }
 
       actionTd.append(btnGroup);
-      tr.append(nameTd, roleStatusTd, activityTd, timeTd, actionTd);
+      tr.append(checkTd, nameTd, roleStatusTd, activityTd, timeTd, actionTd);
       fragment.append(tr);
     }
     userRows.replaceChildren(fragment);
@@ -1528,20 +1877,42 @@ export function createChatdogAdminConsole(opts) {
   async function loadAll(loadOpts) {
     if (isDestroyed) return false;
     const silent = Boolean(loadOpts && loadOpts.silent);
+    const seq = ++overviewReqSeq;
     pendingRefreshes++;
     if (!silent && refreshBtn) refreshBtn.disabled = true;
     try {
-      const [requests, users] = await Promise.allSettled([loadResetRequests(true), loadUsers()]);
-      if (isDestroyed) return false;
-      if (requests.value || users.value) {
-        updateKpis();
-        if (users.value) renderUsers();
-        renderResetRequests();
-        updateSyncTime();
-        hasCompletedInitialLoad = true;
+      let loadedUnified = false;
+      try {
+        const data = await api("/api/admin/overview");
+        if (seq !== overviewReqSeq || isDestroyed) return false;
+        cachedUsers = data.users || [];
+        cachedSummary = data.summary || null;
+        cachedRequests = data.requests || [];
+        cachedAuditLogs = data.auditLogs || [];
+        cachedHealth = data.health || null;
+        rebuildUserLookupMaps();
+        loadedUnified = true;
+      } catch (ovErr) {
+        if (!ovErr || ovErr.status !== 404) throw ovErr;
       }
-      if (requests.status === "rejected") throw requests.reason;
-      if (users.status === "rejected") throw users.reason;
+
+      if (!loadedUnified) {
+        const [requests, users] = await Promise.allSettled([loadResetRequests(true), loadUsers()]);
+        if (isDestroyed) return false;
+        if (users.value) rebuildUserLookupMaps();
+        if (requests.status === "rejected") throw requests.reason;
+        if (users.status === "rejected") throw users.reason;
+      }
+
+      updateKpis();
+      renderHealth();
+      renderUsers();
+      renderResetRequests();
+      renderAuditLogs();
+      updateSyncTime();
+      syncLiveTicker();
+      hasCompletedInitialLoad = true;
+
       if (activeDetailUserId && detailDialog && detailDialog.open) {
         renderUserDetailModal(activeDetailUserId);
       }
@@ -1652,8 +2023,10 @@ export function createChatdogAdminConsole(opts) {
         if (logoutBtn) logoutBtn.disabled = false;
         syncRgbAnimationVisibility();
         if (autoSyncEnabled) startAutoSyncTimer();
+        syncLiveTicker();
       } else {
         stopAutoSyncTimer();
+        stopLiveTicker();
         closeConfirmDialog();
         if (detailDialog && detailDialog.open) {
           detailDialog.close();
@@ -1666,10 +2039,23 @@ export function createChatdogAdminConsole(opts) {
       isDestroyed = true;
       isActive = false;
       stopAutoSyncTimer();
+      stopLiveTicker();
       stopCodeTimer();
+      if (reqSearchTimerId) {
+        clearTimeout(reqSearchTimerId);
+        reqSearchTimerId = 0;
+      }
+      if (userSearchTimerId) {
+        clearTimeout(userSearchTimerId);
+        userSearchTimerId = 0;
+      }
       if (toastTimerId) {
         clearTimeout(toastTimerId);
         toastTimerId = 0;
+      }
+      if (toastHideTimerId) {
+        clearTimeout(toastHideTimerId);
+        toastHideTimerId = 0;
       }
       if (adminRouteFailSafeTimer) {
         clearTimeout(adminRouteFailSafeTimer);
