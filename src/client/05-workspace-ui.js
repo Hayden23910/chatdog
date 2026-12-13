@@ -4,12 +4,13 @@
   // Reveal the workspace after the shared admin-return curtain has covered the initial paint.
   if (document.documentElement.dataset.chatdogRouteTransition === "admin-return") {
     requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (document.documentElement.dataset.chatdogRouteTransition !== "admin-return") return;
       document.documentElement.dataset.chatdogRouteTransition = "admin-return-ready";
       setTimeout(() => {
         if (document.documentElement.dataset.chatdogRouteTransition === "admin-return-ready") {
           delete document.documentElement.dataset.chatdogRouteTransition;
         }
-      }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 20 : 540);
+      }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 440);
     }));
   }
 
@@ -2607,7 +2608,7 @@
         setTimeout(() => {
           try { sessionStorage.setItem("chatdog-admin-transition", "1"); } catch {}
           location.assign(href);
-        }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 290);
+        }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 420);
       });
     }
 

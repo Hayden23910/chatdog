@@ -119,7 +119,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
     const panels = document.querySelectorAll(".shell > .topbar, #status-bar, .kpi-grid > .kpi-card, .telemetry-strip");
     panels.forEach((panel, index) => {
       panel.animate([
-        { opacity: 0, translate: "0 16px" },
+        { opacity: 0, translate: "36px 8px" },
         { opacity: 1, translate: "0 0" }
       ], { duration: 390, delay: 45 + index * 42, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" });
     });
@@ -138,7 +138,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
       if (root.dataset.adminRouteTransition === "revealing") {
         delete root.dataset.adminRouteTransition;
       }
-    }, prefersReducedMotion() ? 0 : 360);
+    }, prefersReducedMotion() ? 0 : 440);
     revealStudio();
   }
 
@@ -1426,18 +1426,28 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
   });
 
   
-  // Apple-style return transition
+  // Use the same handoff for normal return and confirmed sign-out.
   const returnBtn = document.querySelector(".top-row .actions .btn-link");
+  function leaveStudio(href, signedOut = false) {
+    const root = document.documentElement;
+    if (root.dataset.adminRouteTransition === "leaving") return;
+    const reduced = prefersReducedMotion();
+    root.style.setProperty("--orbit-offset", -(Date.now() % 1800) + "ms");
+    root.dataset.adminRouteTransition = "leaving";
+    setTimeout(() => {
+      if (root.dataset.adminRouteTransition !== "leaving") return;
+      if (!reduced) {
+        try { sessionStorage.setItem("chatdog-from-admin", "1"); } catch {}
+      }
+      if (signedOut) location.replace(href);
+      else location.assign(href);
+    }, reduced ? 0 : 560);
+  }
+
   if (returnBtn) returnBtn.addEventListener("click", (e) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    const root = document.documentElement;
-    if (root.dataset.adminRouteTransition === "leaving") return;
-    root.dataset.adminRouteTransition = "leaving";
-    setTimeout(() => {
-      try { sessionStorage.setItem("chatdog-from-admin", "1"); } catch {}
-      location.assign(returnBtn.href);
-    }, prefersReducedMotion() ? 20 : 430);
+    if (!logoutBtn.disabled) leaveStudio(returnBtn.href);
   });
 
   logoutBtn.addEventListener("click", async () => {
@@ -1450,7 +1460,7 @@ const ADMIN_CLIENT_SCRIPT = `(() => {
       setStatus("未能確認登出，請檢查網絡並重試。", "error");
       return;
     }
-    location.href = location.pathname.startsWith("/api/") ? "/api/app/" : "/";
+    leaveStudio(location.pathname.startsWith("/api/") ? "/api/app/" : "/", true);
   });
 
   // Keyboard shortcuts: / to focus search, R to refresh
@@ -1993,12 +2003,33 @@ export function renderAdminPage(backHref = "/") {
     html[data-admin-route-transition="loading"] .route-transition,
     html[data-admin-route-transition="leaving"] .route-transition,
     html[data-admin-route-transition="revealing"] .route-transition{display:grid}
-    html[data-admin-route-transition="leaving"] .route-transition{animation:adminCurtainIn .42s cubic-bezier(.22,1,.36,1) both}
-    html[data-admin-route-transition="revealing"] .route-transition{animation:adminCurtainOut .34s ease-out both;pointer-events:none}
-    html[data-admin-route-transition="leaving"] .shell{transform:translateX(5%) scale(.985);opacity:.56}
-    .shell{transition:transform .42s cubic-bezier(.22,1,.36,1),opacity .36s ease}
+    html[data-admin-route-transition="leaving"] .route-transition{animation:adminCurtainIn .42s .10s cubic-bezier(.65,0,.25,1) both}
+    html[data-admin-route-transition="revealing"] .route-transition{animation:adminCurtainOut .42s cubic-bezier(.65,0,.25,1) both;pointer-events:none}
     @keyframes adminCurtainIn{from{transform:translateX(-100%)}to{transform:translateX(0)}}
-    @keyframes adminCurtainOut{from{opacity:1}to{opacity:0}}
+    @media (prefers-reduced-motion:no-preference){
+      html[data-admin-route-transition="leaving"] .route-transition__card{
+        animation:studioReturnFocus .36s .17s cubic-bezier(.18,.86,.28,1) both;
+      }
+      html[data-admin-route-transition="leaving"] .shell{
+        transform-origin:50% 24vh;
+        transition:transform .46s cubic-bezier(.4,0,.2,1);
+        transform:translateX(12%) scale(.965);
+      }
+      html[data-admin-route-transition="leaving"] :is(.topbar,#status-bar,.kpi-card,.telemetry-strip){
+        opacity:0;translate:36px 8px;
+        transition:opacity .23s ease-in var(--exit-delay,0ms),translate .26s ease-in var(--exit-delay,0ms);
+      }
+      .kpi-card:nth-child(3){--exit-delay:30ms}
+      .kpi-card:nth-child(2){--exit-delay:60ms}
+      .kpi-card:first-child{--exit-delay:90ms}
+      #status-bar{--exit-delay:120ms}
+      .topbar{--exit-delay:150ms}
+    }
+    @keyframes studioReturnFocus{
+      from{opacity:0;transform:translateY(-14px) scale(1.14)}
+      to{opacity:1;transform:none}
+    }
+    @keyframes adminCurtainOut{from{transform:translateX(0)}to{transform:translateX(-100%)}}
     html[data-admin-route-transition="revealing"] .route-transition__card{animation:studioLift .3s cubic-bezier(.4,0,.2,1) both}
     @keyframes studioLift{to{transform:translateY(-14px) scale(1.055);opacity:0}}
     html[data-admin-route-transition="leaving"] .route-transition__enter{display:none}
@@ -2006,30 +2037,30 @@ export function renderAdminPage(backHref = "/") {
     html[data-admin-route-transition="revealing"] .route-transition__return{display:none}
 
 
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__card{
+html[data-admin-route-transition] .route-transition__card{
   box-sizing:border-box;text-align:center;padding:32px 18px 24px;
   border:0;background:none;box-shadow:none;
 }
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__card::before,html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__card::after{
+html[data-admin-route-transition] .route-transition__card::before,html[data-admin-route-transition] .route-transition__card::after{
   content:"";display:block;border-radius:50%;pointer-events:none;
 }
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__card::before{
+html[data-admin-route-transition] .route-transition__card::before{
   width:86px;height:86px;margin:0 auto 24px;
   background:conic-gradient(from 30deg,#5af5ff,#666bff 27%,#ff65cd 48%,#754aff 65%,#3fffc2 88%,#5af5ff);
   box-shadow:0 0 26px #37caff40,0 0 74px #8761ff4d;
 }
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__card::after{
+html[data-admin-route-transition] .route-transition__card::after{
   position:absolute;top:35px;left:50%;margin-left:-40px;width:80px;height:80px;
   background:#0c1221 url("/chatdog-mark.png") center/54px 54px no-repeat;
   box-shadow:inset 0 0 18px #6178ff30;
 }
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__eyebrow{color:#96dfff;letter-spacing:.23em;margin:0 0 10px;font:600 10px/1.3 ui-monospace,monospace}
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__title{font:650 21px/1.4 system-ui,sans-serif}
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__detail{margin:7px 0 0;font:400 13px/1.5 system-ui,sans-serif;color:#b1bfd5}
-html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__track{display:none}
+html[data-admin-route-transition] .route-transition__eyebrow{color:#96dfff;letter-spacing:.23em;margin:0 0 10px;font:600 10px/1.3 ui-monospace,monospace}
+html[data-admin-route-transition] .route-transition__title{font:650 21px/1.4 system-ui,sans-serif}
+html[data-admin-route-transition] .route-transition__detail{margin:7px 0 0;font:400 13px/1.5 system-ui,sans-serif;color:#b1bfd5}
+html[data-admin-route-transition] .route-transition__track{display:none}
 @media (prefers-reduced-motion:no-preference){
-  html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) .route-transition__card::before{animation:studioOrbit 1.8s linear var(--orbit-offset,0ms) infinite}
-  html:is([data-admin-route-transition="loading"],[data-admin-route-transition="revealing"]) body[data-rgb="static"] .route-transition__card::before{animation:none}
+  html[data-admin-route-transition] .route-transition__card::before{animation:studioOrbit 1.8s linear var(--orbit-offset,0ms) infinite}
+  html[data-admin-route-transition] body[data-rgb="static"] .route-transition__card::before{animation:none}
 }
 @keyframes studioOrbit{to{transform:rotate(1turn)}}
     .sync-dot{
