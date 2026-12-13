@@ -72,6 +72,8 @@ function createChatdogAdminConsole(opts) {
   const healthLatency = byId("health-latency");
   const healthStorage = byId("health-storage");
   const healthExpired = byId("health-expired");
+  const healthKeyShield = byId("health-key-shield");
+  const healthKeyShieldChip = byId("health-key-shield-chip");
   const healthPools = byId("health-pools");
   const housekeepingBtn = byId("housekeeping-btn");
 
@@ -1395,6 +1397,25 @@ function createChatdogAdminConsole(opts) {
     if (healthLatency) healthLatency.textContent = Number(cachedHealth.d1LatencyMs || 0) + " ms";
     if (healthStorage) healthStorage.textContent = formatBytes(cachedHealth.totalStorageBytes || 0);
     if (healthExpired) healthExpired.textContent = String(Number(cachedHealth.expiredSessions || 0)) + " 個";
+    if (healthKeyShield && cachedHealth.keyShield) {
+      const ks = cachedHealth.keyShield;
+      const activeCount = [
+        ks.configured,
+        ks.headerOnlyTransport,
+        ks.logRedaction,
+        ks.antiSybilIpShield,
+        ks.concurrencyShield
+      ].filter(Boolean).length;
+      healthKeyShield.textContent = ks.configured ? activeCount + "/5 啟用" : "未設定";
+      healthKeyShield.style.color = ks.configured ? "var(--emerald)" : "var(--rose)";
+      if (healthKeyShieldChip) {
+        healthKeyShieldChip.title =
+          "API Key 防護：" +
+          (ks.configured ? "Secret 加密儲存" : "未設定 Secret") +
+          " · Header 傳輸 · 日誌脫敏 · 同 IP 防刷 · 並發限制" +
+          (ks.signupClosed ? " · 已凍結公開註冊" : "");
+      }
+    }
     if (healthPools && Array.isArray(cachedHealth.modelPools)) {
       const frag = document.createDocumentFragment();
       for (const pool of cachedHealth.modelPools) {
@@ -2702,6 +2723,7 @@ function createChatdogAdminConsole(opts) {
       errAccountNotFound: "搵唔到呢個帳戶，請先建立帳戶。",
       errUsernameExists: "呢個用戶名已經存在。",
       errAccountDisabled: "呢個帳戶暫時未能使用，請聯絡管理員。",
+      errSignupClosed: "目前暫停公開註冊，請聯絡管理員。",
       errAdminCode: "管理員確認密碼不正確。",
       errAdminSetupRequired: "管理員確認密碼尚未設定，請稍後再試。",
       errAdminOnly: "只有管理員可以執行此操作。",
@@ -2973,6 +2995,7 @@ function createChatdogAdminConsole(opts) {
       errAccountNotFound: "找不到该账户，请先创建账户。",
       errUsernameExists: "该用户名已存在。",
       errAccountDisabled: "该账户暂时无法使用，请联系管理员。",
+      errSignupClosed: "目前暂停公开注册，请联系管理员。",
       errAdminCode: "管理员确认密码不正确。",
       errAdminSetupRequired: "管理员确认密码尚未设置，请稍后再试。",
       errAdminOnly: "仅管理员可执行此操作。",
@@ -3244,6 +3267,7 @@ function createChatdogAdminConsole(opts) {
       errAccountNotFound: "Account not found. Please create an account first.",
       errUsernameExists: "That username is already taken.",
       errAccountDisabled: "This account is disabled. Please contact an administrator.",
+      errSignupClosed: "New public sign-ups are currently paused. Please contact an administrator.",
       errAdminCode: "Incorrect admin confirmation password.",
       errAdminSetupRequired: "Admin confirmation password is not configured on the server yet.",
       errAdminOnly: "Administrator access is required for this action.",
@@ -3515,6 +3539,7 @@ function createChatdogAdminConsole(opts) {
       errAccountNotFound: "アカウントが見つかりません。先に作成してください。",
       errUsernameExists: "そのユーザー名はすでに使われています。",
       errAccountDisabled: "このアカウントは現在無効です。管理者に連絡してください。",
+      errSignupClosed: "現在、新規公開登録を一時停止しています。管理者にお問い合わせください。",
       errAdminCode: "管理者確認用パスワードが正しくありません。",
       errAdminSetupRequired: "管理者確認用パスワードがサーバーに未設定です。しばらくしてからお試しください。",
       errAdminOnly: "この操作には管理者権限が必要です。",
@@ -5149,6 +5174,7 @@ function createChatdogAdminConsole(opts) {
       account_not_found: t("errAccountNotFound"),
       username_exists: t("errUsernameExists"),
       account_disabled: t("errAccountDisabled"),
+      signup_closed: t("errSignupClosed"),
       admin_verification_failed: t("errAdminCode"),
       admin_setup_required: t("errAdminSetupRequired"),
       admin_only: t("errAdminOnly"),

@@ -121,6 +121,31 @@ const outFile = path.join(distDir, "quick-edit-worker.js");
 const bundle = chunks.join("\n");
 fs.writeFileSync(outFile, bundle, "utf8");
 
+// Enforce zero secret/API-key leaks across all tracked sources, config, and compiled artifacts
+const SECRET_LEAK_PATTERNS = [
+  { label: "Google AI / GCP API Key (AIza...)", re: /AIza[0-9A-Za-z_-]{25,}/ },
+  { label: "Private Key Block", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
+  { label: "Hardcoded GEMINI_API_KEY literal", re: /GEMINI_API_KEY\s*[:=]\s*["'][A-Za-z0-9_-]{20,}["']/ }
+];
+const secretScanTargets = [
+  ...SRC_FILES,
+  ...CLIENT_MODULES,
+  "src/client/workspace.css",
+  "public/index.html",
+  "public/app.js",
+  "public/sw.js",
+  "dist/quick-edit-worker.js",
+  "wrangler.jsonc"
+];
+for (const rel of secretScanTargets) {
+  const text = fs.readFileSync(path.join(ROOT, rel), "utf8");
+  for (const { label, re } of SECRET_LEAK_PATTERNS) {
+    if (re.test(text)) {
+      throw new Error(`SECURITY BLOCK: Potential ${label} detected in ${rel}!`);
+    }
+  }
+}
+
 // Syntax-check all modular backend sources, compiled frontend app.js, service worker, and Quick Edit bundle
 const filesToCheck = [...SRC_FILES, "public/app.js", "public/sw.js", "dist/quick-edit-worker.js"];
 for (const rel of filesToCheck) {

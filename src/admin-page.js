@@ -1594,6 +1594,7 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
         <span class="health-chip">D1 RTT <b id="health-latency">—</b></span>
         <span class="health-chip">儲存空間 <b id="health-storage">—</b></span>
         <span class="health-chip">過期階段 <b id="health-expired">—</b></span>
+        <span class="health-chip" id="health-key-shield-chip" title="Google AI API Key 多層防護狀態">KEY 防護 <b id="health-key-shield">—</b></span>
       </div>
       <div id="health-pools" class="health-pools" aria-label="DOG AI 模型池狀態"></div>
       <div class="health-right">

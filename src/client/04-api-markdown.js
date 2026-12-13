@@ -66,6 +66,7 @@
       account_not_found: t("errAccountNotFound"),
       username_exists: t("errUsernameExists"),
       account_disabled: t("errAccountDisabled"),
+      signup_closed: t("errSignupClosed"),
       admin_verification_failed: t("errAdminCode"),
       admin_setup_required: t("errAdminSetupRequired"),
       admin_only: t("errAdminOnly"),

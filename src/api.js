@@ -5,7 +5,8 @@ import {
   getClientIp,
   isSameOriginRequest,
   jsonResponse,
-  readJsonBody
+  readJsonBody,
+  redactSecrets
 } from "./http.js";
 import {
   constantTimeEqualBytes,
@@ -63,8 +64,9 @@ function enforceRateLimit(bucket, key, limit, windowMs) {
   }
 }
 
+// Isolate GEMINI_API_KEY strictly to AI requests — NEVER reuse it for auth challenge HMAC signing
 function getUpgradeSecret(env) {
-  const secret = env?.CHATDOG_ADMIN_PASSWORD || env?.GEMINI_API_KEY;
+  const secret = env?.CHATDOG_UPGRADE_SECRET || env?.CHATDOG_ADMIN_PASSWORD;
   if (!secret) {
     throw new AppError("service_not_configured", "系統安全驗證金鑰尚未設定，請稍後再試。", 503);
   }
@@ -103,6 +105,9 @@ export async function handleApiRequest(request, env, ctx = null) {
 
     // --- Auth: Register ---
     if (path === "/api/auth/register" && request.method === "POST") {
+      if (String(env?.CHATDOG_SIGNUP_CLOSED || "").trim().toLowerCase() === "true") {
+        return failResponse("signup_closed", "目前暫停公開註冊，請聯絡管理員。", 403);
+      }
       enforceRateLimit("register-ip", ip, 10, 10 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
       const user = await createUserAccount(env, body.username, body.password, body.adminCode);
@@ -642,7 +647,19 @@ export async function handleApiRequest(request, env, ctx = null) {
           colo: request.cf?.colo || "LOCAL",
           expiredSessions,
           totalStorageBytes: summary.totalStorageBytes || 0,
-          modelPools: getModelPoolHealth(Date.now())
+          modelPools: getModelPoolHealth(Date.now()),
+          keyShield: {
+            configured: Boolean(
+              typeof env?.GEMINI_API_KEY === "string" &&
+                env.GEMINI_API_KEY.trim().length > 0 &&
+                !/[\s\x00-\x1f\x7f]/.test(env.GEMINI_API_KEY.trim())
+            ),
+            headerOnlyTransport: true,
+            logRedaction: true,
+            antiSybilIpShield: true,
+            concurrencyShield: true,
+            signupClosed: String(env?.CHATDOG_SIGNUP_CLOSED || "").trim().toLowerCase() === "true"
+          }
         },
         serverTime: Date.now()
       });
@@ -1061,7 +1078,10 @@ export async function handleApiRequest(request, env, ctx = null) {
         event: "api_unhandled_error",
         method: request.method,
         path,
-        error: error instanceof Error ? error.message : String(error)
+        error: redactSecrets(error instanceof Error ? error.message : String(error), [
+          env?.GEMINI_API_KEY,
+          env?.CHATDOG_ADMIN_PASSWORD
+        ])
       })
     );
     return failResponse("server_error", "Cloudflare 暫時未能處理，請稍後再試。", 500);

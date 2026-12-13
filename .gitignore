@@ -5,6 +5,15 @@
 .env
 .env.*
 !.env.example
+wrangler.local.*
+secrets.*
+*.secret
+
+# Local databases
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
 
 # Local tooling and operating-system files
 node_modules/
@@ -14,3 +23,5 @@ node_modules/
 # Private key files
 *.pem
 *.key
+*.p12
+*.pfx

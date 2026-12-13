@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { handleFetch } from "../src/worker.js";
+import { redactSecrets } from "../src/http.js";
 import { checkRateLimit, resetRateLimitsForTests } from "../src/rate-limit.js";
 import { hashPasswordV2, toBase64, toBase64Url } from "../src/crypto.js";
 import quickEditWorker from "../dist/quick-edit-worker.js";
@@ -3769,7 +3770,7 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   assert.ok(PUBLIC_INDEX_HTML.includes('src="/admin-transition-bg.mp4"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('poster="/admin-transition-poster.jpg"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__scrim"'));
-  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.9.0" defer></script>'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.9.1" defer></script>'));
 
   for (const marker of [
     "function createChatdogAdminConsole(",
@@ -3790,7 +3791,7 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   }
 
   const swRaw = fs.readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
-  assert.ok(swRaw.includes("chatdog-static-v2.9.0"));
+  assert.ok(swRaw.includes("chatdog-static-v2.9.1"));
   assert.ok(swRaw.includes('"/admin-transition-poster.jpg"'));
   assert.equal(swRaw.includes("/admin-transition-bg.mp4"), false, "Do not precache MP4 in SW so Range streaming stays native");
 
@@ -4045,6 +4046,183 @@ test("v2.9.0 Top-tier full-stack optimization: D1 audit/indexes, Admin Studio ov
   ]) {
     assert.ok(PUBLIC_APP_JS.includes(marker), `Expected v2.9.0 marker ${marker} in public/app.js`);
   }
+});
+
+test("v2.9.1 Google AI API Key defense-in-depth: redaction, secret isolation, anti-Sybil IP shield, concurrency cap, signup freeze & admin keyShield", async () => {
+  resetRateLimitsForTests();
+
+  // 1) redactSecrets scrubs Google AI keys, query params, header keys, Bearer tokens & literal secret values
+  const fakeGoogleKey = "AIza" + "SyDummyTestKey1234567890ABCDEFGHIJK";
+  const dirty = `Upstream failed at https://api.example/?key=${fakeGoogleKey} with x-goog-api-key: ${fakeGoogleKey} and Bearer eyJhbGciOiJIUzI1NiJ9.secret`;
+  const clean = redactSecrets(dirty, [fakeGoogleKey, "super-secret-admin-pass"]);
+  assert.equal(clean.includes("AIza"), false);
+  assert.equal(clean.includes("SyDummyTestKey"), false);
+  assert.equal(clean.includes("eyJhbGciOiJIUzI1NiJ9"), false);
+  assert.ok(clean.includes("[REDACTED_"));
+
+  // 2) GEMINI_API_KEY is NEVER reused as auth upgrade HMAC signing secret
+  const noAdminSecretEnv = makeEnv({ CHATDOG_ADMIN_PASSWORD: "", GEMINI_API_KEY: fakeGoogleKey });
+  const upgradeRes = await handleFetch(
+    makeReq("/api/auth/upgrade/challenge", { method: "POST", body: { username: "Someone" } }),
+    noAdminSecretEnv
+  );
+  assert.equal(upgradeRes.status, 503);
+
+  // 3) Upstream error logs are strictly scrubbed if Google ever echoes the key
+  const env = makeEnv({ GEMINI_API_KEY: fakeGoogleKey });
+  const regA = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "ShieldUserA", password: "Password291!" } }),
+    env
+  );
+  assert.equal(regA.status, 201);
+  const cookieA = extractCookie(regA);
+
+  const regB = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "ShieldUserB", password: "Password291!" } }),
+    env
+  );
+  assert.equal(regB.status, 201);
+  const cookieB = extractCookie(regB);
+
+  const origErr = console.error;
+  const capturedLogs = [];
+  console.error = (...args) => capturedLogs.push(args.join(" "));
+  try {
+    const errChat = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie: cookieA,
+        body: { mode: "chat", messages: [{ role: "user", content: "test key redaction" }] }
+      }),
+      env,
+      async (url, init) => {
+        // Confirm header-only transport (never in URL query string)
+        assert.equal(String(url).includes("key="), false);
+        assert.equal(init.headers["x-goog-api-key"], fakeGoogleKey);
+        return new Response(
+          JSON.stringify({ error: { status: "INVALID_ARGUMENT", message: `API key not valid: ${fakeGoogleKey}` } }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+    );
+    assert.equal(errChat.status, 502);
+    assert.equal(capturedLogs.join("\n").includes(fakeGoogleKey), false, "Logs must NEVER contain raw API key");
+    assert.equal(capturedLogs.join("\n").includes("AIza"), false, "Logs must NEVER contain AIza prefix");
+  } finally {
+    console.error = origErr;
+  }
+
+  // 4) Per-user concurrency shield caps non-admin parallel AI calls at 2 and releases cleanly
+  resetRateLimitsForTests();
+  let releaseHold;
+  const holdPromise = new Promise(r => {
+    releaseHold = r;
+  });
+  const slowFetch = async () => {
+    await holdPromise;
+    return new Response(
+      JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+  const inFlight1 = handleFetch(
+    makeReq("/api/chat", { method: "POST", cookie: cookieA, body: { mode: "chat", messages: [{ role: "user", content: "c1" }] } }),
+    env,
+    slowFetch
+  );
+  const inFlight2 = handleFetch(
+    makeReq("/api/chat", { method: "POST", cookie: cookieA, body: { mode: "chat", messages: [{ role: "user", content: "c2" }] } }),
+    env,
+    slowFetch
+  );
+  await new Promise(r => setTimeout(r, 15));
+  const blocked3 = await handleFetch(
+    makeReq("/api/chat", { method: "POST", cookie: cookieA, body: { mode: "chat", messages: [{ role: "user", content: "c3" }] } }),
+    env,
+    slowFetch
+  );
+  assert.equal(blocked3.status, 429);
+  releaseHold();
+  const [done1, done2] = await Promise.all([inFlight1, inFlight2]);
+  assert.equal(done1.status, 200);
+  assert.equal(done2.status, 200);
+  // After completion, concurrency slot is released cleanly!
+  const afterRelease = await handleFetch(
+    makeReq("/api/chat", { method: "POST", cookie: cookieA, body: { mode: "chat", messages: [{ role: "user", content: "c4" }] } }),
+    env,
+    async () =>
+      new Response(
+        JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "recovered" }] } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+  );
+  assert.equal(afterRelease.status, 200);
+
+  // 5) Anti-Sybil Per-IP AI rate shield blocks multi-account flooding from the same IP (24/min IP cap < 20+20 per-user)
+  resetRateLimitsForTests();
+  const fastOkFetch = async () =>
+    new Response(
+      JSON.stringify({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "hi" }] } }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  for (let i = 0; i < 15; i += 1) {
+    const r = await handleFetch(
+      makeReq("/api/chat", { method: "POST", cookie: cookieA, ip: "198.51.100.42", body: { mode: "chat", messages: [{ role: "user", content: `a${i}` }] } }),
+      env,
+      fastOkFetch
+    );
+    assert.equal(r.status, 200);
+  }
+  for (let i = 0; i < 9; i += 1) {
+    const r = await handleFetch(
+      makeReq("/api/chat", { method: "POST", cookie: cookieB, ip: "198.51.100.42", body: { mode: "chat", messages: [{ role: "user", content: `b${i}` }] } }),
+      env,
+      fastOkFetch
+    );
+    assert.equal(r.status, 200);
+  }
+  // 25th total AI call from same IP (even though User B only used 9/20!) MUST be blocked by anti-Sybil IP shield
+  const sybilBlocked = await handleFetch(
+    makeReq("/api/chat", { method: "POST", cookie: cookieB, ip: "198.51.100.42", body: { mode: "chat", messages: [{ role: "user", content: "sybil" }] } }),
+    env,
+    fastOkFetch
+  );
+  assert.equal(sybilBlocked.status, 429);
+
+  // 6) Optional CHATDOG_SIGNUP_CLOSED emergency switch freezes public registration cleanly
+  const frozenEnv = makeEnv({ CHATDOG_SIGNUP_CLOSED: "true" });
+  const frozenReg = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "NewStranger", password: "Password291!" } }),
+    frozenEnv
+  );
+  assert.equal(frozenReg.status, 403);
+  assert.equal((await frozenReg.json()).error.code, "signup_closed");
+
+  // 7) Admin Studio overview exposes keyShield telemetry with ZERO secret characters
+  resetRateLimitsForTests();
+  const adminReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword291!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(adminReg.status, 201);
+  const adminCookie = extractCookie(adminReg);
+  const ovRes = await handleFetch(makeReq("/api/admin/overview", { cookie: adminCookie }), env);
+  assert.equal(ovRes.status, 200);
+  const ovText = await ovRes.text();
+  assert.equal(ovText.includes(fakeGoogleKey), false);
+  assert.equal(ovText.includes("AIza"), false);
+  const ovJson = JSON.parse(ovText);
+  assert.deepEqual(ovJson.health.keyShield, {
+    configured: true,
+    headerOnlyTransport: true,
+    logRedaction: true,
+    antiSybilIpShield: true,
+    concurrencyShield: true,
+    signupClosed: false
+  });
 });
 
 

@@ -1,4 +1,5 @@
 const buckets = new Map();
+const activeConcurrency = new Map();
 const MAX_KEYS_PER_BUCKET = 2000;
 const EVICT_TARGET_SIZE = Math.floor(MAX_KEYS_PER_BUCKET * 0.9);
 
@@ -41,6 +42,37 @@ export function checkRateLimit(bucketName, key, limit, windowMs) {
   return { allowed: true, remaining: limit - existing.count, retryAfterSeconds: 0 };
 }
 
+export function acquireConcurrencySlot(bucketName, key, maxConcurrent) {
+  let store = activeConcurrency.get(bucketName);
+  if (!store) {
+    store = new Map();
+    activeConcurrency.set(bucketName, store);
+  }
+  const current = store.get(key) || 0;
+  if (current >= maxConcurrent) {
+    return false;
+  }
+  if (store.size >= MAX_KEYS_PER_BUCKET && !store.has(key)) {
+    for (const [k, v] of store.entries()) {
+      if (v <= 0) store.delete(k);
+    }
+  }
+  store.set(key, current + 1);
+  return true;
+}
+
+export function releaseConcurrencySlot(bucketName, key) {
+  const store = activeConcurrency.get(bucketName);
+  if (!store) return;
+  const current = store.get(key) || 0;
+  if (current <= 1) {
+    store.delete(key);
+  } else {
+    store.set(key, current - 1);
+  }
+}
+
 export function resetRateLimitsForTests() {
   buckets.clear();
+  activeConcurrency.clear();
 }

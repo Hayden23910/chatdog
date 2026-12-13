@@ -70,6 +70,8 @@ export function createChatdogAdminConsole(opts) {
   const healthLatency = byId("health-latency");
   const healthStorage = byId("health-storage");
   const healthExpired = byId("health-expired");
+  const healthKeyShield = byId("health-key-shield");
+  const healthKeyShieldChip = byId("health-key-shield-chip");
   const healthPools = byId("health-pools");
   const housekeepingBtn = byId("housekeeping-btn");
 
@@ -1393,6 +1395,25 @@ export function createChatdogAdminConsole(opts) {
     if (healthLatency) healthLatency.textContent = Number(cachedHealth.d1LatencyMs || 0) + " ms";
     if (healthStorage) healthStorage.textContent = formatBytes(cachedHealth.totalStorageBytes || 0);
     if (healthExpired) healthExpired.textContent = String(Number(cachedHealth.expiredSessions || 0)) + " 個";
+    if (healthKeyShield && cachedHealth.keyShield) {
+      const ks = cachedHealth.keyShield;
+      const activeCount = [
+        ks.configured,
+        ks.headerOnlyTransport,
+        ks.logRedaction,
+        ks.antiSybilIpShield,
+        ks.concurrencyShield
+      ].filter(Boolean).length;
+      healthKeyShield.textContent = ks.configured ? activeCount + "/5 啟用" : "未設定";
+      healthKeyShield.style.color = ks.configured ? "var(--emerald)" : "var(--rose)";
+      if (healthKeyShieldChip) {
+        healthKeyShieldChip.title =
+          "API Key 防護：" +
+          (ks.configured ? "Secret 加密儲存" : "未設定 Secret") +
+          " · Header 傳輸 · 日誌脫敏 · 同 IP 防刷 · 並發限制" +
+          (ks.signupClosed ? " · 已凍結公開註冊" : "");
+      }
+    }
     if (healthPools && Array.isArray(cachedHealth.modelPools)) {
       const frag = document.createDocumentFragment();
       for (const pool of cachedHealth.modelPools) {

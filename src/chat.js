@@ -6,9 +6,10 @@ import {
   getClientIp,
   isSameOriginRequest,
   jsonResponse,
-  readJsonBody
+  readJsonBody,
+  redactSecrets
 } from "./http.js";
-import { checkRateLimit } from "./rate-limit.js";
+import { acquireConcurrencySlot, checkRateLimit, releaseConcurrencySlot } from "./rate-limit.js";
 import { getSessionUser, readSessionCookie } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
@@ -473,7 +474,94 @@ const BLOCKED_REASONS = new Set([
   "SPII"
 ]);
 
-async function readUpstreamError(response) {
+function validateGeminiApiKey(rawKey) {
+  if (typeof rawKey !== "string") return null;
+  const trimmed = rawKey.trim();
+  if (!trimmed || trimmed.length > 256 || /[\s\x00-\x1f\x7f]/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function checkAiMultiLayerRateLimits(request, env, sessionUser, kind) {
+  const clientIp = getClientIp(request);
+  const isAdmin = sessionUser?.role === "admin";
+  const userKey = sessionUser ? `user:${sessionUser.id}` : `ip:${clientIp}`;
+  const tooFastMsg = kind === "transcribe" ? "語音轉文字請求太頻繁，請稍候幾秒再試。" : "發送訊息太頻繁，請稍候幾秒再試。";
+
+  // 1) Per-user minute + hourly quota
+  const userMin = checkRateLimit(kind, userKey, 20, 60 * 1000);
+  if (!userMin.allowed) {
+    return failResponse("rate_limited", tooFastMsg, 429, { "Retry-After": String(userMin.retryAfterSeconds) });
+  }
+  const userHr = checkRateLimit(`${kind}-hr`, userKey, isAdmin ? 300 : 120, 60 * 60 * 1000);
+  if (!userHr.allowed) {
+    return failResponse("rate_limited", tooFastMsg, 429, { "Retry-After": String(userHr.retryAfterSeconds) });
+  }
+
+  // 2) Per-IP Anti-Sybil shield (ALWAYS enforced even when authenticated so multi-account scripts from 1 IP cannot drain the key)
+  const ipMin = checkRateLimit("ai-ip-min", clientIp, 24, 60 * 1000);
+  if (!ipMin.allowed) {
+    return failResponse("rate_limited", tooFastMsg, 429, { "Retry-After": String(ipMin.retryAfterSeconds) });
+  }
+  const ipHr = checkRateLimit("ai-ip-hr", clientIp, 180, 60 * 60 * 1000);
+  if (!ipHr.allowed) {
+    return failResponse("rate_limited", tooFastMsg, 429, { "Retry-After": String(ipHr.retryAfterSeconds) });
+  }
+
+  // 3) Global isolate circuit breaker (protects Free-Tier quota against distributed key-drain floods)
+  const globalRpm = Math.max(10, Math.min(600, Number(env?.CHATDOG_AI_MAX_RPM) || 60));
+  const globalMin = checkRateLimit("ai-global-min", "global", globalRpm, 60 * 1000);
+  if (!globalMin.allowed) {
+    return failResponse(
+      "rate_limited",
+      "目前 AI 服務使用量較高，請稍候再試。",
+      429,
+      { "Retry-After": String(globalMin.retryAfterSeconds) }
+    );
+  }
+
+  return null;
+}
+
+function acquireAiConcurrencyShield(request, sessionUser) {
+  const clientIp = getClientIp(request);
+  const isAdmin = sessionUser?.role === "admin";
+  const userKey = sessionUser ? `user:${sessionUser.id}` : `ip:${clientIp}`;
+  const maxUserConc = isAdmin ? 4 : 2;
+  const maxIpConc = isAdmin ? 6 : 4;
+
+  if (!acquireConcurrencySlot("ai-conc-user", userKey, maxUserConc)) {
+    return {
+      ok: false,
+      response: failResponse("rate_limited", "你有太多同時進行中的 AI 請求，請等待現有回覆完成再試。", 429, {
+        "Retry-After": "3"
+      })
+    };
+  }
+  if (!acquireConcurrencySlot("ai-conc-ip", clientIp, maxIpConc)) {
+    releaseConcurrencySlot("ai-conc-user", userKey);
+    return {
+      ok: false,
+      response: failResponse("rate_limited", "同一網路同時進行中的 AI 請求過多，請稍候再試。", 429, {
+        "Retry-After": "3"
+      })
+    };
+  }
+
+  let released = false;
+  return {
+    ok: true,
+    release() {
+      if (released) return;
+      released = true;
+      releaseConcurrencySlot("ai-conc-user", userKey);
+      releaseConcurrencySlot("ai-conc-ip", clientIp);
+    }
+  };
+}
+
+async function readUpstreamError(response, apiKey = null) {
   const rawText = (await response.text().catch(() => "")).slice(0, 4096);
   let status = null;
   let message = null;
@@ -490,7 +578,11 @@ async function readUpstreamError(response) {
       message = rawText.trim().slice(0, 640);
     }
   }
-  return { status, message };
+  const secrets = apiKey ? [apiKey] : [];
+  return {
+    status,
+    message: message ? redactSecrets(message, secrets) : null
+  };
 }
 
 async function requestModel(
@@ -532,7 +624,7 @@ async function requestModel(
         return { model, response, data };
       }
 
-      const upstreamError = await readUpstreamError(response);
+      const upstreamError = await readUpstreamError(response, apiKey);
       lastFailure = { model, response, data: null, upstreamError };
       if (![503, 504].includes(response.status) || attempt === RETRY_DELAYS_MS.length) {
         break;
@@ -764,7 +856,7 @@ async function openGeminiSseStream(
 
       let upstreamError;
       try {
-        upstreamError = await readUpstreamError(response);
+        upstreamError = await readUpstreamError(response, apiKey);
       } finally {
         clearTimeout(timeout);
         timeout = null;
@@ -984,10 +1076,11 @@ async function handleStreamingChat(
   fetchImpl,
   deadlineAt,
   hasAttachments = false,
-  { webSearch = false, customInstructions = "", replyLang = "zh-Hant" } = {}
+  { webSearch = false, customInstructions = "", replyLang = "zh-Hant", apiKey = null, onRelease = null } = {}
 ) {
   const startedAt = Date.now();
   const encoder = new TextEncoder();
+  const effectiveApiKey = apiKey || validateGeminiApiKey(env?.GEMINI_API_KEY);
   const targetsToTry = getModelTargetsForRequest(thinkingEffort);
   const systemInstruction = buildEffectiveSystemInstruction(mode, customInstructions, replyLang);
   const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
@@ -1074,7 +1167,7 @@ async function handleStreamingChat(
               model,
               systemInstruction,
               geminiMessages,
-              env.GEMINI_API_KEY,
+              effectiveApiKey,
               fetchImpl,
               deadlineAt,
               thinkingEffort,
@@ -1304,7 +1397,10 @@ async function handleStreamingChat(
               const normalizedUpstreamErr = firstUpstreamError
                 ? {
                     status: typeof firstUpstreamError.status === "string" ? firstUpstreamError.status : null,
-                    message: typeof firstUpstreamError.message === "string" ? firstUpstreamError.message.slice(0, 640) : null
+                    message:
+                      typeof firstUpstreamError.message === "string"
+                        ? redactSecrets(firstUpstreamError.message.slice(0, 640), effectiveApiKey ? [effectiveApiKey] : [])
+                        : null
                   }
                 : null;
               console.error(
@@ -1385,7 +1481,7 @@ async function handleStreamingChat(
                   cand.model,
                   systemInstruction,
                   contContents,
-                  env.GEMINI_API_KEY,
+                  effectiveApiKey,
                   fetchImpl,
                   deadlineAt,
                   thinkingEffort,
@@ -1684,6 +1780,7 @@ async function handleStreamingChat(
         stopKeepalive();
         detachExternal?.();
         detachExternal = null;
+        onRelease?.();
       }
     },
     cancel() {
@@ -1694,6 +1791,7 @@ async function handleStreamingChat(
       activeIterator?.return?.().catch(() => {});
       detachExternal?.();
       detachExternal = null;
+      onRelease?.();
     }
   });
 
@@ -1731,16 +1829,8 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     }
   }
 
-  const rateKey = sessionUser ? `user:${sessionUser.id}` : `ip:${getClientIp(request)}`;
-  const rate = checkRateLimit("chat", rateKey, 20, 60 * 1000);
-  if (!rate.allowed) {
-    return failResponse(
-      "rate_limited",
-      "發送訊息太頻繁，請稍候幾秒再試。",
-      429,
-      { "Retry-After": String(rate.retryAfterSeconds) }
-    );
-  }
+  const rateLimitedResp = checkAiMultiLayerRateLimits(request, env, sessionUser, "chat");
+  if (rateLimitedResp) return rateLimitedResp;
 
   let body;
   try {
@@ -1893,27 +1983,37 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return jsonResponse({ ok: true, reply: ANNOUNCEMENT_EASTER_EGG_REPLY, thinkingEffort });
   }
 
-  if (!env?.GEMINI_API_KEY) {
+  const apiKey = validateGeminiApiKey(env?.GEMINI_API_KEY);
+  if (!apiKey) {
     return failResponse("service_not_configured", "AI 服務尚未設定好，請稍後再試。", 503);
   }
+
+  const concShield = acquireAiConcurrencyShield(request, sessionUser);
+  if (!concShield.ok) return concShield.response;
 
   const startedAt = Date.now();
   const { budget: effortBudgetMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
   const deadlineAt = startedAt + Math.min(TOTAL_CHAT_BUDGET_MS, effortBudgetMs);
   if (wantsStream) {
-    return handleStreamingChat(
-      request,
-      env,
-      body.mode,
-      thinkingEffort,
-      geminiMessages,
-      fetchImpl,
-      deadlineAt,
-      hasAttachments,
-      { webSearch, customInstructions, replyLang }
-    );
+    try {
+      return await handleStreamingChat(
+        request,
+        env,
+        body.mode,
+        thinkingEffort,
+        geminiMessages,
+        fetchImpl,
+        deadlineAt,
+        hasAttachments,
+        { webSearch, customInstructions, replyLang, apiKey, onRelease: concShield.release }
+      );
+    } catch (streamInitError) {
+      concShield.release();
+      throw streamInitError;
+    }
   }
 
+  try {
   const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions, replyLang);
   const useHealthTrack = fetchImpl === fetch || env?.__FORCE_HEALTH_TRACK_FOR_TESTS === true;
   const bufferedTargets = getModelTargetsForRequest(thinkingEffort);
@@ -1930,7 +2030,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
         model,
         effectiveSystemInstruction,
         geminiMessages,
-        env.GEMINI_API_KEY,
+        apiKey,
         fetchImpl,
         deadlineAt,
         thinkingEffort,
@@ -2056,6 +2156,9 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return failResponse("incomplete_reply", "AI 回覆未能完整生成，請稍後再試。", 502);
   }
   return failResponse("upstream_error", "Gemini 服務暫時出錯，請稍後再試。", 502);
+  } finally {
+    concShield.release();
+  }
 }
 
 const TRANSCRIBE_LANGUAGE_HINTS = {
@@ -2094,16 +2197,8 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     }
   }
 
-  const rateKey = sessionUser ? `user:${sessionUser.id}` : `ip:${getClientIp(request)}`;
-  const rate = checkRateLimit("transcribe", rateKey, 20, 60 * 1000);
-  if (!rate.allowed) {
-    return failResponse(
-      "rate_limited",
-      "語音轉文字請求太頻繁，請稍候幾秒再試。",
-      429,
-      { "Retry-After": String(rate.retryAfterSeconds) }
-    );
-  }
+  const rateLimitedResp = checkAiMultiLayerRateLimits(request, env, sessionUser, "transcribe");
+  if (rateLimitedResp) return rateLimitedResp;
 
   let body;
   try {
@@ -2127,10 +2222,15 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     return failResponse("audio_too_large", "錄音檔案太大（上限 4 MB），請縮短錄音時間再試。", 413);
   }
 
-  if (!env?.GEMINI_API_KEY) {
+  const apiKey = validateGeminiApiKey(env?.GEMINI_API_KEY);
+  if (!apiKey) {
     return failResponse("service_not_configured", "AI 語音服務尚未設定好，請稍後再試。", 503);
   }
 
+  const concShield = acquireAiConcurrencyShield(request, sessionUser);
+  if (!concShield.ok) return concShield.response;
+
+  try {
   const rawLang = typeof body.language === "string" ? body.language : "";
   const langHint = Object.hasOwn(TRANSCRIBE_LANGUAGE_HINTS, rawLang)
     ? TRANSCRIBE_LANGUAGE_HINTS[rawLang]
@@ -2173,7 +2273,7 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
       generationConfig: config
     });
 
-    const result = await requestModel(model, payload, env.GEMINI_API_KEY, fetchImpl, deadlineAt, 16000);
+    const result = await requestModel(model, payload, apiKey, fetchImpl, deadlineAt, 16000);
     if (result?.response?.ok && result.data) {
       const blockReason = result.data?.promptFeedback?.blockReason;
       const candidate = result.data?.candidates?.[0];
@@ -2223,4 +2323,7 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     return failResponse("upstream_timeout", "語音轉文字等候太耐，請再試一次。", 504);
   }
   return failResponse("upstream_error", "語音轉文字暫時失敗，請再試一次。", 502);
+  } finally {
+    concShield.release();
+  }
 }

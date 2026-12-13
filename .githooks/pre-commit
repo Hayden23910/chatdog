@@ -1,0 +1,36 @@
+#!/bin/sh
+# ChatDOG pre-commit secret leak guard (prevents Google AI / private keys from ever entering git history)
+set -e
+
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$STAGED_FILES" ] && exit 0
+
+# 1. Block forbidden secret/local files from being staged
+for file in $STAGED_FILES; do
+  case "$file" in
+    .dev.vars|.dev.vars.*|.env|.env.*|*.pem|*.key|*.sqlite|*.sqlite-*|*.db|*.db-*|wrangler.local.*)
+      if [ "$file" != ".env.example" ]; then
+        echo "[BLOCKED] Refusing to commit sensitive local file: $file" >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+# 2. Scan staged diff added lines for Google AI API keys (AIza...) or private keys
+ADDED_LINES=$(git diff --cached -U0 -- . ':!tests/*' | grep -E '^\+[^+]' || true)
+if echo "$ADDED_LINES" | grep -qE 'AIza[0-9A-Za-z_-]{25,}'; then
+  echo "[BLOCKED] Detected a Google AI / GCP API key (AIza...) in staged changes!" >&2
+  echo "Store keys ONLY in .dev.vars (local) or Cloudflare Workers Secrets (production)." >&2
+  exit 1
+fi
+if echo "$ADDED_LINES" | grep -qE -- '-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----'; then
+  echo "[BLOCKED] Detected a private key block in staged changes!" >&2
+  exit 1
+fi
+if echo "$ADDED_LINES" | grep -qE 'GEMINI_API_KEY[[:space:]]*[:=][[:space:]]*["'\''][A-Za-z0-9_-]{20,}["'\'']'; then
+  echo "[BLOCKED] Detected a hardcoded GEMINI_API_KEY assignment in staged changes!" >&2
+  exit 1
+fi
+
+exit 0

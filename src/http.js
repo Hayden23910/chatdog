@@ -145,6 +145,24 @@ export async function readJsonBody(request, maxBytes = 512 * 1024) {
   }
 }
 
+export function redactSecrets(input, extraSecrets = []) {
+  if (input === null || input === undefined) return null;
+  let text = String(input);
+  if (!text) return "";
+  if (Array.isArray(extraSecrets)) {
+    for (const secret of extraSecrets) {
+      if (typeof secret === "string" && secret.length >= 8) {
+        text = text.replaceAll(secret, "[REDACTED_SECRET]");
+      }
+    }
+  }
+  return text
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_KEY]")
+    .replace(/([?&](?:key|api_key|apikey|token)=)[^&#\s"'<>]+/gi, "$1[REDACTED_KEY]")
+    .replace(/(x-goog-api-key\s*[:=]\s*)[^\s"',;]+/gi, "$1[REDACTED_KEY]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED_TOKEN]");
+}
+
 export function getClientIp(request) {
   const cfIp = request.headers.get("CF-Connecting-IP");
   if (cfIp && cfIp.trim()) return cfIp.trim().slice(0, 64);
