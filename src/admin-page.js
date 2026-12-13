@@ -1659,19 +1659,10 @@ export function renderAdminPage(backHref = "/") {
       -webkit-mask-image:radial-gradient(ellipse 85% 65% at 50% 18%, #000 28%, transparent 92%);
     }
 
-    @keyframes auraShift{
-      0%{background-position:0% 50%, 0% 50%}
-      50%{background-position:0% 50%, 100% 50%}
-      100%{background-position:0% 50%, 0% 50%}
-    }
     @keyframes rgbAuroraDrift{
       0%{transform:translate3d(-1.2%,-.5%,0) scale(1.02);opacity:.78}
       50%{transform:translate3d(.8%,1%,0) scale(1.08);opacity:.98}
       100%{transform:translate3d(1.2%,-.7%,0) scale(1.04);opacity:.86}
-    }
-    @keyframes beamRun{
-      0%{background-position:0% 50%}
-      100%{background-position:220% 50%}
     }
     @keyframes pulseDot{
       0%,100%{transform:scale(1);opacity:1}
@@ -1683,8 +1674,7 @@ export function renderAdminPage(backHref = "/") {
       border-radius:18px;
       border:1px solid var(--border);
       background:var(--surface);
-      backdrop-filter:blur(18px) saturate(135%);
-      -webkit-backdrop-filter:blur(18px) saturate(135%);
+      /* The surface fill already separates text from the moving ambient layer. */
       box-shadow:var(--shadow-lg);
     }
     body[data-rgb="flow"] .studio-frame{
@@ -1695,7 +1685,6 @@ export function renderAdminPage(backHref = "/") {
       background-origin:border-box;
       background-clip:padding-box, border-box;
       background-size:100% 100%, 220% 220%;
-      animation:auraShift 22s ease-in-out infinite;
       box-shadow:0 18px 48px rgba(2,6,23,.34),0 0 0 1px rgba(129,140,248,.12),0 0 28px rgba(56,189,248,.08);
     }
 
@@ -1719,9 +1708,6 @@ export function renderAdminPage(backHref = "/") {
       background:linear-gradient(90deg, var(--indigo), var(--cyan), var(--emerald), var(--cyan), var(--indigo));
       background-size:220% 100%;
       opacity:.68;
-    }
-    body[data-rgb="flow"] .hero-laser{
-      animation:beamRun 14s linear infinite;
     }
 
     .top-row{
@@ -1910,16 +1896,8 @@ export function renderAdminPage(backHref = "/") {
       -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
       -webkit-mask-composite: xor;
       mask-composite: exclude;
-      animation: rgbBorder 16s linear infinite, rgbBorderPulse 9s ease-in-out infinite;
       pointer-events: none;
       opacity: 0.42;
-    }
-    @keyframes rgbBorder {
-      to { background-position: 240% 0; }
-    }
-    @keyframes rgbBorderPulse {
-      0%,100% { opacity:.28; }
-      50% { opacity:.55; }
     }
     body[data-rgb="flow"] .kpi-card::after {
       content:"";
@@ -1933,12 +1911,6 @@ export function renderAdminPage(backHref = "/") {
       box-shadow:0 0 8px rgba(56,189,248,.34);
       pointer-events:none;
       opacity:0;
-      animation:rgbGlint 12s cubic-bezier(.22,1,.36,1) infinite;
-    }
-    @keyframes rgbGlint {
-      0%,18%,100% { transform:translate3d(0,0,0); opacity:0; }
-      28% { opacity:.52; }
-      48% { transform:translate3d(390%,0,0); opacity:0; }
     }
 
     body[data-rgb="flow"] .kpi-value {
@@ -2627,30 +2599,18 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       *,*::before,*::after{animation:none !important;transition-duration:.01ms !important}
     }
 
-    /* Prism RGB engine: spectral perimeter, atmospheric bloom, and measured light sweeps. */
-    @property --rgb-angle {
-      syntax: "<angle>";
-      inherits: false;
-      initial-value: 0deg;
-    }
-    @keyframes rgbPrismOrbit {
-      to { --rgb-angle: 360deg; }
-    }
+    /* Keep gradients fixed on large surfaces. Only move narrow light strips or fade cached layers. */
     @keyframes rgbLaserTravel {
-      from { background-position: 0% 50%; }
-      to { background-position: 300% 50%; }
+      from { transform: translate3d(-50%,0,0); }
+      to { transform: translate3d(0,0,0); }
+    }
+    @keyframes rgbAccentSlide {
+      to { transform: translate3d(-37.5%,0,0); }
     }
     @keyframes rgbCardSweep {
       0%, 15%, 100% { transform: translate3d(0,0,0) skewX(-18deg); opacity: 0; }
       24% { opacity: .62; }
       48% { transform: translate3d(280%,0,0) skewX(-18deg); opacity: 0; }
-    }
-    @keyframes rgbAccentTravel {
-      from { background-position: 0% 50%; }
-      to { background-position: 220% 50%; }
-    }
-    @keyframes rgbMeterDrift {
-      to { background-position: 200% 50%; }
     }
     @keyframes rgbPrismPulse {
       0%, 100% { opacity: .48; }
@@ -2676,18 +2636,16 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     }
 
     body[data-rgb="flow"] .studio-frame {
-      --rgb-angle: 0deg;
       isolation: isolate;
       border-color: transparent;
       background-image:
         linear-gradient(180deg, var(--surface), var(--surface)),
-        conic-gradient(from var(--rgb-angle),
+        conic-gradient(from 0deg,
           rgba(129,140,248,.78), rgba(56,189,248,.72), rgba(52,211,153,.63),
           rgba(217,241,108,.48), rgba(244,114,182,.54), rgba(129,140,248,.78));
       background-origin: border-box;
       background-clip: padding-box, border-box;
       background-size: 100% 100%;
-      animation: rgbPrismOrbit 32s linear infinite;
       box-shadow:
         var(--shadow-lg),
         0 0 0 1px rgba(129,140,248,.08),
@@ -2702,18 +2660,13 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       z-index: -1;
       border-radius: inherit;
       padding: 1.5px;
-      background: conic-gradient(from var(--rgb-angle),
-        transparent 0deg 245deg,
-        rgba(255,255,255,.66) 266deg,
-        rgba(56,189,248,.88) 279deg,
-        rgba(129,140,248,.72) 292deg,
-        transparent 314deg 360deg);
+      background: conic-gradient(from 110deg, #818cf8, #38bdf8, #34d399, #d9f16c, #f472b6, #818cf8);
       -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
       -webkit-mask-composite: xor;
       mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
       mask-composite: exclude;
       opacity: .64;
-      animation: rgbPrismOrbit 20s linear infinite, rgbPrismPulse 8s ease-in-out infinite;
+      animation: rgbPrismPulse 5.5s ease-in-out infinite;
       pointer-events: none;
     }
     body[data-rgb="flow"] .studio-frame:hover {
@@ -2727,16 +2680,14 @@ html[data-admin-route-transition] .route-transition__track{display:none}
 
     body[data-rgb="flow"] .telemetry-strip,
     body[data-rgb="flow"] #status-bar {
-      --rgb-angle: 0deg;
       border: 1px solid transparent;
       background-image:
         linear-gradient(var(--status-fill, var(--surface)), var(--status-fill, var(--surface))),
-        conic-gradient(from var(--rgb-angle),
+        conic-gradient(from 0deg,
           rgba(129,140,248,.7), rgba(56,189,248,.66), rgba(52,211,153,.55),
           rgba(244,114,182,.48), rgba(129,140,248,.7));
       background-origin: border-box;
       background-clip: padding-box, border-box;
-      animation: rgbPrismOrbit 36s linear infinite;
       box-shadow: var(--shadow-lg), 0 0 24px rgba(56,189,248,.055);
     }
     body[data-rgb="flow"] #status-bar[data-tone="ok"] { --status-fill: rgba(16,185,129,.10); }
@@ -2744,17 +2695,15 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     body[data-rgb="flow"] #status-bar[data-tone="info"] { --status-fill: rgba(14,165,233,.10); }
 
     body[data-rgb="flow"] .kpi-card {
-      --rgb-angle: 0deg;
       isolation: isolate;
       border: 1px solid transparent;
       background-image:
         linear-gradient(var(--surface), var(--surface)),
-        conic-gradient(from var(--rgb-angle),
+        conic-gradient(from 0deg,
           rgba(129,140,248,.72), rgba(56,189,248,.68), rgba(52,211,153,.56),
           rgba(217,241,108,.40), rgba(244,114,182,.46), rgba(129,140,248,.72));
       background-origin: border-box;
       background-clip: padding-box, border-box;
-      animation: rgbPrismOrbit 30s linear infinite;
       box-shadow: var(--shadow-lg), 0 0 22px var(--kpi-glow, rgba(56,189,248,.08));
       transition: transform .28s cubic-bezier(.22,1,.36,1), box-shadow .32s ease;
     }
@@ -2766,17 +2715,17 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       inset: 0 0 auto;
       top: 0;
       left: 0;
-      width: auto;
       height: 2px;
       z-index: 2;
       padding: 0;
       border-radius: inherit;
       background: var(--kpi-accent, linear-gradient(90deg, var(--cyan), var(--indigo)));
-      background-size: 220% 100%;
+      width: 160%;
+      background-size: 100% 100%;
+      animation: rgbAccentSlide 5.5s ease-in-out alternate infinite;
       -webkit-mask: none;
       mask: none;
       opacity: .95;
-      animation: rgbAccentTravel 9s linear infinite;
     }
     body[data-rgb="flow"] .kpi-card::after {
       content: "";
@@ -2806,8 +2755,19 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     }
 
     body[data-rgb="flow"] .brand-icon-wrap {
-      background: conic-gradient(from var(--rgb-angle, 0deg), #818cf8, #38bdf8, #34d399, #d9f16c, #f472b6, #818cf8);
-      animation: rgbPrismOrbit 14s linear infinite;
+      position: relative;
+      overflow: hidden;
+      isolation: isolate;
+    }
+    body[data-rgb="flow"] .brand-icon-wrap::before {
+      content: "";
+      position: absolute;
+      inset: -25%;
+      z-index: -1;
+      animation: spinOrb 14s linear infinite;
+      background: conic-gradient(from 0deg, #818cf8, #38bdf8, #34d399, #d9f16c, #f472b6, #818cf8);
+    }
+    body[data-rgb="flow"] .brand-icon-wrap {
       box-shadow: 0 0 18px rgba(56,189,248,.22), 0 0 30px rgba(129,140,248,.12);
     }
     body[data-rgb="flow"] .eyebrow-pill {
@@ -2817,7 +2777,8 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     body[data-rgb="flow"] .hero-laser {
       height: 2.5px;
       background: linear-gradient(90deg, #818cf8, #38bdf8, #34d399, #f472b6, #818cf8);
-      background-size: 300% 100%;
+      width: 200%;
+      background-size: 50% 100%;
       box-shadow: 0 0 12px rgba(56,189,248,.55), 0 0 26px rgba(129,140,248,.25);
       filter: none;
       animation: rgbLaserTravel 8s linear infinite;
@@ -2845,14 +2806,13 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     }
     body[data-rgb="flow"] #metric-chat-bar,
     body[data-rgb="flow"] #metric-task-bar {
-      background-size: 220% 100%;
-      animation: rgbMeterDrift 8s linear infinite alternate;
+      animation: rgbMeterPulse 3s ease-in-out infinite alternate;
     }
+    @keyframes rgbMeterPulse { to { opacity: .76; } }
 
 
     /* High-intensity RGB pass for the complete admin dashboard. */
     body[data-rgb="flow"] .studio-frame {
-      animation-duration: 18s;
       box-shadow:
         var(--shadow-lg),
         0 0 0 1px rgba(56,189,248,.26),
@@ -2863,7 +2823,6 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     body[data-rgb="flow"] .studio-frame::before {
       opacity: .94;
       filter: drop-shadow(0 0 8px rgba(56,189,248,.72)) drop-shadow(0 0 18px rgba(129,140,248,.42));
-      animation-duration: 14s, 5.5s;
     }
     body[data-rgb="flow"] .topbar {
       box-shadow:
@@ -2876,7 +2835,6 @@ html[data-admin-route-transition] .route-transition__track{display:none}
 
     body[data-rgb="flow"] .telemetry-strip,
     body[data-rgb="flow"] #status-bar {
-      animation-duration: 18s;
       box-shadow:
         var(--shadow-lg),
         0 0 0 1px rgba(56,189,248,.20),
@@ -2888,7 +2846,6 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     }
 
     body[data-rgb="flow"] .kpi-card {
-      animation-duration: 17s;
       box-shadow:
         var(--shadow-lg),
         0 0 30px var(--kpi-glow, rgba(56,189,248,.22)),
@@ -2926,12 +2883,6 @@ html[data-admin-route-transition] .route-transition__track{display:none}
       body[data-rgb="flow"] .ambient-backdrop::before {
         inset: -16%;
         filter: blur(25px) saturate(118%);
-      }
-      body[data-rgb="flow"] .studio-frame,
-      body[data-rgb="flow"] .telemetry-strip,
-      body[data-rgb="flow"] #status-bar,
-      body[data-rgb="flow"] .kpi-card {
-        animation-duration: 38s;
       }
       body[data-rgb="flow"] .studio-frame:hover { transform: none; }
     }
