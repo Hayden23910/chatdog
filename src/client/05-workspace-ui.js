@@ -1,8 +1,429 @@
   // =========================================================================
-  // 9. UI Synchronization (Translations + Mode Labels)
+  // 9. UI Synchronization (Translations + Mode Labels) & Zero-Reload Admin SPA
   // =========================================================================
-  // Reveal the workspace after the shared admin-return curtain has covered the initial paint.
+  const ADMIN_FONT_HREF =
+    "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&family=Space+Grotesk:wght@500;700&display=swap";
+  let adminOverlayHost = null;
+  let adminOverlayController = null;
+  let adminMountPromise = null;
+  let adminTransitionBusy = false;
+  let adminPrewarmTimer = 0;
+  let adminReturnHref = location.pathname.startsWith("/api/app") ? "/api/app/" : "/";
+  let adminSavedTitle = document.title || "ChatDOG — Good company for big ideas";
+
+  function delayMs(ms) {
+    return new Promise(resolve => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
+  }
+
+  function isReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  function waitForCurtainAnimation(curtainEl, fallbackMs) {
+    if (!curtainEl || isReducedMotion()) return Promise.resolve();
+    return new Promise(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        curtainEl.removeEventListener("animationend", onEnd);
+        resolve();
+      };
+      const onEnd = ev => {
+        if (ev.target === curtainEl) done();
+      };
+      curtainEl.addEventListener("animationend", onEnd);
+      const timer = setTimeout(done, fallbackMs);
+    });
+  }
+
+  function ensureRouteTransitionMedia() {
+    const curtain = q("#chatdog-route-transition");
+    if (!curtain) return null;
+    let vid = q(".chatdog-route-transition__video", curtain);
+    if (!vid) {
+      vid = document.createElement("video");
+      vid.className = "chatdog-route-transition__video";
+      vid.src = "/admin-transition-bg.mp4";
+      vid.poster = "/admin-transition-poster.jpg";
+      vid.muted = true;
+      vid.loop = true;
+      vid.playsInline = true;
+      vid.preload = "none";
+      vid.setAttribute("aria-hidden", "true");
+      curtain.prepend(vid);
+    }
+    if (!q(".chatdog-route-transition__scrim", curtain)) {
+      const scrim = document.createElement("div");
+      scrim.className = "chatdog-route-transition__scrim";
+      scrim.setAttribute("aria-hidden", "true");
+      vid.after(scrim);
+    }
+    return vid;
+  }
+
+  function prewarmRouteTransitionVideo() {
+    const vid = ensureRouteTransitionMedia();
+    if (!vid || vid.dataset.prewarmed === "1") return;
+    vid.dataset.prewarmed = "1";
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.preload = "auto";
+    try {
+      vid.load();
+    } catch {}
+  }
+
+  function playRouteTransitionVideo({ restart = false } = {}) {
+    const vid = ensureRouteTransitionMedia();
+    if (!vid) return;
+    prewarmRouteTransitionVideo();
+    if (isReducedMotion()) {
+      try {
+        vid.pause();
+      } catch {}
+      return;
+    }
+    vid.muted = true;
+    vid.playsInline = true;
+    if (restart && vid.paused && vid.readyState >= 1) {
+      try {
+        vid.currentTime = 0;
+      } catch {}
+    }
+    try {
+      const p = vid.play();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch {}
+  }
+
+  function pauseRouteTransitionVideo() {
+    const vid = q("#chatdog-route-transition .chatdog-route-transition__video");
+    if (!vid) return;
+    try {
+      vid.pause();
+    } catch {}
+  }
+
+  function ensureAdminFontsLoaded() {
+    if (document.getElementById("chatdog-admin-fonts")) return;
+    const link = document.createElement("link");
+    link.id = "chatdog-admin-fonts";
+    link.rel = "stylesheet";
+    link.href = ADMIN_FONT_HREF;
+    document.head.append(link);
+  }
+
+  function transformAdminCssForShadow(cssText) {
+    const scoped = String(cssText || "")
+      .replace(/:root:not\(\[data-theme="dark"\]\)/g, '.admin-shadow-html:not([data-theme="dark"])')
+      .replace(/:root\b/g, ".admin-shadow-html")
+      .replace(/\bhtml\[data-theme=/g, ".admin-shadow-html[data-theme=")
+      .replace(/\bhtml\[data-admin-route-transition/g, ".admin-shadow-html[data-admin-route-transition")
+      .replace(/\bhtml\s*,\s*body\b/g, ".admin-shadow-html,.admin-shadow-body")
+      .replace(/\bbody\[data-rgb/g, ".admin-shadow-body[data-rgb")
+      .replace(/(^|[}\s;])body(?=\s*\{)/gm, "$1.admin-shadow-body");
+    return (
+      ":host{all:initial;display:block;width:100%;min-height:100%;box-sizing:border-box;}\n" +
+      ".admin-shadow-html{min-height:100vh;min-height:100dvh;background:var(--bg);color:var(--text);font:15px/1.55 var(--font-sans);}\n" +
+      ".admin-shadow-body{min-height:100vh;min-height:100dvh;position:relative;display:flow-root;}\n" +
+      ".admin-shadow-html .ambient-backdrop{position:fixed;inset:0;}\n" +
+      scoped
+    );
+  }
+
+  function destroyAdminOverlay() {
+    if (adminPrewarmTimer) {
+      clearTimeout(adminPrewarmTimer);
+      adminPrewarmTimer = 0;
+    }
+    if (adminOverlayController) {
+      try {
+        adminOverlayController.destroy();
+      } catch {}
+      adminOverlayController = null;
+    }
+    if (adminOverlayHost) {
+      adminOverlayHost.remove();
+      adminOverlayHost = null;
+    }
+    adminMountPromise = null;
+    document.documentElement.classList.remove("chatdog-admin-open");
+    if (!document.documentElement.dataset.chatdogRouteTransition) {
+      pauseRouteTransitionVideo();
+    }
+  }
+
+  function ensureAdminOverlayMounted(adminHref) {
+    if (adminOverlayHost && adminOverlayController) {
+      return Promise.resolve({ host: adminOverlayHost, controller: adminOverlayController });
+    }
+    if (adminMountPromise) return adminMountPromise;
+
+    adminMountPromise = (async () => {
+      if (typeof Element.prototype.attachShadow !== "function" || typeof createChatdogAdminConsole !== "function") {
+        throw new Error("admin_spa_unsupported");
+      }
+      ensureAdminFontsLoaded();
+      const response = await fetch(adminHref, {
+        credentials: "same-origin",
+        headers: { Accept: "text/html" }
+      });
+      const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      if (!response.ok || response.redirected || !contentType.includes("text/html")) {
+        throw new Error("admin_fetch_failed");
+      }
+      const html = await response.text();
+      if (!currentUser || currentUser.role !== "admin") {
+        throw new Error("admin_session_changed");
+      }
+      const parsedDoc = new DOMParser().parseFromString(html, "text/html");
+      if (!parsedDoc.querySelector("main.shell") || !parsedDoc.querySelector("#users")) {
+        throw new Error("admin_markup_invalid");
+      }
+
+      const host = document.createElement("div");
+      host.id = "chatdog-admin-host";
+      host.className = "chatdog-admin-host";
+      host.hidden = true;
+      host.setAttribute("aria-label", "ChatDOG 管理後台");
+
+      const shadow = host.attachShadow({ mode: "open" });
+      const styleTexts = Array.from(parsedDoc.head.querySelectorAll("style"))
+        .map(s => s.textContent || "")
+        .join("\n");
+      const shadowStyle = document.createElement("style");
+      shadowStyle.textContent = transformAdminCssForShadow(styleTexts);
+
+      const shadowHtml = document.createElement("div");
+      shadowHtml.className = "admin-shadow-html";
+      const shadowBody = document.createElement("div");
+      shadowBody.className = "admin-shadow-body";
+      shadowBody.setAttribute("data-rgb", "flow");
+
+      for (const node of Array.from(parsedDoc.body.children)) {
+        if (node.tagName === "SCRIPT" || node.id === "admin-route-transition") continue;
+        shadowBody.append(document.importNode(node, true));
+      }
+      shadowHtml.append(shadowBody);
+      shadow.append(shadowStyle, shadowHtml);
+
+      const routeCurtain = q("#chatdog-route-transition");
+      if (routeCurtain && routeCurtain.parentNode === document.body) {
+        document.body.insertBefore(host, routeCurtain);
+      } else {
+        document.body.append(host);
+      }
+
+      const controller = createChatdogAdminConsole({
+        root: shadow,
+        htmlEl: shadowHtml,
+        bodyEl: shadowBody,
+        isEmbedded: true,
+        initiallyActive: false,
+        onReturn: ({ signedOut } = {}) => {
+          closeAdminOverlay({ signedOut: Boolean(signedOut) });
+        },
+        onThemeChange: nextPref => {
+          applyThemePreference(nextPref, { persist: false });
+        }
+      });
+
+      adminOverlayHost = host;
+      adminOverlayController = controller;
+      return { host, controller };
+    })().catch(err => {
+      adminMountPromise = null;
+      throw err;
+    });
+
+    return adminMountPromise;
+  }
+
+  function scheduleAdminPrewarm(adminHref) {
+    prewarmRouteTransitionVideo();
+    if (adminOverlayHost || adminMountPromise) return;
+    if (adminPrewarmTimer) {
+      clearTimeout(adminPrewarmTimer);
+      adminPrewarmTimer = 0;
+    }
+    const run = () => {
+      adminPrewarmTimer = 0;
+      if (!currentUser || currentUser.role !== "admin" || adminOverlayHost || adminMountPromise) return;
+      ensureAdminOverlayMounted(adminHref).catch(() => {});
+    };
+    adminPrewarmTimer = setTimeout(() => {
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(run, { timeout: 1400 });
+      } else {
+        run();
+      }
+    }, 650);
+  }
+
+  async function openAdminOverlay(adminHref, { fromPopstate = false } = {}) {
+    if (adminTransitionBusy || document.documentElement.classList.contains("chatdog-admin-open")) return;
+    if (!currentUser || currentUser.role !== "admin") return;
+    adminTransitionBusy = true;
+
+    const docEl = document.documentElement;
+    const reduced = isReducedMotion();
+    adminReturnHref = location.pathname.startsWith("/api/app") ? "/api/app/" : "/";
+    adminSavedTitle = document.title || "ChatDOG — Good company for big ideas";
+
+    stopAllVoice({ cancel: true });
+    stopActiveTts();
+    closeComposerPopovers();
+    closeDrawer(false);
+
+    docEl.style.setProperty("--orbit-offset", -(Date.now() % 1800) + "ms");
+    try {
+      docEl.toggleAttribute("data-studio-static", localStorage.getItem("chatdog_admin_rgb") === "static");
+    } catch {}
+
+    const curtainEl = q("#chatdog-route-transition");
+    playRouteTransitionVideo({ restart: true });
+    docEl.dataset.chatdogRouteTransition = "admin-entering";
+
+    let mounted;
+    try {
+      const mountTask = ensureAdminOverlayMounted(adminHref);
+      const [result] = await Promise.all([mountTask, waitForCurtainAnimation(curtainEl, 620)]);
+      mounted = result;
+    } catch {
+      adminTransitionBusy = false;
+      try {
+        sessionStorage.setItem("chatdog-admin-transition", "1");
+      } catch {}
+      location.assign(adminHref);
+      return;
+    }
+
+    const { host, controller } = mounted;
+    if (controller.isLoaded()) {
+      controller.refresh({ silent: true });
+    } else {
+      await Promise.race([controller.whenInitialLoadDone().catch(() => {}), delayMs(reduced ? 300 : 900)]);
+    }
+
+    host.hidden = false;
+    host.scrollTop = 0;
+    docEl.classList.add("chatdog-admin-open");
+    syncSciFiBackdrop();
+    controller.setActive(true);
+    document.title = "ChatDOG 管理後台 // Studio Command Console";
+
+    if (!fromPopstate) {
+      try {
+        const targetPath = new URL(adminHref, location.origin).pathname;
+        if (location.pathname !== targetPath) {
+          history.pushState({ chatdogAdminOverlay: true }, "", targetPath);
+        }
+      } catch {}
+    }
+
+    await delayMs(reduced ? 0 : 420);
+    docEl.dataset.chatdogRouteTransition = "admin-entered-reveal";
+    controller.revealStudio();
+
+    await waitForCurtainAnimation(curtainEl, 640);
+    if (docEl.dataset.chatdogRouteTransition === "admin-entered-reveal") {
+      delete docEl.dataset.chatdogRouteTransition;
+    }
+    pauseRouteTransitionVideo();
+    adminTransitionBusy = false;
+  }
+
+  async function closeAdminOverlay({ fromPopstate = false, signedOut = false } = {}) {
+    if (adminTransitionBusy || !document.documentElement.classList.contains("chatdog-admin-open")) return;
+    adminTransitionBusy = true;
+
+    const docEl = document.documentElement;
+    const reduced = isReducedMotion();
+    const curtainEl = q("#chatdog-route-transition");
+    docEl.style.setProperty("--orbit-offset", -(Date.now() % 1800) + "ms");
+    try {
+      docEl.toggleAttribute("data-studio-static", localStorage.getItem("chatdog_admin_rgb") === "static");
+    } catch {}
+
+    playRouteTransitionVideo({ restart: true });
+    docEl.dataset.chatdogRouteTransition = "admin-exiting";
+
+    await waitForCurtainAnimation(curtainEl, 620);
+
+    if (adminOverlayController) {
+      adminOverlayController.setActive(false);
+    }
+    if (adminOverlayHost) {
+      adminOverlayHost.hidden = true;
+    }
+    docEl.classList.remove("chatdog-admin-open");
+    document.title = adminSavedTitle || "ChatDOG — Good company for big ideas";
+
+    try {
+      const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+      if (savedTheme === "auto" || savedTheme === "dark" || savedTheme === "light") {
+        applyThemePreference(savedTheme, { persist: false });
+      }
+    } catch {}
+
+    if (!fromPopstate) {
+      try {
+        if (location.pathname !== adminReturnHref) {
+          history.pushState({ chatdogWorkspace: true }, "", adminReturnHref);
+        }
+      } catch {}
+    }
+
+    if (signedOut) {
+      destroyAdminOverlay();
+      currentUser = null;
+      stopAllVoice({ cancel: true });
+      closeComposerPopovers();
+      if (activeSend) {
+        activeSend.controller.abort();
+        activeSend = null;
+        isSending = false;
+      }
+      if (securityDialog.open) securityDialog.close();
+      if (resetDialog.open) resetDialog.close();
+      if (settingsDialog.open) settingsDialog.close();
+      forceCloseDeleteDialog();
+      hideToast();
+      resetSessionWorkspaceState();
+      closeDrawer(false);
+      openAuthOverlay("login", t("signedOutNotice"), { restoreFocus: false });
+    } else {
+      syncSciFiBackdrop();
+    }
+
+    await delayMs(reduced ? 0 : 380);
+    docEl.dataset.chatdogRouteTransition = "admin-exited-reveal";
+
+    await waitForCurtainAnimation(curtainEl, 640);
+    if (docEl.dataset.chatdogRouteTransition === "admin-exited-reveal") {
+      delete docEl.dataset.chatdogRouteTransition;
+    }
+    pauseRouteTransitionVideo();
+    adminTransitionBusy = false;
+  }
+
+  window.addEventListener("popstate", () => {
+    const onAdminPath =
+      location.pathname === "/admin" || location.pathname === "/admin/" || location.pathname === "/api/admin";
+    const isOpen = document.documentElement.classList.contains("chatdog-admin-open");
+    if (!onAdminPath && isOpen) {
+      closeAdminOverlay({ fromPopstate: true });
+    } else if (onAdminPath && !isOpen && currentUser && currentUser.role === "admin") {
+      openAdminOverlay(location.pathname, { fromPopstate: true });
+    }
+  });
+
+  // Reveal the workspace after a standalone admin-return curtain has covered the initial paint.
   if (document.documentElement.dataset.chatdogRouteTransition === "admin-return") {
+    playRouteTransitionVideo({ restart: false });
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (document.documentElement.dataset.chatdogRouteTransition !== "admin-return") return;
       document.documentElement.dataset.chatdogRouteTransition = "admin-return-ready";
@@ -10,12 +431,16 @@
         if (document.documentElement.dataset.chatdogRouteTransition === "admin-return-ready") {
           delete document.documentElement.dataset.chatdogRouteTransition;
         }
-      }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 440);
+        pauseRouteTransitionVideo();
+      }, isReducedMotion() ? 0 : 450);
     }));
   }
 
   window.addEventListener("pageshow", event => {
-    if (event.persisted) delete document.documentElement.dataset.chatdogRouteTransition;
+    if (event.persisted) {
+      delete document.documentElement.dataset.chatdogRouteTransition;
+      pauseRouteTransitionVideo();
+    }
   });
 
   function updateAdminFieldVisibility() {
@@ -2587,28 +3012,21 @@
         adminLink.href = location.pathname.startsWith("/api/app") ? "/api/admin" : "/admin";
         sidebarBottom.insertBefore(adminLink, sidebarBottom.firstChild);
       }
-    } else if (adminLink) {
-      adminLink.remove();
+      if (adminLink) {
+        scheduleAdminPrewarm(adminLink.href);
+      }
+    } else {
+      if (adminLink) adminLink.remove();
+      destroyAdminOverlay();
     }
 
-    
-    // Apple-style page transition for Admin
+    // Zero-reload cinema-video SPA transition for Admin Studio
     if (adminLink && adminLink.dataset.transitionReady !== "true") {
       adminLink.dataset.transitionReady = "true";
       adminLink.addEventListener("click", (e) => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        if (document.documentElement.dataset.chatdogRouteTransition === "admin-leaving") return;
-        const href = adminLink.href;
-        document.documentElement.style.setProperty("--orbit-offset", -(Date.now() % 1800) + "ms");
-        try {
-          document.documentElement.toggleAttribute("data-studio-static", localStorage.getItem("chatdog_admin_rgb") === "static");
-        } catch {}
-        document.documentElement.dataset.chatdogRouteTransition = "admin-leaving";
-        setTimeout(() => {
-          try { sessionStorage.setItem("chatdog-admin-transition", "1"); } catch {}
-          location.assign(href);
-        }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 420);
+        openAdminOverlay(adminLink.href);
       });
     }
 

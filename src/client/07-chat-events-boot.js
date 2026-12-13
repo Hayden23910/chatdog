@@ -632,6 +632,7 @@
   });
 
   document.addEventListener("keydown", event => {
+    if (document.documentElement.classList.contains("chatdog-admin-open")) return;
     if (event.key === "Escape" && !event.defaultPrevented) {
       if (securityDialog.open || resetDialog.open || deleteDialog.open || settingsDialog.open) return;
       if ((attachMenu && !attachMenu.hidden) || (effortBar && !effortBar.hidden)) {
@@ -1117,6 +1118,7 @@
     pulseSettingsSaved();
   });
   document.addEventListener("keydown", event => {
+    if (document.documentElement.classList.contains("chatdog-admin-open")) return;
     if ((event.metaKey || event.ctrlKey) && event.key === "," && currentUser && !workspace.hidden) {
       event.preventDefault();
       if (settingsDialog.open) settingsDialog.close();
@@ -1147,6 +1149,7 @@
         return;
       }
       currentUser = null;
+      destroyAdminOverlay();
       stopAllVoice({ cancel: true });
       closeComposerPopovers();
       if (activeSend) {

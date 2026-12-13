@@ -9,6 +9,7 @@ const SRC_FILES = [
   "src/rate-limit.js",
   "src/crypto.js",
   "src/db.js",
+  "src/admin-runtime.js",
   "src/admin-page.js",
   "src/pages.js",
   "src/chat.js",
@@ -40,10 +41,16 @@ if (syncedIndexHtml !== rawIndexHtml) {
   fs.writeFileSync(indexHtmlPath, syncedIndexHtml, "utf8");
 }
 
-// 2. Compile modular src/client/*.js -> public/app.js
+// 2. Compile modular src/client/*.js (+ shared admin runtime) -> public/app.js
+const adminRuntimeClientSrc = fs
+  .readFileSync(path.join(ROOT, "src", "admin-runtime.js"), "utf8")
+  .trimEnd()
+  .replace(/^export\s+(?=function\b)/m, "");
+
 const clientParts = [
   "(() => {",
-  '  "use strict";'
+  '  "use strict";',
+  adminRuntimeClientSrc
 ];
 for (const rel of CLIENT_MODULES) {
   const src = fs.readFileSync(path.join(ROOT, rel), "utf8").trimEnd();

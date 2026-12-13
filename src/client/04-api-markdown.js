@@ -3,6 +3,7 @@
   // =========================================================================
   function handleSessionExpired() {
     if (!currentUser) return;
+    destroyAdminOverlay();
     stopAllVoice({ cancel: true });
     stopActiveTts();
     closeComposerPopovers();

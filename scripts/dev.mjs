@@ -96,7 +96,9 @@ const MIME_TYPES = {
   ".jpeg": "image/jpeg",
   ".png": "image/png",
   ".svg": "image/svg+xml",
-  ".ico": "image/x-icon"
+  ".ico": "image/x-icon",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm"
 };
 
 const PUBLIC_PREFIX = `${PUBLIC_DIR}${path.sep}`;
@@ -131,9 +133,38 @@ const localAssets = {
     const ext = path.extname(fullPath).toLowerCase();
     const contentType = MIME_TYPES[ext] || "application/octet-stream";
     const data = fs.readFileSync(fullPath);
+    const total = data.byteLength;
+    const rangeHeader = request.headers.get("range");
+    if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
+      const [rawStart, rawEnd] = rangeHeader.trim().slice(6).split("-");
+      let start = rawStart === "" ? total - Number(rawEnd) : Number(rawStart);
+      let end = rawEnd === "" ? total - 1 : Number(rawEnd);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${total}`, "Accept-Ranges": "bytes" }
+        });
+      }
+      end = Math.min(end, total - 1);
+      const slice = data.subarray(start, end + 1);
+      return new Response(request.method === "HEAD" ? null : slice, {
+        status: 206,
+        headers: {
+          "Content-Type": contentType,
+          "Content-Range": `bytes ${start}-${end}/${total}`,
+          "Content-Length": String(slice.byteLength),
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "public, max-age=3600"
+        }
+      });
+    }
     return new Response(request.method === "HEAD" ? null : data, {
       status: 200,
-      headers: { "Content-Type": contentType }
+      headers: {
+        "Content-Type": contentType,
+        "Content-Length": String(total),
+        "Accept-Ranges": "bytes"
+      }
     });
   }
 };

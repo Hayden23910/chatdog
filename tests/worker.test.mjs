@@ -3043,7 +3043,7 @@ test("v2.1.0 Architecture & Frontend: PWA manifest/SW, single-source CSS parity,
     assert.equal(swRes.status, 200);
     assert.match(swRes.headers.get("Content-Type") || "", /javascript/);
     assert.equal(swRes.headers.get("Service-Worker-Allowed"), "/");
-    assert.ok((await swRes.text()).includes("chatdog-static-v2.1.0"));
+    assert.match(await swRes.text(), /chatdog-static-v2\.\d+\.\d+/);
   }
 
   // 2) CSP permits PWA manifest & service worker explicitly
@@ -3737,6 +3737,84 @@ test("v2.2.2 Option A: 15-RPM DOG Lite primary routing & 60-second smart 429 mod
     );
   } finally {
     resetModelHealthForTests();
+  }
+});
+
+test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/assets parity", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+
+  // 1) Faststart MP4 & poster JPEG exist in public/ with moov atom before mdat
+  const mp4Buf = fs.readFileSync(path.join(process.cwd(), "public", "admin-transition-bg.mp4"));
+  const posterBuf = fs.readFileSync(path.join(process.cwd(), "public", "admin-transition-poster.jpg"));
+  assert.ok(mp4Buf.byteLength > 100 * 1024 && mp4Buf.byteLength < 4 * 1024 * 1024);
+  assert.equal(mp4Buf.subarray(4, 8).toString("ascii"), "ftyp");
+  const moovIdx = mp4Buf.indexOf(Buffer.from("moov", "ascii"));
+  const mdatIdx = mp4Buf.indexOf(Buffer.from("mdat", "ascii"));
+  assert.ok(moovIdx > 0 && mdatIdx > 0 && moovIdx < mdatIdx, "MP4 must be faststart (moov before mdat)");
+  assert.equal(posterBuf[0], 0xff);
+  assert.equal(posterBuf[1], 0xd8);
+  assert.equal(posterBuf[2], 0xff);
+
+  // 2) wrangler.jsonc excludes video & poster from run_worker_first for native CDN Range streaming
+  const wranglerRaw = fs.readFileSync(path.join(process.cwd(), "wrangler.jsonc"), "utf8");
+  assert.ok(wranglerRaw.includes('"!/admin-transition-bg.mp4"'));
+  assert.ok(wranglerRaw.includes('"!/admin-transition-poster.jpg"'));
+
+  // 3) public/index.html + public/sw.js + public/app.js include zero-reload Admin SPA & video curtain
+  assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__video"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('src="/admin-transition-bg.mp4"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('poster="/admin-transition-poster.jpg"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__scrim"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.8.0" defer></script>'));
+
+  for (const marker of [
+    "function createChatdogAdminConsole(",
+    "attachShadow",
+    "chatdog-admin-open",
+    "admin-entering",
+    "admin-entered-reveal",
+    "admin-exiting",
+    "admin-exited-reveal",
+    "scheduleAdminPrewarm",
+    "destroyAdminOverlay",
+    "popstate"
+  ]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected ${marker} in public/app.js`);
+  }
+
+  const swRaw = fs.readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
+  assert.ok(swRaw.includes("chatdog-static-v2.8.0"));
+  assert.ok(swRaw.includes('"/admin-transition-poster.jpg"'));
+  assert.equal(swRaw.includes("/admin-transition-bg.mp4"), false, "Do not precache MP4 in SW so Range streaming stays native");
+
+  // 4) CSP media-src + standalone /admin video curtain & security headers on BOTH modular Worker & Quick Edit bundle
+  const env = makeEnv();
+  const homeRes = await handleFetch(makeReq("/"), env);
+  assert.match(homeRes.headers.get("Content-Security-Policy") || "", /media-src 'self' blob:/);
+
+  const adminReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "Hayden", password: "AdminPassword280!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(adminReg.status, 201);
+  const adminCookie = extractCookie(adminReg);
+
+  for (const fetcher of [req => handleFetch(req, env), req => quickEditWorker.fetch(req, env)]) {
+    const adminRes = await fetcher(makeReq("/admin", { cookie: adminCookie }));
+    assert.equal(adminRes.status, 200);
+    assert.equal(adminRes.headers.get("X-Frame-Options"), "DENY");
+    assert.match(adminRes.headers.get("Content-Security-Policy") || "", /frame-ancestors 'none'/);
+    assert.match(adminRes.headers.get("Content-Security-Policy") || "", /media-src 'self' blob:/);
+    const adminHtml = await adminRes.text();
+    assert.ok(adminHtml.includes('class="route-transition__video"'));
+    assert.ok(adminHtml.includes('src="/admin-transition-bg.mp4"'));
+    assert.ok(adminHtml.includes('poster="/admin-transition-poster.jpg"'));
+    assert.ok(adminHtml.includes('class="route-transition__scrim"'));
+    assert.equal(adminHtml.includes("innerHTML"), false);
   }
 });
 

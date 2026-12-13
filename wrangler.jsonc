@@ -22,7 +22,14 @@
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/*", "!/avatar.jpg", "!/chatdog-mark.png", "!/hero-vincent-photo.jpg"]
+    "run_worker_first": [
+      "/*",
+      "!/avatar.jpg",
+      "!/chatdog-mark.png",
+      "!/hero-vincent-photo.jpg",
+      "!/admin-transition-bg.mp4",
+      "!/admin-transition-poster.jpg"
+    ]
   },
   "d1_databases": [
     {

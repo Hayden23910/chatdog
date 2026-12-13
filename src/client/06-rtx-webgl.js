@@ -2240,7 +2240,12 @@ void main() {
     }
 
     function sync({ sweep = false } = {}) {
-      if (workspace.hidden || document.hidden || bgQualityPreference === "minimal") {
+      if (
+        workspace.hidden ||
+        document.hidden ||
+        document.documentElement.classList.contains("chatdog-admin-open") ||
+        bgQualityPreference === "minimal"
+      ) {
         stop();
         if (bgQualityPreference === "minimal" && width && height) {
           ctx.clearRect(0, 0, width, height);
@@ -2286,10 +2291,17 @@ void main() {
 
     let resizeFrame = 0;
     function queueResize() {
-      if (resizeFrame || workspace.hidden || document.hidden) return;
+      if (resizeFrame || workspace.hidden || document.hidden || document.documentElement.classList.contains("chatdog-admin-open")) return;
       resizeFrame = requestAnimationFrame(() => {
         resizeFrame = 0;
-        if (!workspace.hidden && !document.hidden && bgQualityPreference !== "minimal") resize();
+        if (
+          !workspace.hidden &&
+          !document.hidden &&
+          !document.documentElement.classList.contains("chatdog-admin-open") &&
+          bgQualityPreference !== "minimal"
+        ) {
+          resize();
+        }
       });
     }
     if (typeof ResizeObserver === "function") {
