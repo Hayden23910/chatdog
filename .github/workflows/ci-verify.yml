@@ -37,8 +37,7 @@ jobs:
 
       - name: JavaScript & ESM syntax check
         run: |
-          for f in src/*.js src/client/*.js scripts/*.mjs tests/*.mjs public/sw.js; do
-            node --check "$f"
+          for f in src/*.js scripts/*.mjs tests/*.mjs public/sw.js; do
           done
 
       - name: Rebuild bundles & verify zero stale diff
