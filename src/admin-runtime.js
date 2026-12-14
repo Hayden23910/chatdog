@@ -1397,20 +1397,23 @@ export function createChatdogAdminConsole(opts) {
     if (healthExpired) healthExpired.textContent = String(Number(cachedHealth.expiredSessions || 0)) + " 個";
     if (healthKeyShield && cachedHealth.keyShield) {
       const ks = cachedHealth.keyShield;
-      const activeCount = [
+      const checks = [
         ks.configured,
         ks.headerOnlyTransport,
         ks.logRedaction,
         ks.antiSybilIpShield,
-        ks.concurrencyShield
-      ].filter(Boolean).length;
-      healthKeyShield.textContent = ks.configured ? activeCount + "/5 啟用" : "未設定";
+        ks.concurrencyShield,
+        ks.turnstileActive
+      ];
+      const activeCount = checks.filter(Boolean).length;
+      healthKeyShield.textContent = ks.configured ? activeCount + "/" + checks.length + " 啟用" : "未設定";
       healthKeyShield.style.color = ks.configured ? "var(--emerald)" : "var(--rose)";
       if (healthKeyShieldChip) {
         healthKeyShieldChip.title =
           "API Key 防護：" +
           (ks.configured ? "Secret 加密儲存" : "未設定 Secret") +
           " · Header 傳輸 · 日誌脫敏 · 同 IP 防刷 · 並發限制" +
+          (ks.turnstileActive ? " · Cloudflare Turnstile 防機械人" : " · Turnstile 未啟用") +
           (ks.signupClosed ? " · 已凍結公開註冊" : "");
       }
     }

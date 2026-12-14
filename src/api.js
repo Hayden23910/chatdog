@@ -73,7 +73,83 @@ function getUpgradeSecret(env) {
   return secret;
 }
 
-export async function handleApiRequest(request, env, ctx = null) {
+const TURNSTILE_SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+const TURNSTILE_VERIFY_TIMEOUT_MS = 10_000;
+const TURNSTILE_MAX_TOKEN_LENGTH = 2048;
+
+function isTurnstileConfigured(env) {
+  return Boolean(
+    typeof env?.TURNSTILE_SECRET === "string" &&
+      env.TURNSTILE_SECRET.trim().length > 0 &&
+      !/[\s\x00-\x1f\x7f]/.test(env.TURNSTILE_SECRET.trim())
+  );
+}
+
+async function verifyTurnstileToken(request, env, body, expectedAction, fetchImpl = fetch) {
+  if (!isTurnstileConfigured(env)) {
+    return;
+  }
+
+  const secret = env.TURNSTILE_SECRET.trim();
+  const expectedHostnames = new Set(
+    String(env?.TURNSTILE_HOSTNAMES || "")
+      .split(",")
+      .map(h => h.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (expectedHostnames.size === 0) {
+    throw new AppError("bot_verification_failed", "Cloudflare 防機械人驗證未完成，請重新驗證再試。", 403);
+  }
+
+  const rawToken = body?.["cf-turnstile-response"];
+  const token = typeof rawToken === "string" ? rawToken.trim() : "";
+  if (!token || token.length > TURNSTILE_MAX_TOKEN_LENGTH) {
+    throw new AppError("bot_verification_failed", "請先完成 Cloudflare 防機械人驗證再繼續。", 403);
+  }
+
+  const params = new URLSearchParams({
+    secret,
+    response: token
+  });
+  const clientIp = getClientIp(request);
+  if (clientIp && clientIp !== "local") {
+    params.set("remoteip", clientIp);
+  }
+
+  let verifyRes;
+  let result;
+  try {
+    verifyRes = await fetchImpl(TURNSTILE_SITEVERIFY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: params,
+      signal: typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(TURNSTILE_VERIFY_TIMEOUT_MS) : undefined
+    });
+    result = await verifyRes.json();
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: "warn",
+        event: "turnstile_siteverify_error",
+        action: expectedAction,
+        error: redactSecrets(error instanceof Error ? error.message : String(error), [secret])
+      })
+    );
+    throw new AppError("bot_verification_failed", "Cloudflare 防機械人驗證逾時或失敗，請重新驗證再試。", 403);
+  }
+
+  const hostname = typeof result?.hostname === "string" ? result.hostname.trim().toLowerCase() : "";
+  if (
+    verifyRes.ok !== true ||
+    result?.success !== true ||
+    result?.action !== expectedAction ||
+    !expectedHostnames.has(hostname)
+  ) {
+    throw new AppError("bot_verification_failed", "Cloudflare 防機械人驗證未通過或已過期，請重新驗證再試。", 403);
+  }
+}
+
+export async function handleApiRequest(request, env, ctx = null, fetchImpl = fetch) {
   const url = new URL(request.url);
   const path = url.pathname;
 
@@ -110,6 +186,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       }
       enforceRateLimit("register-ip", ip, 10, 10 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
+      await verifyTurnstileToken(request, env, body, "signup", fetchImpl);
       const user = await createUserAccount(env, body.username, body.password, body.adminCode);
       const session = await createSession(request, db, user.id, ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 201, { "Set-Cookie": session.cookie });
@@ -123,6 +200,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       if (normalizedUser) {
         enforceRateLimit("login-user", `${ip}:${normalizedUser}`, 12, 5 * 60 * 1000);
       }
+      await verifyTurnstileToken(request, env, body, "login", fetchImpl);
       const user = await authenticateUser(env, body.username, body.password, body.adminCode);
       const session = await createSession(request, db, user.id, ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
@@ -142,6 +220,7 @@ export async function handleApiRequest(request, env, ctx = null) {
       if (normalizedUser) {
         enforceRateLimit("reset-req-user", `${ip}:${normalizedUser}`, 3, 30 * 60 * 1000);
       }
+      await verifyTurnstileToken(request, env, body, "reset_request", fetchImpl);
       await submitPasswordResetRequest(env, body.username, body.note);
       return jsonResponse({
         ok: true,
@@ -658,6 +737,9 @@ export async function handleApiRequest(request, env, ctx = null) {
             logRedaction: true,
             antiSybilIpShield: true,
             concurrencyShield: true,
+            turnstileActive:
+              isTurnstileConfigured(env) &&
+              Boolean(typeof env?.TURNSTILE_SITEKEY === "string" && env.TURNSTILE_SITEKEY.trim().length > 0),
             signupClosed: String(env?.CHATDOG_SIGNUP_CLOSED || "").trim().toLowerCase() === "true"
           }
         },
@@ -1080,7 +1162,8 @@ export async function handleApiRequest(request, env, ctx = null) {
         path,
         error: redactSecrets(error instanceof Error ? error.message : String(error), [
           env?.GEMINI_API_KEY,
-          env?.CHATDOG_ADMIN_PASSWORD
+          env?.CHATDOG_ADMIN_PASSWORD,
+          env?.TURNSTILE_SECRET
         ])
       })
     );

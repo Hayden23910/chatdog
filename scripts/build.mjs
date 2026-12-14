@@ -125,7 +125,8 @@ fs.writeFileSync(outFile, bundle, "utf8");
 const SECRET_LEAK_PATTERNS = [
   { label: "Google AI / GCP API Key (AIza...)", re: /AIza[0-9A-Za-z_-]{25,}/ },
   { label: "Private Key Block", re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
-  { label: "Hardcoded GEMINI_API_KEY literal", re: /GEMINI_API_KEY\s*[:=]\s*["'][A-Za-z0-9_-]{20,}["']/ }
+  { label: "Hardcoded GEMINI_API_KEY literal", re: /GEMINI_API_KEY\s*[:=]\s*["'][A-Za-z0-9_-]{20,}["']/ },
+  { label: "Hardcoded TURNSTILE_SECRET literal", re: /TURNSTILE_SECRET\s*[:=]\s*["'][A-Za-z0-9_-]{20,}["']/ }
 ];
 const secretScanTargets = [
   ...SRC_FILES,

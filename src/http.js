@@ -10,12 +10,13 @@ export const SECURITY_HEADERS = {
 
 export const PAGE_CSP =
   "default-src 'self'; " +
-  "script-src 'self' 'unsafe-inline'; " +
+  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; " +
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
   "font-src 'self' https://fonts.gstatic.com data:; " +
   "img-src 'self' data: blob:; " +
   "media-src 'self' blob:; " +
   "connect-src 'self'; " +
+  "frame-src https://challenges.cloudflare.com; " +
   "manifest-src 'self'; " +
   "worker-src 'self'; " +
   "form-action 'self'; " +
@@ -158,7 +159,7 @@ export function redactSecrets(input, extraSecrets = []) {
   }
   return text
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_KEY]")
-    .replace(/([?&](?:key|api_key|apikey|token)=)[^&#\s"'<>]+/gi, "$1[REDACTED_KEY]")
+    .replace(/([?&](?:key|api_key|apikey|token|secret)=)[^&#\s"'<>]+/gi, "$1[REDACTED_KEY]")
     .replace(/(x-goog-api-key\s*[:=]\s*)[^\s"',;]+/gi, "$1[REDACTED_KEY]")
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, "$1[REDACTED_TOKEN]");
 }

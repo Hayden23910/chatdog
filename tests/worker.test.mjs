@@ -3770,7 +3770,8 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   assert.ok(PUBLIC_INDEX_HTML.includes('src="/admin-transition-bg.mp4"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('poster="/admin-transition-poster.jpg"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__scrim"'));
-  assert.ok(PUBLIC_INDEX_HTML.includes('<script src="/app.js?v=2.9.1" defer></script>'));
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+  assert.ok(PUBLIC_INDEX_HTML.includes(`<script src="/app.js?v=${pkgVersion}" defer></script>`));
 
   for (const marker of [
     "function createChatdogAdminConsole(",
@@ -3791,7 +3792,7 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   }
 
   const swRaw = fs.readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
-  assert.ok(swRaw.includes("chatdog-static-v2.9.1"));
+  assert.ok(swRaw.includes(`chatdog-static-v${pkgVersion}`));
   assert.ok(swRaw.includes('"/admin-transition-poster.jpg"'));
   assert.equal(swRaw.includes("/admin-transition-bg.mp4"), false, "Do not precache MP4 in SW so Range streaming stays native");
 
@@ -4221,8 +4222,268 @@ test("v2.9.1 Google AI API Key defense-in-depth: redaction, secret isolation, an
     logRedaction: true,
     antiSybilIpShield: true,
     concurrencyShield: true,
+    turnstileActive: false,
     signupClosed: false
   });
+});
+
+test("v2.9.2 Cloudflare Turnstile anti-bot verification: fail-closed siteverify, action/hostname binding, replay rejection, CSP & zero secret leakage", async () => {
+  const fakeTurnstileSecret = "0x4AAAAAAA_TEST_SECRET_DO_NOT_LEAK_99999";
+  const fakeTurnstileSitekey = "0x4AAAAAAGuMR7t81JWje8rF";
+  const env = makeEnv({
+    TURNSTILE_SITEKEY: fakeTurnstileSitekey,
+    TURNSTILE_SECRET: fakeTurnstileSecret,
+    TURNSTILE_HOSTNAMES: "chatdog.bigvincent.workers.dev"
+  });
+
+  // 1) Production wrangler.jsonc defines public sitekey & strict prod hostname (NEVER localhost/127.0.0.1 or TURNSTILE_SECRET)
+  const wranglerRaw = fs.readFileSync(path.join(ROOT, "wrangler.jsonc"), "utf8");
+  const wranglerCfg = JSON.parse(wranglerRaw);
+  assert.equal(typeof wranglerCfg.vars?.TURNSTILE_SITEKEY, "string");
+  assert.ok(wranglerCfg.vars.TURNSTILE_SITEKEY.startsWith("0x4"));
+  assert.equal(wranglerCfg.vars?.TURNSTILE_HOSTNAMES, "chatdog.bigvincent.workers.dev");
+  assert.equal(/localhost|127\.0\.0\.1/.test(wranglerCfg.vars.TURNSTILE_HOSTNAMES), false);
+  assert.equal("TURNSTILE_SECRET" in (wranglerCfg.vars || {}), false);
+
+  // 2) HTML injects public sitekey meta ONLY when both sitekey & secret exist, updates CSP, and never leaks secret
+  const homeRes = await handleFetch(makeReq("/"), env);
+  assert.equal(homeRes.status, 200);
+  const csp = homeRes.headers.get("Content-Security-Policy") || "";
+  assert.match(csp, /script-src[^;]*https:\/\/challenges\.cloudflare\.com/);
+  assert.match(csp, /frame-src[^;]*https:\/\/challenges\.cloudflare\.com/);
+  const homeHtml = await homeRes.text();
+  assert.ok(homeHtml.includes(`<meta name="chatdog-turnstile-sitekey" content="${fakeTurnstileSitekey}">`));
+  assert.equal(homeHtml.includes(fakeTurnstileSecret), false);
+
+  const unconfiguredHome = await handleFetch(makeReq("/"), makeEnv());
+  assert.equal((await unconfiguredHome.text()).includes("chatdog-turnstile-sitekey"), false);
+
+  // Mock siteverify tracking single-use tokens, expected action, hostname, and secret
+  const usedTokens = new Set();
+  const verifyCalls = [];
+  let forceMode = "ok";
+  const mockSiteverifyFetch = async (url, init) => {
+    assert.equal(url, "https://challenges.cloudflare.com/turnstile/v0/siteverify");
+    assert.equal(init.method, "POST");
+    const params = new URLSearchParams(init.body.toString());
+    const secret = params.get("secret");
+    const response = params.get("response");
+    const remoteip = params.get("remoteip");
+    verifyCalls.push({ secret, response, remoteip });
+
+    if (forceMode === "network_error") {
+      throw new Error(`network failure while verifying ${fakeTurnstileSecret}`);
+    }
+    if (forceMode === "http_500") {
+      return new Response("upstream error", { status: 500 });
+    }
+    if (secret !== fakeTurnstileSecret) {
+      return new Response(JSON.stringify({ success: false, "error-codes": ["invalid-input-secret"] }), { status: 200 });
+    }
+    if (usedTokens.has(response)) {
+      return new Response(JSON.stringify({ success: false, "error-codes": ["timeout-or-duplicate"] }), { status: 200 });
+    }
+    if (forceMode === "wrong_action") {
+      return new Response(
+        JSON.stringify({ success: true, action: "login", hostname: "chatdog.bigvincent.workers.dev" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (forceMode === "wrong_hostname") {
+      return new Response(
+        JSON.stringify({ success: true, action: "signup", hostname: "localhost" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    usedTokens.add(response);
+    const inferredAction = response.startsWith("signup-")
+      ? "signup"
+      : response.startsWith("login-")
+        ? "login"
+        : "reset_request";
+    return new Response(
+      JSON.stringify({ success: true, action: inferredAction, hostname: "chatdog.bigvincent.workers.dev" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  // 3) Missing or over-length token rejected with 403 BEFORE hitting siteverify or DB
+  const missingTokRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "BotUser1", password: "Password123!" } }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(missingTokRes.status, 403);
+  assert.equal((await missingTokRes.json()).error.code, "bot_verification_failed");
+  assert.equal(verifyCalls.length, 0);
+
+  const hugeTokRes = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      body: { username: "BotUser1", password: "Password123!", "cf-turnstile-response": "x".repeat(2049) }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(hugeTokRes.status, 403);
+  assert.equal((await hugeTokRes.json()).error.code, "bot_verification_failed");
+  assert.equal(verifyCalls.length, 0);
+
+  // 4) Empty TURNSTILE_HOSTNAMES fails closed with 403
+  const noHostsRes = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "BotUser2", password: "Password123!", "cf-turnstile-response": "signup-nohost" }
+    }),
+    { ...env, TURNSTILE_HOSTNAMES: "" },
+    mockSiteverifyFetch
+  );
+  assert.equal(noHostsRes.status, 403);
+  assert.equal((await noHostsRes.json()).error.code, "bot_verification_failed");
+
+  // 5) Wrong action or wrong hostname (e.g. localhost) rejected with 403
+  forceMode = "wrong_action";
+  const wrongActionRes = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "BotUser3", password: "Password123!", "cf-turnstile-response": "signup-wrong-action" }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(wrongActionRes.status, 403);
+  assert.equal((await wrongActionRes.json()).error.code, "bot_verification_failed");
+
+  forceMode = "wrong_hostname";
+  const wrongHostRes = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "BotUser4", password: "Password123!", "cf-turnstile-response": "signup-localhost" }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(wrongHostRes.status, 403);
+  assert.equal((await wrongHostRes.json()).error.code, "bot_verification_failed");
+
+  // 6) Upstream network throw / HTTP 500 fails closed with 403 and NEVER leaks secret
+  forceMode = "network_error";
+  const netErrRes = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "BotUser5", password: "Password123!", "cf-turnstile-response": "signup-neterr" }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(netErrRes.status, 403);
+  const netErrText = await netErrRes.text();
+  assert.equal(netErrText.includes(fakeTurnstileSecret), false);
+  assert.equal(JSON.parse(netErrText).error.code, "bot_verification_failed");
+
+  forceMode = "http_500";
+  const http500Res = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "BotUser6", password: "Password123!", "cf-turnstile-response": "signup-500" }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(http500Res.status, 403);
+
+  // 7) Valid signup, login, and forgot-password reset request succeed; replaying the same token fails closed
+  forceMode = "ok";
+  const okReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      ip: "198.51.100.77",
+      body: {
+        username: "Hayden",
+        password: "HumanPassword292!",
+        adminCode: env.CHATDOG_ADMIN_PASSWORD,
+        "cf-turnstile-response": "signup-tok-1"
+      }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(okReg.status, 201);
+  assert.equal(verifyCalls.at(-1).remoteip, "198.51.100.77");
+  const adminCookie = extractCookie(okReg);
+
+  // Replay exact same token -> 403
+  const replayReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      body: { username: "ReplayUser", password: "HumanPassword292!", "cf-turnstile-response": "signup-tok-1" }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(replayReg.status, 403);
+  assert.equal((await replayReg.json()).error.code, "bot_verification_failed");
+
+  // Login with missing token fails; login with valid login token succeeds
+  const loginNoTok = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      body: { username: "Hayden", password: "HumanPassword292!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(loginNoTok.status, 403);
+
+  const loginOk = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      body: {
+        username: "Hayden",
+        password: "HumanPassword292!",
+        adminCode: env.CHATDOG_ADMIN_PASSWORD,
+        "cf-turnstile-response": "login-tok-1"
+      }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(loginOk.status, 200);
+
+  // Forgot-password reset-requests with missing token fails; valid reset_request token succeeds
+  const resetNoTok = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "Hayden", note: "forgot pw" }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(resetNoTok.status, 403);
+
+  const resetOk = await handleFetch(
+    makeReq("/api/auth/reset-requests", {
+      method: "POST",
+      body: { username: "Hayden", note: "forgot pw", "cf-turnstile-response": "reset-tok-1" }
+    }),
+    env,
+    mockSiteverifyFetch
+  );
+  assert.equal(resetOk.status, 200);
+
+  // 8) Admin overview reports keyShield.turnstileActive === true with ZERO secret leakage
+  const ovRes = await handleFetch(makeReq("/api/admin/overview", { cookie: adminCookie }), env);
+  assert.equal(ovRes.status, 200);
+  const ovText = await ovRes.text();
+  assert.equal(ovText.includes(fakeTurnstileSecret), false);
+  const ovJson = JSON.parse(ovText);
+  assert.equal(ovJson.health.keyShield.turnstileActive, true);
+
+  // 9) Frontend bundle includes explicit Turnstile loader, container, and mapped error code
+  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-turnstile-wrap"'));
+  assert.ok(PUBLIC_APP_JS.includes("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"));
+  assert.ok(PUBLIC_APP_JS.includes('"cf-turnstile-response"'));
+  assert.ok(PUBLIC_APP_JS.includes("bot_verification_failed"));
 });
 
 

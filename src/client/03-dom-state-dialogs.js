@@ -69,6 +69,51 @@
     authSubmit?.before(adminCodeRow);
   }
 
+  // Ensure Cloudflare Turnstile widget container exists in auth modal (Login & Create Account)
+  function createTurnstileContainer(prefix) {
+    const wrap = document.createElement("div");
+    wrap.className = "account-turnstile-field";
+    wrap.id = `${prefix}-wrap`;
+    wrap.hidden = true;
+    const head = document.createElement("div");
+    head.className = "account-turnstile-head";
+    const label = document.createElement("span");
+    label.className = "account-turnstile-label";
+    label.id = `${prefix}-label`;
+    const retry = document.createElement("button");
+    retry.className = "account-turnstile-retry";
+    retry.id = `${prefix}-retry`;
+    retry.type = "button";
+    retry.hidden = true;
+    head.append(label, retry);
+    const host = document.createElement("div");
+    host.className = "account-turnstile-host";
+    host.id = `${prefix}-host`;
+    const hint = document.createElement("p");
+    hint.className = "account-turnstile-hint";
+    hint.id = `${prefix}-hint`;
+    hint.setAttribute("role", "status");
+    hint.setAttribute("aria-live", "polite");
+    hint.hidden = true;
+    wrap.append(head, host, hint);
+    return { wrap, label, retry, host, hint };
+  }
+
+  let authTurnstileWrap = q("#account-turnstile-wrap");
+  let authTurnstileLabel = q("#account-turnstile-label");
+  let authTurnstileRetry = q("#account-turnstile-retry");
+  let authTurnstileHost = q("#account-turnstile-host");
+  let authTurnstileHint = q("#account-turnstile-hint");
+  if (!authTurnstileWrap && authSubmit) {
+    const built = createTurnstileContainer("account-turnstile");
+    authTurnstileWrap = built.wrap;
+    authTurnstileLabel = built.label;
+    authTurnstileRetry = built.retry;
+    authTurnstileHost = built.host;
+    authTurnstileHint = built.hint;
+    authSubmit.before(authTurnstileWrap);
+  }
+
   // Ensure forgot password button + help exist
   let forgotBtn = q("#account-forgot-password");
   let forgotHelp = q("#account-forgot-help");
@@ -572,6 +617,7 @@
     }
     syncSettingsDialogState();
     if (typeof syncSciFiBackdrop === "function") syncSciFiBackdrop();
+    if (typeof syncActiveTurnstileWidgets === "function") syncActiveTurnstileWidgets();
   }
 
   function applyBgQualityPreference(nextQuality = bgQualityPreference, { persist = false } = {}) {
@@ -585,6 +631,7 @@
     }
     syncSettingsDialogState();
     if (typeof syncSciFiBackdrop === "function") syncSciFiBackdrop();
+    if (typeof syncActiveTurnstileWidgets === "function") syncActiveTurnstileWidgets();
   }
 
   function setWebSearchEnabled(nextEnabled, { persist = true } = {}) {
@@ -775,6 +822,8 @@
   resetNoteInput.maxLength = 200;
   resetNoteLabel.append(resetNoteCaption, resetNoteInput);
 
+  const resetTurnstileUi = createTurnstileContainer("account-reset-turnstile");
+
   const resetReqActions = document.createElement("div");
   resetReqActions.className = "account-reset-actions";
   const resetReqClose = document.createElement("button");
@@ -782,7 +831,7 @@
   const resetReqSubmit = document.createElement("button");
   resetReqSubmit.type = "submit";
   resetReqActions.append(resetReqClose, resetReqSubmit);
-  resetReqForm.append(resetReqUserLabel, resetNoteLabel, resetReqActions);
+  resetReqForm.append(resetReqUserLabel, resetNoteLabel, resetTurnstileUi.wrap, resetReqActions);
 
   // Tab 2: Redeem admin-issued one-time code
   const resetRedeemForm = document.createElement("form");
@@ -854,7 +903,312 @@
     } else if (!isRedeem && resetRedeemUserInput.value.trim() && !resetReqUserInput.value.trim()) {
       resetReqUserInput.value = resetRedeemUserInput.value.trim();
     }
+    if (isRedeem) {
+      unmountTurnstileSlot("reset");
+    } else if (resetDialog.open) {
+      mountTurnstile("reset", "reset_request");
+    }
   }
+
+  // =========================================================================
+  // 5b-ii. Cloudflare Turnstile Explicit Lifecycle Manager (Auth + Reset)
+  // =========================================================================
+  const TURNSTILE_API_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+  const TURNSTILE_SITEKEY = (
+    document.querySelector('meta[name="chatdog-turnstile-sitekey"]')?.getAttribute("content") || ""
+  ).trim();
+  let turnstileApiPromise = null;
+
+  const turnstileSlots = {
+    auth: {
+      wrap: authTurnstileWrap,
+      label: authTurnstileLabel,
+      retry: authTurnstileRetry,
+      host: authTurnstileHost,
+      hint: authTurnstileHint,
+      widgetId: null,
+      token: "",
+      action: "",
+      theme: "",
+      lang: "",
+      mountSeq: 0
+    },
+    reset: {
+      wrap: resetTurnstileUi.wrap,
+      label: resetTurnstileUi.label,
+      retry: resetTurnstileUi.retry,
+      host: resetTurnstileUi.host,
+      hint: resetTurnstileUi.hint,
+      widgetId: null,
+      token: "",
+      action: "",
+      theme: "",
+      lang: "",
+      mountSeq: 0
+    }
+  };
+
+  function isTurnstileEnabled() {
+    return Boolean(TURNSTILE_SITEKEY);
+  }
+
+  function resolveTurnstileTheme() {
+    if (themePreference === "light") return "light";
+    if (themePreference === "dark") return "dark";
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+
+  function resolveTurnstileLanguage() {
+    if (currentLanguage === "zh-Hant") return "zh-tw";
+    if (currentLanguage === "zh-Hans") return "zh-cn";
+    if (currentLanguage === "ja") return "ja";
+    return "en";
+  }
+
+  function isTurnstileSlotVisible(slotName) {
+    if (slotName === "auth") return !overlay.hidden;
+    if (slotName === "reset") return Boolean(resetDialog.open && !resetReqForm.hidden);
+    return false;
+  }
+
+  function setTurnstileHint(slot, text, { isError = false, showRetry = false } = {}) {
+    if (slot.hint) {
+      slot.hint.textContent = text || "";
+      slot.hint.hidden = !text;
+      slot.hint.classList.toggle("is-error", Boolean(isError && text));
+    }
+    if (slot.retry) {
+      slot.retry.hidden = !showRetry;
+    }
+  }
+
+  function loadTurnstileApi() {
+    if (window.turnstile && typeof window.turnstile.render === "function") {
+      return Promise.resolve(window.turnstile);
+    }
+    if (turnstileApiPromise) return turnstileApiPromise;
+
+    turnstileApiPromise = new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = reason => {
+        if (settled) return;
+        settled = true;
+        clearInterval(pollId);
+        clearTimeout(timeoutId);
+        turnstileApiPromise = null;
+        document.getElementById("chatdog-turnstile-api")?.remove();
+        reject(new Error(reason));
+      };
+      const succeed = () => {
+        if (settled) return;
+        if (!window.turnstile || typeof window.turnstile.render !== "function") return;
+        settled = true;
+        clearInterval(pollId);
+        clearTimeout(timeoutId);
+        resolve(window.turnstile);
+      };
+
+      const existing = document.getElementById("chatdog-turnstile-api");
+      if (!existing) {
+        const script = document.createElement("script");
+        script.id = "chatdog-turnstile-api";
+        script.src = TURNSTILE_API_SRC;
+        script.async = true;
+        script.defer = true;
+        script.addEventListener("load", succeed);
+        script.addEventListener("error", () => fail("turnstile_script_error"));
+        document.head.append(script);
+      } else {
+        existing.addEventListener("load", succeed);
+        existing.addEventListener("error", () => fail("turnstile_script_error"));
+      }
+
+      const pollId = setInterval(succeed, 80);
+      const timeoutId = setTimeout(() => fail("turnstile_script_timeout"), 12_000);
+    });
+
+    return turnstileApiPromise;
+  }
+
+  function unmountTurnstileSlot(slotName) {
+    const slot = turnstileSlots[slotName];
+    if (!slot) return;
+    slot.mountSeq += 1;
+    slot.token = "";
+    slot.action = "";
+    slot.theme = "";
+    slot.lang = "";
+    slot.wrap?.classList.remove("is-attention");
+    if (slot.widgetId !== null) {
+      try {
+        if (window.turnstile && typeof window.turnstile.remove === "function") {
+          window.turnstile.remove(slot.widgetId);
+        }
+      } catch {}
+      slot.widgetId = null;
+    }
+    slot.host?.replaceChildren();
+    setTurnstileHint(slot, "", { isError: false, showRetry: false });
+    if (!isTurnstileEnabled() && slot.wrap) {
+      slot.wrap.hidden = true;
+    }
+  }
+
+  async function mountTurnstile(slotName, action, { force = false } = {}) {
+    const slot = turnstileSlots[slotName];
+    if (!slot || !slot.wrap || !slot.host) return;
+    if (!isTurnstileEnabled()) {
+      slot.wrap.hidden = true;
+      return;
+    }
+
+    slot.wrap.hidden = false;
+    if (slot.label) slot.label.textContent = t("botCheckLabel");
+    if (slot.retry) slot.retry.textContent = t("botCheckRetry");
+
+    const nextTheme = resolveTurnstileTheme();
+    const nextLang = resolveTurnstileLanguage();
+    if (
+      !force &&
+      slot.widgetId !== null &&
+      slot.action === action &&
+      slot.theme === nextTheme &&
+      slot.lang === nextLang
+    ) {
+      return;
+    }
+
+    if (slot.widgetId !== null) {
+      try {
+        if (window.turnstile && typeof window.turnstile.remove === "function") {
+          window.turnstile.remove(slot.widgetId);
+        }
+      } catch {}
+      slot.widgetId = null;
+    }
+
+    const seq = (slot.mountSeq += 1);
+    slot.token = "";
+    slot.action = action;
+    slot.theme = nextTheme;
+    slot.lang = nextLang;
+    slot.wrap.classList.remove("is-attention");
+    slot.host.replaceChildren();
+    setTurnstileHint(slot, t("botCheckLoading"), { isError: false, showRetry: false });
+
+    let api;
+    try {
+      api = await loadTurnstileApi();
+    } catch {
+      if (seq !== slot.mountSeq) return;
+      setTurnstileHint(slot, t("botCheckError"), { isError: true, showRetry: true });
+      return;
+    }
+
+    if (seq !== slot.mountSeq || !isTurnstileSlotVisible(slotName)) return;
+
+    slot.host.replaceChildren();
+    try {
+      slot.widgetId = api.render(slot.host, {
+        sitekey: TURNSTILE_SITEKEY,
+        action,
+        theme: nextTheme,
+        language: nextLang,
+        size: "flexible",
+        appearance: "always",
+        retry: "auto",
+        "refresh-expired": "auto",
+        callback(token) {
+          if (seq !== slot.mountSeq) return;
+          slot.token = typeof token === "string" ? token.trim() : "";
+          slot.wrap.classList.remove("is-attention");
+          setTurnstileHint(slot, "", { isError: false, showRetry: false });
+        },
+        "expired-callback"() {
+          if (seq !== slot.mountSeq) return;
+          slot.token = "";
+          setTurnstileHint(slot, t("botCheckExpired"), { isError: false, showRetry: false });
+          try {
+            if (slot.widgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+              window.turnstile.reset(slot.widgetId);
+            }
+          } catch {}
+        },
+        "timeout-callback"() {
+          if (seq !== slot.mountSeq) return;
+          slot.token = "";
+          setTurnstileHint(slot, t("botCheckExpired"), { isError: true, showRetry: true });
+        },
+        "error-callback"() {
+          if (seq !== slot.mountSeq) return;
+          slot.token = "";
+          setTurnstileHint(slot, t("botCheckError"), { isError: true, showRetry: true });
+        }
+      });
+      setTurnstileHint(slot, "", { isError: false, showRetry: false });
+    } catch {
+      if (seq !== slot.mountSeq) return;
+      slot.widgetId = null;
+      setTurnstileHint(slot, t("botCheckError"), { isError: true, showRetry: true });
+    }
+  }
+
+  function resetTurnstileSlot(slotName) {
+    const slot = turnstileSlots[slotName];
+    if (!slot || !isTurnstileEnabled()) return;
+    slot.token = "";
+    if (slot.widgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+      try {
+        window.turnstile.reset(slot.widgetId);
+        return;
+      } catch {}
+    }
+    if (isTurnstileSlotVisible(slotName)) {
+      const action = slotName === "auth" ? (authMode === "create" ? "signup" : "login") : "reset_request";
+      mountTurnstile(slotName, action, { force: true });
+    }
+  }
+
+  function getTurnstileToken(slotName) {
+    const slot = turnstileSlots[slotName];
+    if (!slot || !isTurnstileEnabled()) return "";
+    if (slot.token) return slot.token;
+    if (slot.widgetId !== null && window.turnstile && typeof window.turnstile.getResponse === "function") {
+      try {
+        const current = window.turnstile.getResponse(slot.widgetId);
+        if (typeof current === "string" && current.trim()) {
+          slot.token = current.trim();
+          return slot.token;
+        }
+      } catch {}
+    }
+    return "";
+  }
+
+  function highlightTurnstileRequired(slotName) {
+    const slot = turnstileSlots[slotName];
+    if (!slot?.wrap) return;
+    slot.wrap.classList.add("is-attention");
+    slot.wrap.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }
+
+  function syncActiveTurnstileWidgets() {
+    for (const [slotName, slot] of Object.entries(turnstileSlots)) {
+      if (slot.label) slot.label.textContent = t("botCheckLabel");
+      if (slot.retry) slot.retry.textContent = t("botCheckRetry");
+      if (isTurnstileEnabled() && isTurnstileSlotVisible(slotName)) {
+        const action = slotName === "auth" ? (authMode === "create" ? "signup" : "login") : "reset_request";
+        mountTurnstile(slotName, action);
+      }
+    }
+  }
+
+  authTurnstileRetry?.addEventListener("click", () => {
+    mountTurnstile("auth", authMode === "create" ? "signup" : "login", { force: true });
+  });
+  resetTurnstileUi.retry.addEventListener("click", () => {
+    mountTurnstile("reset", "reset_request", { force: true });
+  });
 
   // =========================================================================
   // 5c. Delete Conversation Confirmation Dialog

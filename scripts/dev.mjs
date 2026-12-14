@@ -171,6 +171,9 @@ const localAssets = {
 
 function createLocalMockGeminiFetch() {
   return async (url, options) => {
+    if (String(url || "").startsWith("https://challenges.cloudflare.com/")) {
+      return fetch(url, options);
+    }
     const reqBody = JSON.parse(options.body || "{}");
     const lastUserObj = [...(reqBody.contents || [])].reverse().find(m => m.role === "user");
     const userParts = Array.isArray(lastUserObj?.parts) ? lastUserObj.parts : [];
@@ -339,7 +342,16 @@ const env = {
   DB: new LocalD1(dbPath),
   ASSETS: localAssets,
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || devVars.GEMINI_API_KEY || "local-preview-mock-key",
-  CHATDOG_ADMIN_PASSWORD: process.env.CHATDOG_ADMIN_PASSWORD || devVars.CHATDOG_ADMIN_PASSWORD || "chatdog-local-admin"
+  CHATDOG_ADMIN_PASSWORD: process.env.CHATDOG_ADMIN_PASSWORD || devVars.CHATDOG_ADMIN_PASSWORD || "chatdog-local-admin",
+  ...(process.env.TURNSTILE_SITEKEY || devVars.TURNSTILE_SITEKEY
+    ? { TURNSTILE_SITEKEY: process.env.TURNSTILE_SITEKEY || devVars.TURNSTILE_SITEKEY }
+    : {}),
+  ...(process.env.TURNSTILE_SECRET || devVars.TURNSTILE_SECRET
+    ? { TURNSTILE_SECRET: process.env.TURNSTILE_SECRET || devVars.TURNSTILE_SECRET }
+    : {}),
+  ...(process.env.TURNSTILE_HOSTNAMES || devVars.TURNSTILE_HOSTNAMES
+    ? { TURNSTILE_HOSTNAMES: process.env.TURNSTILE_HOSTNAMES || devVars.TURNSTILE_HOSTNAMES }
+    : {})
 };
 const fetchImpl = hasRealGeminiKey ? fetch : createLocalMockGeminiFetch();
 

@@ -888,6 +888,9 @@
     event.stopPropagation();
     if (isResetSubmitting) event.preventDefault();
   });
+  resetDialog.addEventListener("close", () => {
+    unmountTurnstileSlot("reset");
+  });
   deleteCancelBtn.addEventListener("click", () => closeDeleteDialog());
   deleteCloseBtn.addEventListener("click", () => closeDeleteDialog());
   deleteConfirmBtn.addEventListener("click", () => confirmDeleteConversation());
@@ -924,6 +927,7 @@
     }
     setResetTab("request");
     resetDialog.showModal();
+    mountTurnstile("reset", "reset_request");
     resetReqUserInput.focus();
   });
 
@@ -949,6 +953,12 @@
       resetStatus.textContent = t("errInvalidUsername");
       return;
     }
+    const turnstileToken = getTurnstileToken("reset");
+    if (isTurnstileEnabled() && !turnstileToken) {
+      resetStatus.textContent = t("botCheckRequired");
+      highlightTurnstileRequired("reset");
+      return;
+    }
     isResetSubmitting = true;
     resetReqSubmit.disabled = true;
     resetReqClose.disabled = true;
@@ -958,7 +968,11 @@
       await apiRequest("/api/auth/reset-requests", {
         method: "POST",
         suppressSessionRedirect: true,
-        body: JSON.stringify({ username: uname, note: resetNoteInput.value.trim() })
+        body: JSON.stringify({
+          username: uname,
+          note: resetNoteInput.value.trim(),
+          ...(turnstileToken ? { "cf-turnstile-response": turnstileToken } : {})
+        })
       });
       resetNoteInput.value = "";
       resetRedeemUserInput.value = uname;
@@ -971,6 +985,7 @@
       resetReqClose.disabled = false;
       resetTabRedeem.disabled = false;
       resetReqSubmit.textContent = t("resetSubmitReq");
+      resetTurnstileSlot("reset");
     }
   });
 
@@ -1063,6 +1078,13 @@
       }
     }
 
+    const turnstileToken = getTurnstileToken("auth");
+    if (isTurnstileEnabled() && !turnstileToken) {
+      setAuthMessage(t("botCheckRequired"));
+      highlightTurnstileRequired("auth");
+      return;
+    }
+
     isAuthSubmitting = true;
     if (loginTab) loginTab.disabled = true;
     if (createTab) createTab.disabled = true;
@@ -1078,7 +1100,12 @@
       const result = await apiRequest(isCreate ? "/api/auth/register" : "/api/auth/login", {
         method: "POST",
         suppressSessionRedirect: true,
-        body: JSON.stringify({ username, password, adminCode })
+        body: JSON.stringify({
+          username,
+          password,
+          adminCode,
+          ...(turnstileToken ? { "cf-turnstile-response": turnstileToken } : {})
+        })
       });
       authSucceeded = true;
       await migrateLegacyHistoryIfAny(result.user);
@@ -1105,6 +1132,9 @@
         if (confirmInput) confirmInput.value = "";
         if (adminCodeInput) adminCodeInput.value = "";
         resetPasswordInputVisibility();
+        unmountTurnstileSlot("auth");
+      } else {
+        resetTurnstileSlot("auth");
       }
     }
   });

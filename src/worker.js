@@ -91,7 +91,16 @@ function hydrateWorkspaceBootHtml(html, initialUser) {
   return out;
 }
 
-function upgradeHtmlDocument(rawHtml, { baseHref = null, initialUser = null } = {}) {
+function getPublicTurnstileSitekey(env) {
+  const sitekey = typeof env?.TURNSTILE_SITEKEY === "string" ? env.TURNSTILE_SITEKEY.trim() : "";
+  const secret = typeof env?.TURNSTILE_SECRET === "string" ? env.TURNSTILE_SECRET.trim() : "";
+  if (!sitekey || !secret || /[\s\x00-\x1f\x7f"'<>]/.test(sitekey)) {
+    return "";
+  }
+  return sitekey;
+}
+
+function upgradeHtmlDocument(rawHtml, { baseHref = null, initialUser = null, turnstileSitekey = "" } = {}) {
   let html = rawHtml;
   const isV2 = html.includes('data-chatdog-version="2"');
 
@@ -112,6 +121,11 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null, initialUser = null } = 
     }
   } else if (initialUser) {
     html = hydrateWorkspaceBootHtml(html, initialUser);
+  }
+
+  if (turnstileSitekey && !/name=["']chatdog-turnstile-sitekey["']/i.test(html) && /<\/head>/i.test(html)) {
+    const metaTag = `<meta name="chatdog-turnstile-sitekey" content="${escapeHtmlText(turnstileSitekey)}">`;
+    html = html.replace(/<\/head>/i, () => `${metaTag}</head>`);
   }
 
   if (baseHref && !/<base\b/i.test(html)) {
@@ -247,7 +261,11 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
       return new Response(null, { status: resp.status, headers: resp.headers });
     }
     const initialUser = sessionUser ? toPublicUser(sessionUser) : null;
-    const upgraded = upgradeHtmlDocument(await asset.text(), { baseHref, initialUser });
+    const upgraded = upgradeHtmlDocument(await asset.text(), {
+      baseHref,
+      initialUser,
+      turnstileSitekey: getPublicTurnstileSitekey(env)
+    });
     return htmlResponse(upgraded, asset.status);
   }
   const out = withSecurityHeaders(asset, { isHtml: contentType.includes("text/html") });
@@ -331,7 +349,7 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
       pathname.startsWith("/api/conversations/") ||
       pathname.startsWith("/api/admin/")
     ) {
-      return handleApiRequest(request, env, ctx);
+      return handleApiRequest(request, env, ctx, fetchImpl);
     }
 
     // 6. Unknown /api/* path

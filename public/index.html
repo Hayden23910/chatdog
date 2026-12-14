@@ -1766,6 +1766,151 @@ html[data-theme="dark"] .account-cmd-footer { border-top-color: rgba(148, 163, 1
 html[data-theme="dark"] .account-scroll-bottom-btn { background: rgba(12, 16, 32, 0.9); border-color: rgba(129, 140, 248, 0.44); color: #eef2ff; }
 html[data-theme="dark"] .account-cmd-trigger { background: rgba(15, 23, 42, 0.62); border-color: rgba(148, 163, 184, 0.24); color: #cbd5e1; }
 html[data-theme="dark"] .account-cmd-kbd { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); color: #e2e8f0; }
+
+/* =========================================================================
+   ChatDOG v2.9.2 — Cloudflare Turnstile Anti-Bot Verification Container
+   ========================================================================= */
+.account-turnstile-field {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.56);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+.account-turnstile-field[hidden] {
+  display: none !important;
+}
+.account-turnstile-field.is-attention {
+  border-color: rgba(251, 113, 133, 0.72);
+  box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.18);
+}
+.account-turnstile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.account-turnstile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11.5px/1.3 var(--sans);
+  letter-spacing: 0.02em;
+  color: #cbd5e1;
+}
+.account-turnstile-label::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);
+  flex: none;
+}
+.account-turnstile-retry {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(129, 140, 248, 0.36);
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  font: 600 11px/1.2 var(--sans);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.account-turnstile-retry:hover {
+  background: rgba(99, 102, 241, 0.3);
+  border-color: rgba(165, 180, 252, 0.65);
+  color: #ffffff;
+}
+.account-turnstile-retry[hidden] {
+  display: none !important;
+}
+.account-turnstile-host {
+  min-height: 65px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: auto;
+}
+.account-turnstile-host > div,
+.account-turnstile-host iframe {
+  max-width: 100% !important;
+}
+.account-turnstile-hint {
+  margin: 0;
+  font: 500 11.5px/1.45 var(--sans);
+  color: #94a3b8;
+}
+.account-turnstile-hint.is-error {
+  color: #fda4af;
+}
+.account-turnstile-hint[hidden] {
+  display: none !important;
+}
+@media (prefers-color-scheme: light) {
+  .account-turnstile-field {
+    background: #f8faff;
+    border-color: #dbe4f3;
+  }
+  .account-turnstile-label {
+    color: #334155;
+  }
+  .account-turnstile-retry {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #4338ca;
+  }
+  .account-turnstile-retry:hover {
+    background: #e0e7ff;
+    border-color: #818cf8;
+    color: #1e1b4b;
+  }
+  .account-turnstile-hint {
+    color: #64748b;
+  }
+  .account-turnstile-hint.is-error {
+    color: #be123c;
+  }
+}
+html[data-theme="light"] .account-turnstile-field {
+  background: #f8faff;
+  border-color: #dbe4f3;
+}
+html[data-theme="light"] .account-turnstile-label {
+  color: #334155;
+}
+html[data-theme="light"] .account-turnstile-retry {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
+}
+html[data-theme="light"] .account-turnstile-hint {
+  color: #64748b;
+}
+html[data-theme="light"] .account-turnstile-hint.is-error {
+  color: #be123c;
+}
+html[data-theme="dark"] .account-turnstile-field {
+  background: rgba(15, 23, 42, 0.56);
+  border-color: rgba(148, 163, 184, 0.2);
+}
+html[data-theme="dark"] .account-turnstile-label {
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .account-turnstile-retry {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(129, 140, 248, 0.36);
+  color: #c7d2fe;
+}
+html[data-theme="dark"] .account-turnstile-hint {
+  color: #94a3b8;
+}
+html[data-theme="dark"] .account-turnstile-hint.is-error {
+  color: #fda4af;
+}
 /* CHATDOG_V2_UI_CSS_END */
 </style>
 <style id="chatdog-landing-v2">
@@ -2086,7 +2231,7 @@ html[data-theme="dark"] .account-cmd-kbd { background: rgba(255, 255, 255, 0.08)
     <section id="about" class="section about"><div class="about-art"><div class="about-ring"></div><div class="about-ring inner"></div><span class="flower">✿</span><span class="sticker">HI,<br>THINKER!</span><span class="about-note">© 2026<br>MADE OF IDEAS<br>+ A LITTLE JOY</span></div><div class="about-copy"><div class="eyebrow">SMALL TEAM. BIG QUESTIONS.</div><h2 class="about-title">We’re building<br>a friendlier kind<br>of <span class="serif">intelligence.</span></h2><p>ChatDOG is an early-stage idea about what AI could feel like: capable, curious, and genuinely useful in the middle of real life. We’re just getting started.</p><a class="text-link" href="#top">Back to the beginning ↗</a></div></section>
     <section class="cta"><span class="cta-orbit"></span><span class="cta-orbit right"></span><span class="cta-spark">✳</span><div class="eyebrow">THERE’S A LOT TO THINK ABOUT</div><h2>Let’s see where<br>your mind <span class="serif">goes.</span></h2><a class="button light" href="#try">Try the little demo <span>↗</span></a></section>
   </main>
-  <div class="account-overlay" id="account-overlay" hidden><section class="account-card" role="dialog" aria-modal="true" aria-labelledby="account-title"><aside class="account-side"><a href="#top" aria-label="ChatDOG home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span></a><div><h2>Good ideas <br>like <em>company.</em></h2><p>Sign in or create your ChatDOG account. No email needed.</p></div><small id="account-side-badge">ACCOUNT ACCESS · CLOUD SYNC</small></aside><div class="account-panel"><button class="account-close" id="account-close" type="button" aria-label="Close sign in">×</button><div class="account-tag">CHATDOG ACCOUNT</div><h3 id="account-title">Sign in</h3><p class="account-intro" id="account-intro">Sign in to your ChatDOG workspace.</p><div class="account-tabs" role="tablist" aria-label="Choose sign in or account creation"><button class="account-tab" id="account-login-tab" type="button" role="tab" aria-selected="true">Sign in</button><button class="account-tab" id="account-create-tab" type="button" role="tab" aria-selected="false">Create account</button></div><form class="account-form" id="account-form" novalidate><div class="account-field"><label for="admin-username">Username</label><input id="admin-username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="3" maxlength="64" pattern="[A-Za-z0-9_\-]{3,24}" placeholder="3–24 letters, numbers, _ or -" required></div><div class="account-field"><label for="admin-password">Password <span id="admin-pass-hint"></span></label><div class="account-password"><input id="admin-password" type="password" autocomplete="current-password" minlength="8" maxlength="1024" required><button class="account-show" type="button" data-show="admin-password" aria-pressed="false">Show</button></div></div><div class="account-field" id="admin-confirm-row" hidden><label for="admin-confirm">Confirm password</label><div class="account-password"><input id="admin-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="1024"><button class="account-show" type="button" data-show="admin-confirm" aria-pressed="false">Show</button></div></div><div class="account-field" id="chatdog-admin-code-row" hidden><label for="chatdog-admin-code" id="chatdog-admin-code-label">Admin confirmation password</label><input id="chatdog-admin-code" type="password" autocomplete="off" maxlength="1024" placeholder="Required for admin sign in"></div><button class="account-submit" id="account-submit" type="submit">Sign in</button><button class="account-forgot-btn" id="account-forgot-password" type="button" aria-expanded="false">Forgot password?</button><p class="account-forgot-help" id="account-forgot-help" role="status" hidden></p><p class="account-message" id="account-message" role="status" aria-live="polite"></p></form><p class="account-note" id="account-note">ChatDOG syncs your account and conversations securely in Cloudflare.</p></div></section></div>
+  <div class="account-overlay" id="account-overlay" hidden><section class="account-card" role="dialog" aria-modal="true" aria-labelledby="account-title"><aside class="account-side"><a href="#top" aria-label="ChatDOG home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span></a><div><h2>Good ideas <br>like <em>company.</em></h2><p>Sign in or create your ChatDOG account. No email needed.</p></div><small id="account-side-badge">ACCOUNT ACCESS · CLOUD SYNC</small></aside><div class="account-panel"><button class="account-close" id="account-close" type="button" aria-label="Close sign in">×</button><div class="account-tag">CHATDOG ACCOUNT</div><h3 id="account-title">Sign in</h3><p class="account-intro" id="account-intro">Sign in to your ChatDOG workspace.</p><div class="account-tabs" role="tablist" aria-label="Choose sign in or account creation"><button class="account-tab" id="account-login-tab" type="button" role="tab" aria-selected="true">Sign in</button><button class="account-tab" id="account-create-tab" type="button" role="tab" aria-selected="false">Create account</button></div><form class="account-form" id="account-form" novalidate><div class="account-field"><label for="admin-username">Username</label><input id="admin-username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" minlength="3" maxlength="64" pattern="[A-Za-z0-9_\-]{3,24}" placeholder="3–24 letters, numbers, _ or -" required></div><div class="account-field"><label for="admin-password">Password <span id="admin-pass-hint"></span></label><div class="account-password"><input id="admin-password" type="password" autocomplete="current-password" minlength="8" maxlength="1024" required><button class="account-show" type="button" data-show="admin-password" aria-pressed="false">Show</button></div></div><div class="account-field" id="admin-confirm-row" hidden><label for="admin-confirm">Confirm password</label><div class="account-password"><input id="admin-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="1024"><button class="account-show" type="button" data-show="admin-confirm" aria-pressed="false">Show</button></div></div><div class="account-field" id="chatdog-admin-code-row" hidden><label for="chatdog-admin-code" id="chatdog-admin-code-label">Admin confirmation password</label><input id="chatdog-admin-code" type="password" autocomplete="off" maxlength="1024" placeholder="Required for admin sign in"></div><div class="account-turnstile-field" id="account-turnstile-wrap" hidden><div class="account-turnstile-head"><span class="account-turnstile-label" id="account-turnstile-label">Cloudflare Bot Protection</span><button class="account-turnstile-retry" id="account-turnstile-retry" type="button" hidden>Reload check</button></div><div class="account-turnstile-host" id="account-turnstile-host"></div><p class="account-turnstile-hint" id="account-turnstile-hint" role="status" aria-live="polite" hidden></p></div><button class="account-submit" id="account-submit" type="submit">Sign in</button><button class="account-forgot-btn" id="account-forgot-password" type="button" aria-expanded="false">Forgot password?</button><p class="account-forgot-help" id="account-forgot-help" role="status" hidden></p><p class="account-message" id="account-message" role="status" aria-live="polite"></p></form><p class="account-note" id="account-note">ChatDOG syncs your account and conversations securely in Cloudflare.</p></div></section></div>
   <section class="account-workspace" id="account-workspace" lang="zh-Hant" hidden aria-label="ChatDOG 工作區">
     <aside class="account-sidebar" id="account-sidebar">
       <div class="account-side-brand"><button class="account-icon-button" id="account-sidebar-toggle" aria-controls="account-sidebar" type="button" aria-label="收合側欄"><span class="account-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><span class="account-app-name"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>ChatDOG</span></div>
@@ -2131,6 +2276,6 @@ html[data-theme="dark"] .account-cmd-kbd { background: rgba(255, 255, 255, 0.08)
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.9.1" defer></script>
+  <script src="/app.js?v=2.9.2" defer></script>
 </body>
 </html>

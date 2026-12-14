@@ -540,6 +540,7 @@
       if (creating) forgotHelp.hidden = true;
     }
     updateAdminFieldVisibility();
+    syncActiveTurnstileWidgets();
   }
 
   function updateWorkspaceCopy() {
@@ -1794,6 +1795,9 @@
     forgotBtn?.setAttribute("aria-expanded", "false");
     setAuthMessage(notice);
     updateAuthModalCopy();
+    if (!overlay.hidden) {
+      mountTurnstile("auth", authMode === "create" ? "signup" : "login");
+    }
   }
 
   function openAuthOverlay(nextMode = "login", notice = "", { restoreFocus = true } = {}) {
@@ -1814,6 +1818,7 @@
   function closeAuthOverlay() {
     if (isAuthSubmitting) return;
     resetPasswordInputVisibility();
+    unmountTurnstileSlot("auth");
     overlay.hidden = true;
     if (!currentUser) {
       workspace.hidden = true;
