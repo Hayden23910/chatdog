@@ -337,7 +337,7 @@
   .account-workspace:not([data-mode="task"]) .scifi-chat-layer,.account-workspace[data-mode="chat"] .scifi-chat-layer{opacity:1;transform:scale(1)}
   .account-workspace[data-mode="task"] .scifi-task-layer{opacity:1;transform:scale(1)}
   .scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
-  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid{display:none}
+  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid,.account-scifi-bg.has-webgl .scifi-scan-beam{display:none}
   .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.62;will-change:transform}
   .scifi-nebula--a{width:min(68vw,740px);height:min(58vh,520px);top:-14%;left:-8%;background:radial-gradient(circle at 42% 45%,rgba(79,70,229,.52) 0%,rgba(56,189,248,.26) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}
   .scifi-nebula--b{width:min(64vw,700px);height:min(58vh,540px);top:8%;right:-12%;background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.46) 0%,rgba(236,72,153,.2) 45%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}

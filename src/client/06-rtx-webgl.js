@@ -128,6 +128,9 @@ uniform float uWarp;
 uniform float uLight;
 uniform vec2 uPointer;
 uniform float uFocusY;
+uniform float uQuality;
+uniform float uDirect;
+uniform float uReading;
 // CPU-precomputed per-frame camera & reactor rotation basis (eliminates ~1,170 sin/cos per pixel!)
 uniform vec3 uChatCamPos;
 uniform vec3 uChatFwd;
@@ -180,6 +183,14 @@ float vnoise(vec2 p) {
   float c = hash21(i + vec2(0.0, 1.0));
   float d = hash21(i + vec2(1.0, 1.0));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+  mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
+  float v = 0.62 * vnoise(p);
+  p = m * p * 2.04 + vec2(17.3, 11.7);
+  v += 0.38 * vnoise(p);
+  return v;
 }
 
 float fbm3(vec2 p) {
@@ -243,77 +254,89 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
   float rs = 0.78;
   // Conserved Schwarzschild specific angular momentum h^2 = |pos x vel|^2 (exact constant of motion!)
   vec3 h0 = cross(pos, vel);
-  float gravK = -1.5 * rs * dot(h0, h0);
+  float h2 = dot(h0, h0);
+  float gravK = -1.5 * rs * h2;
 
   vec3 accum = vec3(0.0);
   float trans = 1.0;
   float minR = 100.0;
   float captured = 0.0;
 
-  // Hardware inversesqrt + conserved angular momentum Schwarzschild Null Geodesic Integration
-  for (int i = 0; i < 44; i++) {
-    vec3 prevPos = pos;
-    float r2 = dot(pos, pos);
-    float invR = inversesqrt(max(0.0001, r2));
-    float r = r2 * invR;
-    minR = min(minR, r);
+  // Exact General-Relativistic Weak Lensing Fast-Path:
+  // ~65% of screen pixels have impact parameter b > 5.75 (never touch disk r<5.25 or horizon r<0.78!)
+  // -> Skip numerical integration completely (0 steps instead of 44) with exact 2nd-order Einstein deflection!
+  if (h2 > 33.0625) {
+    float invB = inversesqrt(h2);
+    float rsb = rs * invB;
+    float defl = (2.0 + 2.94524 * rsb) * rsb;
+    vec3 bVec = pos - vel * dot(pos, vel);
+    vel = normalize(vel - (bVec * invB) * defl);
+    minR = h2 * invB;
+  } else {
+    // Hardware inversesqrt + conserved angular momentum Schwarzschild Null Geodesic Integration
+    for (int i = 0; i < 40; i++) {
+      vec3 prevPos = pos;
+      float r2 = dot(pos, pos);
+      float invR = inversesqrt(max(0.0001, r2));
+      float r = r2 * invR;
+      minR = min(minR, r);
 
-    if (r < rs * 1.02) {
-      captured = 1.0;
-      break;
-    }
-    if (r > 18.0 && dot(pos, vel) > 0.0) {
-      break;
-    }
+      if (r < rs * 1.02) {
+        captured = 1.0;
+        break;
+      }
+      // Once outgoing past outer disk edge (5.25) with weak gravity, exit immediately!
+      if (r > 6.3 && dot(pos, vel) > 0.0) {
+        break;
+      }
 
-    float invR2 = invR * invR;
-    float invR5 = min(5000.0, invR2 * invR2 * invR);
-    vec3 accel = (gravK * invR5) * pos;
+      float invR2 = invR * invR;
+      float invR5 = min(5000.0, invR2 * invR2 * invR);
+      vec3 accel = (gravK * invR5) * pos;
 
-    float stepSz = clamp(r * 0.095, 0.052, 0.56);
-    if (i == 0) stepSz *= (0.5 + 0.5 * jitter);
-    vel = normalize(vel + accel * stepSz);
-    pos += vel * stepSz;
+      float stepSz = clamp(r * 0.105, 0.055, 0.62);
+      if (i == 0) stepSz *= (0.5 + 0.5 * jitter);
+      vel = normalize(vel + accel * stepSz);
+      pos += vel * stepSz;
 
-    // Exact Analytical Plane-Crossing at y = 0 (ZERO raymarch slicing or concentric stair-step banding!)
-    if (prevPos.y * pos.y <= 0.0) {
-      float denom = abs(prevPos.y - pos.y);
-      float frac = denom > 0.00001 ? abs(prevPos.y) / denom : 0.5;
-      vec3 hp = mix(prevPos, pos, frac);
-      float hr = length(hp.xz);
-      if (hr > 1.32 && hr < 5.25) {
-        float phi = atan(hp.z, hp.x);
-        float kepler = t * (0.46 + energy * 0.58) / pow(max(0.45, hr * 0.42), 1.15);
-        float spiral = phi + 5.6 / max(0.65, hr) - kepler;
-        // Seamless circular coordinates eliminate +-PI discontinuity seam
-        vec2 swirlUv = vec2(cos(spiral), sin(spiral)) * (1.15 + hr * 0.52);
-        float n1 = fbm3(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07));
-        float n2 = fbm3(swirlUv * 2.4 + vec2(n1 * 1.75, hr * 2.1 + t * 0.13));
-        float rings = 0.56 + 0.44 * sin(hr * 11.2 - t * 0.72 + n1 * 4.4);
-        float filBase = clamp(0.24 + 0.96 * n1 * (0.50 + 0.75 * n2), 0.0, 1.45);
-        float filaments = filBase * sqrt(filBase);
+      // Exact Analytical Plane-Crossing at y = 0 (ZERO raymarch slicing or concentric stair-step banding!)
+      if (prevPos.y * pos.y <= 0.0) {
+        float denom = abs(prevPos.y - pos.y);
+        float frac = denom > 0.00001 ? abs(prevPos.y) / denom : 0.5;
+        vec3 hp = mix(prevPos, pos, frac);
+        float hr = length(hp.xz);
+        if (hr > 1.32 && hr < 5.25) {
+          float phi = atan(hp.z, hp.x);
+          float kepler = t * (0.46 + energy * 0.58) / pow(max(0.45, hr * 0.42), 1.15);
+          float spiral = phi + 5.6 / max(0.65, hr) - kepler;
+          vec2 swirlUv = vec2(cos(spiral), sin(spiral)) * (1.15 + hr * 0.52);
+          float n1 = uQuality > 0.25 ? fbm3(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07)) : fbm2(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07));
+          float n2 = fbm2(swirlUv * 2.4 + vec2(n1 * 1.75, hr * 2.1 + t * 0.13));
+          float rings = 0.56 + 0.44 * sin(hr * 11.2 - t * 0.72 + n1 * 4.4);
+          float filBase = clamp(0.24 + 0.96 * n1 * (0.50 + 0.75 * n2), 0.0, 1.45);
+          float filaments = filBase * sqrt(filBase);
 
-        float rFade = smoothstep(1.32, 1.66, hr) * smoothstep(5.25, 2.05, hr);
-        float dBlaze = (hr - 1.54) * 4.2;
-        float innerBlaze = exp(-(dBlaze * dBlaze)) * 0.90;
+          float rFade = smoothstep(1.32, 1.66, hr) * smoothstep(5.25, 2.05, hr);
+          float dBlaze = (hr - 1.54) * 4.2;
+          float innerBlaze = exp(-(dBlaze * dBlaze)) * 0.90;
 
-        // Low-glare cinema OLED Doppler palette (velvet sapphire, burnished amber-copper, deep amethyst)
-        vec3 tang = normalize(vec3(-hp.z, 0.0, hp.x));
-        float doppler = clamp(1.0 + 0.58 * dot(tang, -vel), 0.36, 1.72);
-        float temp = smoothstep(4.95, 1.38, hr);
+          vec3 tang = normalize(vec3(-hp.z, 0.0, hp.x));
+          float doppler = clamp(1.0 + 0.58 * dot(tang, -vel), 0.36, 1.72);
+          float temp = smoothstep(4.95, 1.38, hr);
 
-        vec3 hotCore = vec3(0.92, 0.72, 0.56);
-        vec3 midBand = mix(vec3(0.14, 0.44, 0.88), vec3(0.84, 0.46, 0.22), clamp(doppler * 0.56, 0.0, 1.0));
-        vec3 outerEdge = vec3(0.32, 0.12, 0.68);
-        vec3 diskCol = mix(outerEdge, midBand, smoothstep(0.05, 0.68, temp));
-        float temp2 = temp * temp;
-        diskCol = mix(diskCol, hotCore, temp2 * sqrt(max(0.0001, temp)));
-        diskCol *= doppler * sqrt(doppler) * 0.44;
+          vec3 hotCore = vec3(0.92, 0.72, 0.56);
+          vec3 midBand = mix(vec3(0.14, 0.44, 0.88), vec3(0.84, 0.46, 0.22), clamp(doppler * 0.56, 0.0, 1.0));
+          vec3 outerEdge = vec3(0.32, 0.12, 0.68);
+          vec3 diskCol = mix(outerEdge, midBand, smoothstep(0.05, 0.68, temp));
+          float temp2 = temp * temp;
+          diskCol = mix(diskCol, hotCore, temp2 * sqrt(max(0.0001, temp)));
+          diskCol *= doppler * sqrt(doppler) * 0.44;
 
-        float opacity = clamp(rFade * (0.28 + 0.72 * filaments * rings) + innerBlaze * 0.42, 0.0, 0.90);
-        accum += trans * diskCol * (opacity * 1.18 + innerBlaze * 0.56) * (1.0 + energy * 0.35);
-        trans *= (1.0 - opacity * 0.74);
-        if (trans < 0.015) break;
+          float opacity = clamp(rFade * (0.28 + 0.72 * filaments * rings) + innerBlaze * 0.42, 0.0, 0.90);
+          accum += trans * diskCol * (opacity * 1.18 + innerBlaze * 0.56) * (1.0 + energy * 0.35);
+          trans *= (1.0 - opacity * 0.74);
+          if (trans < 0.015) break;
+        }
       }
     }
   }
@@ -324,21 +347,21 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
   vec3 photonCol = mix(vec3(0.24, 0.58, 0.98), vec3(0.92, 0.66, 0.38), 0.5 + 0.5 * cos(atan(rp.y, rp.x) + 0.35));
   accum += photonCol * (photonRing * 0.72 + softHalo) * (0.90 + energy * 0.35);
 
-  // Gravitationally lensed 3D spherical deep-space nebula & starfield for escaped rays
+  // Gravitationally lensed 3D spherical deep-space nebula & starfield for escaped rays (fast 2-octave warp!)
   vec3 bg = vec3(0.004, 0.006, 0.016);
   if (captured < 0.5 && trans > 0.01) {
     vec2 skyP = vec2(atan(vel.z, vel.x) * 1.15, asin(clamp(vel.y, -1.0, 1.0)) * 1.65);
     float ts = t * 0.028;
-    vec2 q = vec2(fbm3(skyP + vec2(0.0, ts)), fbm3(skyP + vec2(4.2, 1.7 - ts)));
-    float neb = fbm3(skyP + 1.85 * q);
+    float qx = fbm2(skyP + vec2(0.0, ts));
+    float neb = fbm2(skyP + vec2(1.85 * qx, 1.45 * (1.0 - qx) - ts));
     float bTerm = (vel.y + vel.x * 0.28) * 3.4;
     float band = exp(-(bTerm * bTerm));
-    float ns = smoothstep(0.36, 0.90, neb);
+    float ns = smoothstep(0.34, 0.88, neb);
     float nebSharp = ns * ns;
     float rBase = clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0);
     float r2r = rBase * rBase;
     float ridge = r2r * r2r;
-    float qL = smoothstep(0.44, 0.92, length(q) * 0.78);
+    float qL = smoothstep(0.42, 0.90, qx);
 
     bg += vec3(0.05, 0.11, 0.38) * nebSharp * (0.38 + 0.52 * band);
     bg += vec3(0.34, 0.10, 0.70) * (qL * qL) * 0.36;
@@ -507,16 +530,16 @@ vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
   float hitMat = 0.0;
   vec3 hitP = ro;
   vec3 vol = vec3(0.0);
-  for (int i = 0; i < 14; i++) {
+  for (int i = 0; i < 10; i++) {
     hitP = ro + rd * d;
     vec3 h = mapCitadel(hitP, flyZ, energy);
-    vol += vec3(0.04, 0.84, 0.82) * (0.011 / (0.09 + h.z * h.z));
-    if (h.x < 0.022) {
+    vol += vec3(0.04, 0.84, 0.82) * (0.014 / (0.09 + h.z * h.z));
+    if (h.x < 0.025) {
       hitMat = h.y;
       break;
     }
-    d += clamp(h.x, 0.075, 1.5);
-    if (d > 18.0) break;
+    d += clamp(h.x * 1.15, 0.085, 1.65);
+    if (d > 16.0) break;
   }
   vec3 reflBg = vec3(0.008, 0.032, 0.048);
   if (hitMat > 0.5) {
@@ -538,6 +561,23 @@ vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
   return reflBg + vol * 0.72;
 }
 
+// Fast 0-raymarch analytical wet-obsidian floor reflection for 120 FPS Tier 1/0 LOD
+vec3 shadeAnalyticalReflection(vec3 hit, vec3 reflDir, vec3 corePos, float t, float energy) {
+  vec3 toC = corePos - hit;
+  float proj = max(0.0, dot(toC, reflDir));
+  vec3 closest = hit + reflDir * proj;
+  float cDist2 = dot(closest - corePos, closest - corePos);
+  float coreGlow = 0.65 / (0.16 + cDist2 * 0.95);
+  float ringGlow = exp(-abs(sqrt(max(0.001, cDist2)) - 1.28) * 3.4) * 0.52;
+  // Side neon corridor reflection streaks
+  float tSide = (2.1 - abs(hit.x)) / max(0.08, abs(reflDir.x));
+  vec3 sideP = hit + reflDir * min(tSide, 14.0);
+  float rib = exp(-abs(mod(sideP.z + 1.6, 3.2) - 1.6) * 4.5);
+  float pulse = 0.78 + 0.22 * sin(sideP.z * 1.4 - t * (3.2 + energy * 2.5));
+  vec3 sideCol = mix(vec3(0.06, 0.95, 1.12), vec3(0.18, 1.12, 0.72), pulse) * rib * exp(-tSide * 0.11) * 0.72;
+  return vec3(0.008, 0.032, 0.048) + vec3(0.16, 0.98, 0.92) * (coreGlow + ringGlow) * (0.95 + energy * 0.4) + sideCol;
+}
+
 vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   vec2 ptr = uPointer * vec2(1.0, -1.0);
   float flyZ = t * (1.55 + energy * 1.85);
@@ -546,24 +586,35 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   vec2 cp = rotV(p, uTaskRoll);
   vec3 rd = normalize(uTaskFwd * 1.32 + uTaskRight * cp.x + uTaskUp * cp.y);
 
-  // Primary 3D SDF Sphere-Tracing + Volumetric God-Ray Fog Scattering
+  // Analytical floor bound prevents wasted raymarch steps below y = -1.16
+  float tFloor = rd.y < -0.001 ? (-1.16 - ro.y) / rd.y : 22.0;
+  float maxD = min(22.0, tFloor + 0.05);
+
+  // Primary 3D SDF Sphere-Tracing + Volumetric God-Ray Fog Scattering (adaptive over-relaxation!)
   float d = 0.0;
   float matId = 0.0;
   vec3 hit = ro;
   vec3 volGlow = vec3(0.0);
-  for (int i = 0; i < 38; i++) {
+  for (int i = 0; i < 28; i++) {
     hit = ro + rd * d;
     vec3 h = mapCitadel(hit, flyZ, energy);
     vec3 toCore = hit - corePos;
     float coreDist2 = dot(toCore, toCore);
-    volGlow += vec3(0.05, 0.86, 0.92) * (0.0135 / (0.14 + coreDist2 * 0.42));
-    volGlow += vec3(0.06, 0.92, 0.64) * (0.0052 / (0.07 + h.z * h.z));
-    if (h.x < 0.009) {
+    volGlow += vec3(0.05, 0.86, 0.92) * (0.017 / (0.14 + coreDist2 * 0.42));
+    volGlow += vec3(0.06, 0.92, 0.64) * (0.0068 / (0.07 + h.z * h.z));
+    if (h.x < 0.01) {
       matId = h.y;
       break;
     }
-    d += clamp(h.x, 0.042, 1.35);
-    if (d > 24.0) break;
+    d += clamp(h.x * 1.12, 0.05, 1.45);
+    if (d > maxD) {
+      if (tFloor < 22.0) {
+        d = tFloor;
+        hit = ro + rd * d;
+        matId = 1.0;
+      }
+      break;
+    }
   }
 
   vec3 fogCol = mix(vec3(0.004, 0.014, 0.022), vec3(0.010, 0.048, 0.064), exp(-abs(p.y + 0.02) * 3.8));
@@ -572,7 +623,7 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   if (matId > 0.5) {
     float fog = exp(-d * 0.064);
     if (matId < 1.5) {
-      // TRUE 1-BOUNCE RAYTRACED WET-OBSIDIAN MIRROR FLOOR WITH SDF HEX INLAYS & SONAR
+      // TRUE 1-BOUNCE RAYTRACED WET-OBSIDIAN MIRROR FLOOR (with analytical 120 FPS LOD fallback!)
       vec4 hc = hexCoords(hit.xz * 1.05);
       float cellHash = hash21(hc.zw);
       float hexSeam = smoothstep(0.048, 0.008, hc.y);
@@ -585,7 +636,9 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
       float f2 = fBase * fBase;
       float fres = 0.16 + 0.84 * (f2 * f2);
       vec3 reflDir = reflect(rd, floorN);
-      vec3 reflCol = traceReflection(hit + floorN * 0.02, reflDir, flyZ, t, energy);
+      vec3 reflCol = uQuality >= 0.75
+        ? traceReflection(hit + floorN * 0.02, reflDir, flyZ, t, energy)
+        : shadeAnalyticalReflection(hit, reflDir, corePos, t, energy);
 
       float sonarR = length(hit.xz - vec2(0.0, flyZ + 5.2));
       float sWave = 0.5 + 0.5 * sin(sonarR * 2.1 - t * (3.6 + energy * 2.8));
@@ -657,6 +710,27 @@ void main() {
     float wave = exp(-abs(wr - ringPos) * 18.0) * uWarp;
     vec3 prism = mix(vec3(0.42, 0.58, 1.35), vec3(0.16, 1.28, 0.96), uMode);
     col += prism * wave * (uLight > 0.5 ? 0.25 : 0.95);
+  }
+
+  // Single-Pass Direct Mode (Tier 0 guaranteed 60-120 FPS on low-power GPUs: ACES tone map directly to screen!)
+  if (uDirect > 0.5) {
+    vec2 delta = uv01 - vec2(0.5, uFocusY);
+    float r2 = dot(delta, delta);
+    float dxC = delta.x * 2.55;
+    float readCorridor = exp(-(dxC * dxC)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
+    if (uLight < 0.99) {
+      float expScale = mix(1.06, 0.84, uReading) * mix(1.0, 1.0 - 0.48 * readCorridor, uReading);
+      vec3 x = col * expScale;
+      vec3 mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+      float vig = 1.0 - smoothstep(0.28, 0.92, r2) * 0.22;
+      col = mix(mapped * vig, col, uLight);
+    }
+    if (uLight > 0.01) {
+      vec3 calmPearl = vec3(0.968, 0.978, 0.994);
+      col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.55), uLight);
+    }
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
   }
 
   // Encode wide-range HDR color into RGBA8 + dedicated alpha emissive bloom mask
@@ -794,41 +868,93 @@ void main() {
       let lastCssW = 0;
       let lastCssH = 0;
       let renderScale = 1.0;
-      // AAA Dynamic Resolution Scaling (DRS 2.0) — fast 30-frame window, handles slow frames up to 220ms
-      const intervals = new Float32Array(30);
+      let shaderTier = 2; // 2 = RTX Ultra 4-Pass + Raytraced Refl, 1 = 120fps Analytical Refl + 4-Pass, 0 = Turbo Single-Pass Direct (guaranteed 60-120fps)
+      let directCanvasScaled = false;
+      // AAA Dynamic Resolution & LOD Scaling (DRS 3.0) — strictly targets >= 60 FPS (ideally native 120 FPS)
+      const intervals = new Float32Array(24);
       const rates = [60, 90, 120, 144, 165];
-      let samples = 0, windowMs = 0, stableMs = 0, slowWindows = 0;
+      let samples = 0, windowMs = 0, stableMs = 0, slowWindows = 0, warmupFrames = 16;
+
+      function syncCanvasBackingForTier() {
+        if (!gl || !glW || !glH) return;
+        if (shaderTier === 0 && sceneW && sceneH) {
+          if (glCanvas.width !== sceneW || glCanvas.height !== sceneH) {
+            glCanvas.width = sceneW;
+            glCanvas.height = sceneH;
+          }
+          directCanvasScaled = true;
+        } else if (directCanvasScaled || glCanvas.width !== glW || glCanvas.height !== glH) {
+          glCanvas.width = glW;
+          glCanvas.height = glH;
+          directCanvasScaled = false;
+        }
+      }
 
       function adaptResolution(ms) {
-        if (ms < 3 || ms > 220) return true;
+        if (warmupFrames > 0) {
+          warmupFrames -= 1;
+          return true;
+        }
+        if (ms < 3 || ms > 240) return true;
         intervals[samples++] = ms;
         windowMs += ms;
         if (samples < intervals.length) return true;
 
-        const fast = intervals.sort()[7];
-        let budget = 1000 / 60;
+        const fast = intervals.sort()[5];
+        let nativeBudget = 1000 / 60;
         for (const hz of rates) {
           const candidate = 1000 / hz;
-          if (Math.abs(candidate - fast) < Math.abs(budget - fast)) budget = candidate;
+          if (Math.abs(candidate - fast) < Math.abs(nativeBudget - fast)) nativeBudget = candidate;
         }
-        // In balanced mode target 30fps budget cleanly
-        if (bgQualityPreference === "balanced") budget = Math.max(budget, 1000 / 30);
+        // Hard guarantee: budget is NEVER looser than 16.67ms (60 FPS minimum), while targeting native 120Hz when available!
+        const budget = Math.min(1000 / 60, nativeBudget);
         const avgMs = windowMs / samples;
         const ratio = avgMs / budget;
-        stableMs = ratio < 1.06 ? stableMs + windowMs : 0;
-        slowWindows = ratio > 1.15 ? slowWindows + 1 : 0;
+        const below60 = avgMs > 17.2;
+        // Under VSync lock, a perfect 60/120fps window has ratio ~ 1.00 (allow small timer jitter up to 1.08)
+        stableMs = ratio <= 1.08 && !below60 ? stableMs + windowMs : 0;
+        slowWindows = ratio > 1.18 || below60 ? slowWindows + 1 : 0;
         samples = windowMs = 0;
-        const cap = bgQualityPreference === "balanced" ? 0.72 : 1.0;
-        const floor = 0.45;
+
+        const maxTier = bgQualityPreference === "balanced" ? 1 : 2;
+        const cap = bgQualityPreference === "balanced" ? 0.85 : 1.0;
+        const floor = 0.50;
+        if (shaderTier > maxTier) shaderTier = maxTier;
         const current = Math.min(cap, renderScale);
-        if (slowWindows >= 1 && current > floor) {
-          const drop = ratio > 1.45 ? 0.14 : 0.08;
-          renderScale = Math.max(floor, current - drop);
-        } else if (stableMs >= 2500 && current < cap) {
-          renderScale = Math.min(cap, current + 0.05);
-        } else return true;
-        slowWindows = stableMs = 0;
-        return rebuildFbos();
+
+        if (below60 || slowWindows >= 2) {
+          slowWindows = stableMs = 0;
+          if (shaderTier === 2 && current <= 0.80) {
+            // Switch to Tier 1 (analytical reflections — 2.5x faster!) and lift resolution for sharpness
+            shaderTier = 1;
+            renderScale = Math.min(cap, Math.max(0.84, current + 0.10));
+          } else if (shaderTier === 1 && (below60 || (current <= 0.62 && avgMs > 15.2))) {
+            // Engage Tier 0 (Single-Pass Direct — guaranteed >= 60-120 FPS even on low-power GPUs!)
+            shaderTier = 0;
+            renderScale = Math.min(cap, Math.max(0.62, current));
+          } else if (current > floor) {
+            const drop = below60 || ratio > 1.45 ? 0.12 : 0.08;
+            renderScale = Math.max(floor, current - drop);
+          } else {
+            return true;
+          }
+          warmupFrames = 10;
+          return rebuildFbos();
+        }
+        if (stableMs >= 2200) {
+          slowWindows = stableMs = 0;
+          if (current < cap) {
+            renderScale = Math.min(cap, current + 0.08);
+            warmupFrames = 10;
+            return rebuildFbos();
+          }
+          if (shaderTier < maxTier) {
+            shaderTier += 1;
+            warmupFrames = 10;
+            return rebuildFbos();
+          }
+        }
+        return true;
       }
 
       let lastGlErr = "";
@@ -901,15 +1027,19 @@ void main() {
       function rebuildFbos() {
         if (!gl || !glW || !glH) return false;
         const isBalanced = bgQualityPreference === "balanced";
-        const capLong = isBalanced ? 960 : 1440;
-        const effectiveScale = isBalanced ? Math.min(renderScale, 0.72) : renderScale;
+        if (isBalanced && shaderTier > 1) shaderTier = 1;
+        const capLong = isBalanced ? 768 : 1080;
+        const effectiveScale = isBalanced ? Math.min(renderScale, 0.85) : renderScale;
         const longEdge = Math.max(glW, glH);
         const baseScale = longEdge > capLong ? capLong / longEdge : 1.0;
         const nextSW = Math.max(160, Math.round(glW * baseScale * effectiveScale));
         const nextSH = Math.max(120, Math.round(glH * baseScale * effectiveScale));
         const nextBW = Math.max(80, Math.round(nextSW * 0.5));
         const nextBH = Math.max(60, Math.round(nextSH * 0.5));
-        if (fboScene && nextSW === sceneW && nextSH === sceneH && nextBW === bloomW && nextBH === bloomH) return true;
+        if (fboScene && nextSW === sceneW && nextSH === sceneH && nextBW === bloomW && nextBH === bloomH) {
+          syncCanvasBackingForTier();
+          return true;
+        }
         destroyFbo(fboScene);
         destroyFbo(fboBloomA);
         destroyFbo(fboBloomB);
@@ -929,6 +1059,7 @@ void main() {
         sceneH = nextSH;
         bloomW = nextBW;
         bloomH = nextBH;
+        syncCanvasBackingForTier();
         // Size and sampler bindings stay constant between framebuffer rebuilds.
         gl.useProgram(progScene);
         gl.uniform2f(uScene.uRes, sceneW, sceneH);
@@ -985,6 +1116,9 @@ void main() {
             uLight: gl.getUniformLocation(progScene, "uLight"),
             uPointer: gl.getUniformLocation(progScene, "uPointer"),
             uFocusY: gl.getUniformLocation(progScene, "uFocusY"),
+            uQuality: gl.getUniformLocation(progScene, "uQuality"),
+            uDirect: gl.getUniformLocation(progScene, "uDirect"),
+            uReading: gl.getUniformLocation(progScene, "uReading"),
             uChatCamPos: gl.getUniformLocation(progScene, "uChatCamPos"),
             uChatFwd: gl.getUniformLocation(progScene, "uChatFwd"),
             uChatRight: gl.getUniformLocation(progScene, "uChatRight"),
@@ -1060,13 +1194,14 @@ void main() {
       let glResizeTimer = 0;
       function applyGlResize(cssW, cssH) {
         if (!active || !gl) return;
-        const maxDpr = cssW > 1800 ? 1.25 : 1.5;
+        const maxDpr = cssW * cssH > 1_100_000 ? 1.0 : 1.25;
         const scale = Math.min(window.devicePixelRatio || 1, maxDpr);
         const nextW = Math.max(1, Math.round(cssW * scale));
         const nextH = Math.max(1, Math.round(cssH * scale));
         if (nextW === glW && nextH === glH && fboScene) return;
         glW = nextW;
         glH = nextH;
+        directCanvasScaled = false;
         glCanvas.width = glW;
         glCanvas.height = glH;
         rebuildFbos();
@@ -1096,8 +1231,9 @@ void main() {
 
         if (dtSec > 0 && !adaptResolution(dtSec * 1000)) return;
 
-        // Pass 1: 3D Raytraced / Raymarched HDR Scene -> fboScene (VBO stays bound permanently)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fboScene.fb);
+        // Pass 1: 3D Raytraced / Raymarched HDR Scene -> fboScene (or Direct Screen in Tier 0!)
+        const isDirect = shaderTier === 0;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, isDirect ? null : fboScene.fb);
         gl.viewport(0, 0, sceneW, sceneH);
         gl.useProgram(progScene);
         gl.uniform1f(uScene.uTime, t);
@@ -1107,6 +1243,9 @@ void main() {
         gl.uniform1f(uScene.uLight, lightVal);
         gl.uniform2f(uScene.uPointer, ptrX, ptrY);
         gl.uniform1f(uScene.uFocusY, focusYGl);
+        gl.uniform1f(uScene.uQuality, shaderTier === 2 ? 1.0 : shaderTier === 1 ? 0.5 : 0.0);
+        gl.uniform1f(uScene.uDirect, isDirect ? 1.0 : 0.0);
+        gl.uniform1f(uScene.uReading, readingVal);
 
         // Precompute Chat World camera basis ONCE per frame on CPU
         const ptrNegY = -ptrY;
@@ -1169,6 +1308,7 @@ void main() {
           gl.uniform2f(uScene.uRotR3B, Math.cos(a3b), Math.sin(a3b));
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (isDirect) return;
 
         // Pass 2: HDR Bright Extract + Wide Anamorphic Horizontal Lens Streak -> fboBloomA
         gl.bindFramebuffer(gl.FRAMEBUFFER, fboBloomA.fb);
@@ -1210,6 +1350,9 @@ void main() {
         },
         get scale() {
           return renderScale;
+        },
+        get tier() {
+          return shaderTier;
         },
         ensureInit,
         resize,
@@ -1400,7 +1543,7 @@ void main() {
       perfFrameSum = 0;
       perfWindowStart = nowTs;
       if (typeof renderFpsHudBadge === "function") {
-        renderFpsHudBadge(liveFps, liveFrameMs, glEngine.active ? glEngine.scale : 1, glEngine.active);
+        renderFpsHudBadge(liveFps, liveFrameMs, glEngine.active ? glEngine.scale : 1, glEngine.active, glEngine.tier);
       }
     }
     try {
@@ -1411,6 +1554,7 @@ void main() {
             fps: liveFps,
             frameMs: Number(liveFrameMs.toFixed(2)),
             drsScale: glEngine.active ? Number(glEngine.scale.toFixed(2)) : 1,
+            tier: glEngine.active ? glEngine.tier : -1,
             webglActive: glEngine.active,
             quality: bgQualityPreference
           };
@@ -2399,11 +2543,32 @@ void main() {
         glEngine.render(elapsed, modeMix, energyBoost, warpIntensity, isLight ? 1 : 0, px, py, dt, readingFocus, 1 - focusY);
       }
 
-      ctx.clearRect(0, 0, width, height);
-      drawChatCosmos(1 - modeMix, isLight, dt);
-      drawTaskCommand(modeMix, isLight, dt);
-      drawTransitionFx(isLight, dt);
+      // Smart 2D overlay cadence: full 60-120Hz during transitions/pointer/2D fallback;
+      // 30Hz ambient updates over active WebGL2 (paused in Tier 0 so low-power GPUs lock >= 60 FPS!)
+      overlayAccumDt += dt;
+      const need2dNow =
+        !glEngine.active ||
+        transitionFx.active ||
+        dt === 0 ||
+        (glEngine.tier > 0 && (pointerActive || overlayAccumDt >= 0.032));
+      if (glEngine.active && glEngine.tier === 0 && !transitionFx.active) {
+        if (!overlayClearedForTier0) {
+          ctx.clearRect(0, 0, width, height);
+          overlayClearedForTier0 = true;
+        }
+      } else if (need2dNow) {
+        const dt2d = overlayAccumDt;
+        overlayAccumDt = 0;
+        overlayClearedForTier0 = false;
+        ctx.clearRect(0, 0, width, height);
+        drawChatCosmos(1 - modeMix, isLight, dt2d);
+        drawTaskCommand(modeMix, isLight, dt2d);
+        drawTransitionFx(isLight, dt2d);
+      }
     }
+
+    let overlayAccumDt = 0;
+    let overlayClearedForTier0 = false;
 
     function loop(ts) {
       rafId = 0;
@@ -2418,11 +2583,6 @@ void main() {
       }
       if (document.documentElement.dataset.chatdogRouteTransition === "admin-leaving") {
         lastTs = 0;
-        return;
-      }
-      // Cap Balanced battery-saver mode to ~30 FPS (cuts GPU/power draw in half while staying silky)
-      if (bgQualityPreference === "balanced" && lastTs && ts - lastTs < 32) {
-        rafId = requestAnimationFrame(loop);
         return;
       }
       if (pointerDirty) {

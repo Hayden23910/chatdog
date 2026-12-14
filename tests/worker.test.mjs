@@ -4492,7 +4492,11 @@ test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D
     "uRotR1A",
     "uChatCamPos",
     "PYLON_CS",
-    "float gravK = -1.5 * rs * dot(h0, h0);",
+    "float gravK = -1.5 * rs * h2;",
+    "if (h2 > 33.0625)",
+    "shadeAnalyticalReflection",
+    "if (uDirect > 0.5)",
+    "syncCanvasBackingForTier",
     "inversesqrt(",
     "float coreBound = length(rp) - 1.66;",
     "desynchronized: true",
@@ -4503,6 +4507,7 @@ test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D
   ]) {
     assert.ok(PUBLIC_APP_JS.includes(marker), `Expected FPS engine optimization marker: ${marker}`);
   }
+  assert.equal(PUBLIC_APP_JS.includes("ts - lastTs < 32"), false, "Balanced mode must not artificially cap FPS to 30");
 
   // 2) Message bubbles & composer have zero GPU-stalling backdrop-filter and enable off-screen virtualization
   assert.ok(WORKSPACE_CSS.includes("content-visibility: auto;"));

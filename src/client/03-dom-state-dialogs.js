@@ -1430,14 +1430,15 @@
     fpsPillEl.textContent = "-- FPS";
     topRightEl.prepend(fpsPillEl);
   }
-  function renderFpsHudBadge(fps, frameMs, drsScale, webglActive) {
+  function renderFpsHudBadge(fps, frameMs, drsScale, webglActive, tier = 2) {
     if (!fpsPillEl) return;
     fpsPillEl.hidden = !fpsHudEnabled || bgQualityPreference === "minimal";
     if (fpsPillEl.hidden) return;
     const pct = Math.round((drsScale || 1) * 100);
-    fpsPillEl.textContent = webglActive ? `${fps} FPS · DRS ${pct}%` : `${fps} FPS`;
+    const tierTag = tier === 2 ? "RTX" : tier === 1 ? "T1" : "TURBO";
+    fpsPillEl.textContent = webglActive ? `${fps} FPS · ${tierTag} ${pct}%` : `${fps} FPS`;
     fpsPillEl.dataset.tier = fps >= 55 ? "high" : fps >= 35 ? "mid" : "low";
-    fpsPillEl.title = `${fps} FPS (${frameMs.toFixed(1)} ms/frame) · ${webglActive ? `RTX DRS ${pct}%` : "2D"}`;
+    fpsPillEl.title = `${fps} FPS (${frameMs.toFixed(1)} ms/frame) · ${webglActive ? `${tierTag} DRS ${pct}%` : "2D"}`;
   }
 
   const settingsFpsHudGroup = makeSegmentedGroup(
