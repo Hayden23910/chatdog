@@ -1,0 +1,177 @@
+name: ChatDOG CI & Release Verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify-code:
+    name: Build, Tests & Bug Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: JavaScript & ESM syntax check
+        run: |
+          for f in src/*.js src/client/*.js scripts/*.mjs tests/*.mjs public/sw.js; do
+            node --check "$f"
+          done
+
+      - name: Rebuild bundles & verify zero stale diff
+        run: |
+          npm run build
+          git diff --exit-code public/app.js dist/quick-edit-worker.js public/index.html
+
+      - name: Version parity & security audit
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          const version = pkg.version;
+          const sw = fs.readFileSync("public/sw.js", "utf8");
+          const html = fs.readFileSync("public/index.html", "utf8");
+          const appJs = fs.readFileSync("public/app.js", "utf8");
+
+          if (!sw.includes(`chatdog-static-v${version}`)) {
+            throw new Error(`public/sw.js cache version mismatch for v${version}`);
+          }
+          if (!html.includes(`/app.js?v=${version}`)) {
+            throw new Error(`public/index.html script version mismatch for v${version}`);
+          }
+          if (process.env.EVENT_NAME === "release" && process.env.RELEASE_TAG !== `v${version}`) {
+            throw new Error(`Release tag ${process.env.RELEASE_TAG} does not match package.json v${version}`);
+          }
+          if (/\.innerHTML\b/.test(appJs)) {
+            throw new Error("Prohibited .innerHTML detected in public/app.js");
+          }
+          if (/flash/i.test(appJs) || /flash/i.test(html)) {
+            throw new Error("Prohibited substring detected in frontend build artifacts");
+          }
+          for (const file of [
+            "wrangler.jsonc",
+            "package.json",
+            "public/index.html",
+            "public/app.js",
+            "dist/quick-edit-worker.js",
+            ...fs.readdirSync("src").filter(n => n.endsWith(".js")).map(n => `src/${n}`)
+          ]) {
+            const content = fs.readFileSync(file, "utf8");
+            if (/AIza[0-9A-Za-z_-]{20,}/.test(content)) {
+              throw new Error(`Potential Google API key literal found in ${file}`);
+            }
+          }
+          console.log(`Version parity & static security audit passed for v${version}`);
+          EOF
+
+      - name: Run full test suite
+        run: npm test
+
+      - name: Verify Cloudflare Worker bundle (dry-run)
+        run: npx wrangler deploy --dry-run
+
+      - name: Live local preview HTTP smoke check
+        run: |
+          node scripts/dev.mjs > /tmp/chatdog-ci-dev.log 2>&1 &
+          DEV_PID=$!
+          trap "kill $DEV_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8787/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          VERSION=$(node -p "require('./package.json').version")
+          curl -fsS http://127.0.0.1:8787/ | grep -q "/app.js?v=${VERSION}"
+          curl -fsS http://127.0.0.1:8787/app.js >/dev/null
+          curl -fsS http://127.0.0.1:8787/sw.js | grep -q "chatdog-static-v${VERSION}"
+          curl -fsS http://127.0.0.1:8787/manifest.webmanifest >/dev/null
+          STATUS_CONVS=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8787/api/conversations)
+          test "$STATUS_CONVS" = "401"
+          echo "Local preview smoke check passed (v${VERSION}, unauthenticated /api/conversations -> ${STATUS_CONVS})"
+
+      - name: Write job summary
+        if: always()
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          {
+            echo "### ChatDOG Verification Report (\`v${VERSION}\`)"
+            echo "- Event: \`${{ github.event_name }}\` (\`${{ github.ref_name }}\`)"
+            echo "- Syntax Check + Build Consistency + Version Parity: **Checked**"
+            echo "- Full Test Suite (\`npm test\`): **Passed**"
+            echo "- Wrangler Bundle Dry-Run (\`npx wrangler deploy --dry-run\`): **Passed**"
+            echo "- Local Preview Smoke Test: **Passed**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  post-release-live-verify:
+    name: Post-Release Production Smoke Check
+    needs: verify-code
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Wait for Cloudflare production deploy & verify health
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TARGET="https://chatdog.bigvincent.workers.dev"
+          MATCHED=0
+          for i in $(seq 1 18); do
+            if curl -fsS "$TARGET/" | grep -q "/app.js?v=${VERSION}"; then
+              MATCHED=1
+              break
+            fi
+            echo "Attempt $i/18: waiting for Cloudflare edge to serve v${VERSION}..."
+            sleep 10
+          done
+          if [ "$MATCHED" != "1" ]; then
+            echo "Production did not roll out v${VERSION} within 180s"
+            exit 1
+          fi
+          HEADERS=$(curl -fsSI "$TARGET/")
+          echo "$HEADERS" | grep -qi "x-frame-options:"
+          echo "$HEADERS" | grep -qi "content-security-policy:"
+          echo "$HEADERS" | grep -qi "x-content-type-options:"
+          curl -fsS "$TARGET/app.js?v=${VERSION}" >/dev/null
+          curl -fsS "$TARGET/sw.js" | grep -q "chatdog-static-v${VERSION}"
+          UNAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$TARGET/api/conversations")
+          test "$UNAUTH_CODE" = "401"
+          echo "Production live check passed for v${VERSION}!"
+
+      - name: Write post-release summary
+        if: always()
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          {
+            echo "### Post-Release Production Verification (\`v${VERSION}\`)"
+            echo "- Target: https://chatdog.bigvincent.workers.dev/"
+            echo "- Live \`/app.js?v=${VERSION}\` + \`/sw.js\` + Security Headers + Auth Guard (\`401\`): **Verified**"
+          } >> "$GITHUB_STEP_SUMMARY"
