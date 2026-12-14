@@ -1575,3 +1575,25 @@ html[data-theme="dark"] .account-turnstile-hint {
 html[data-theme="dark"] .account-turnstile-hint.is-error {
   color: #fda4af;
 }
+
+/* =========================================================================
+   ChatDOG v2.9.3 — Mobile / iPad Soft-Keyboard & Touch Drawer Polish
+   ========================================================================= */
+.account-thread,
+.account-history {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.account-sidebar,
+.account-sidebar-backdrop {
+  overscroll-behavior: contain;
+}
+@media (max-width: 720px) {
+  .account-workspace {
+    height: 100dvh;
+    min-height: 0;
+  }
+  .account-composer-position {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}

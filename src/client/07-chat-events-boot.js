@@ -533,6 +533,7 @@
         );
 
         if (canFinalizeInPlace) {
+          if (shareBtn) shareBtn.hidden = false;
           if (exportBtn) exportBtn.hidden = false;
           qa(".account-stream-cursor", liveRoot).forEach(el => el.remove());
           while (liveAnchor.nextSibling) {
@@ -687,7 +688,18 @@
           if (activeSend !== sendJob || !currentUser) return;
           const isFirstDelta = !sendJob.streamText;
           sendJob.streamText = partialText;
-          if (isViewingActiveSend()) {
+          if (navigator.onLine === false) {
+        if (!promptInput.value.trim() && text) {
+          promptInput.value = text;
+          resizePrompt();
+        }
+        if (!pendingAttachments.length && turnAttachments.length) {
+          pendingAttachments = turnAttachments.slice();
+          renderPendingAttachments();
+        }
+        notifyOfflinePreserved();
+      }
+      if (isViewingActiveSend()) {
             scheduleStreamPaint(isFirstDelta);
           }
         },
@@ -746,7 +758,18 @@
               renderPendingAttachments();
             }
           }
-          if (isViewingActiveSend()) {
+          if (navigator.onLine === false) {
+        if (!promptInput.value.trim() && text) {
+          promptInput.value = text;
+          resizePrompt();
+        }
+        if (!pendingAttachments.length && turnAttachments.length) {
+          pendingAttachments = turnAttachments.slice();
+          renderPendingAttachments();
+        }
+        notifyOfflinePreserved();
+      }
+      if (isViewingActiveSend()) {
             pendingTurn = null;
             activeSend = null;
             renderThread({ animate: false });
@@ -770,6 +793,17 @@
         errorText
       };
       failedTurns.set(pendingKey, failedEntry);
+      if (navigator.onLine === false) {
+        if (!promptInput.value.trim() && text) {
+          promptInput.value = text;
+          resizePrompt();
+        }
+        if (!pendingAttachments.length && turnAttachments.length) {
+          pendingAttachments = turnAttachments.slice();
+          renderPendingAttachments();
+        }
+        notifyOfflinePreserved();
+      }
       if (isViewingActiveSend()) {
         pendingTurn = failedEntry;
         activeSend = null;
@@ -1319,7 +1353,18 @@
     setWebSearchEnabled(!webSearchEnabled, { persist: true });
   });
 
+  shareBtn?.addEventListener("click", shareActiveConversation);
   exportBtn?.addEventListener("click", exportActiveConversation);
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      if (!workspace.hidden && document.activeElement === promptInput && threadSection && !threadSection.hidden) {
+        requestAnimationFrame(() => {
+          threadSection.scrollTop = threadSection.scrollHeight;
+        });
+      }
+    });
+  }
   cmdTriggerBtn?.addEventListener("click", openCommandPalette);
 
   function openSettingsDialog() {
@@ -1437,11 +1482,33 @@
     }
   });
 
+  function notifyOfflinePreserved() {
+    if (chatStatus) chatStatus.textContent = t("errOffline");
+    const triggerRetry = () => {
+      if (navigator.onLine !== false && promptInput?.value.trim()) {
+        chatForm?.requestSubmit();
+      }
+    };
+    showToast(t("errOffline"), { actionLabel: t("retryBtn"), onAction: triggerRetry, durationMs: 6500 });
+    window.addEventListener(
+      "online",
+      () => {
+        if (chatStatus) chatStatus.textContent = t("onlineRestoredToast");
+        showToast(t("onlineRestoredToast"), { actionLabel: t("retryBtn"), onAction: triggerRetry, durationMs: 6500 });
+      },
+      { once: true }
+    );
+  }
+
   // Composer submit & Safari/CJK IME-safe Enter handling
   chatForm?.addEventListener("submit", event => {
     event.preventDefault();
     if (isSending && activeSend && !activeSend.saving) {
       stopActiveGeneration();
+      return;
+    }
+    if (navigator.onLine === false && promptInput?.value.trim()) {
+      notifyOfflinePreserved();
       return;
     }
     sendChatMessage(promptInput ? promptInput.value : "");

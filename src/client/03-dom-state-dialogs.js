@@ -455,6 +455,7 @@
   const effortButtons = effortBar ? qa(".account-effort-btn", effortBar) : [];
   const voiceBtn = q("#account-voice-btn", workspace);
   const aiVoiceBtn = q("#account-ai-voice-btn", workspace);
+  let shareBtn = q("#account-share-btn", workspace);
   let exportBtn = q("#account-export-btn", workspace);
   let settingsBtn = q("#account-settings-btn", workspace);
   let webSearchBtn = q("#account-websearch-btn", workspace);

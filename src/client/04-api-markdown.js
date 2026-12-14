@@ -349,6 +349,32 @@
     showToast(t("exportedToast"));
   }
 
+  async function shareActiveConversation() {
+    if (!activeConversation || !Array.isArray(activeConversation.messages) || !activeConversation.messages.length) {
+      showToast(t("exportEmpty"));
+      return;
+    }
+    const conv = activeConversation;
+    const title = conv.title || t("historyFallback");
+    const modeLabel = conv.mode === "task" ? t("taskModeName") : t("chatModeName");
+    const lines = [`ChatDOG · ${title} (${modeLabel})`, ""];
+    for (const msg of conv.messages) {
+      const speaker = msg?.role === "user" ? "You" : "ChatDOG";
+      const cleanBody = String(msg?.content || "")
+        .replace(/```[\w-]*\n?/g, "")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .trim();
+      lines.push(`${speaker}:`, cleanBody, "");
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join("\n").trim());
+      showToast(t("copiedShareToast"));
+    } catch {
+      exportActiveConversation();
+    }
+  }
+
   // Zero-dependency safe LaTeX math DOM builder (CSP-safe, zero innerHTML)
   const MATH_SYMBOLS = {
     alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε",

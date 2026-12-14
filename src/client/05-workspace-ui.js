@@ -759,6 +759,10 @@
     cmdInput.placeholder = t("cmdPlaceholder");
     cmdInput.setAttribute("aria-label", t("cmdPlaceholder"));
     cmdFooter.textContent = t("cmdHintNav");
+    if (shareBtn) {
+      shareBtn.setAttribute("aria-label", t("shareConv"));
+      shareBtn.title = t("shareConv");
+    }
     if (exportBtn) {
       exportBtn.setAttribute("aria-label", t("exportConv"));
       exportBtn.title = t("exportConv");
@@ -2249,9 +2253,9 @@
     const showLoading = Boolean(loading || showingActiveSend);
     const hasContent = savedMessages.length > 0 || Boolean(effectivePending) || Boolean(activeConversation);
 
-    if (exportBtn) {
-      exportBtn.hidden = !(activeConversation && savedMessages.length > 0);
-    }
+    const hasSavedMsgs = Boolean(activeConversation && savedMessages.length > 0);
+    if (shareBtn) shareBtn.hidden = !hasSavedMsgs;
+    if (exportBtn) exportBtn.hidden = !hasSavedMsgs;
 
     // P0 FIX: explicitly toggle welcome home vs conversation thread!
     if (homeSection) homeSection.hidden = hasContent;
