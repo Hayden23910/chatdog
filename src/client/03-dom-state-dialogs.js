@@ -617,6 +617,7 @@
       } catch {}
     }
     syncSettingsDialogState();
+    if (fpsPillEl) fpsPillEl.hidden = !fpsHudEnabled || bgQualityPreference === "minimal";
     if (typeof syncSciFiBackdrop === "function") syncSciFiBackdrop();
     if (typeof syncActiveTurnstileWidgets === "function") syncActiveTurnstileWidgets();
   }
@@ -631,6 +632,7 @@
       } catch {}
     }
     syncSettingsDialogState();
+    if (fpsPillEl) fpsPillEl.hidden = !fpsHudEnabled || bgQualityPreference === "minimal";
     if (typeof syncSciFiBackdrop === "function") syncSciFiBackdrop();
     if (typeof syncActiveTurnstileWidgets === "function") syncActiveTurnstileWidgets();
   }
@@ -1414,6 +1416,47 @@
     }
   );
 
+  const FPS_HUD_STORAGE_KEY = "chatdog.fpsHud.v1";
+  let fpsHudEnabled = false;
+  try {
+    fpsHudEnabled = localStorage.getItem(FPS_HUD_STORAGE_KEY) === "1";
+  } catch {}
+  let fpsPillEl = q("#account-fps-pill", workspace);
+  if (topRightEl && !fpsPillEl) {
+    fpsPillEl = document.createElement("span");
+    fpsPillEl.id = "account-fps-pill";
+    fpsPillEl.className = "account-fps-pill";
+    fpsPillEl.hidden = !fpsHudEnabled;
+    fpsPillEl.textContent = "-- FPS";
+    topRightEl.prepend(fpsPillEl);
+  }
+  function renderFpsHudBadge(fps, frameMs, drsScale, webglActive) {
+    if (!fpsPillEl) return;
+    fpsPillEl.hidden = !fpsHudEnabled || bgQualityPreference === "minimal";
+    if (fpsPillEl.hidden) return;
+    const pct = Math.round((drsScale || 1) * 100);
+    fpsPillEl.textContent = webglActive ? `${fps} FPS · DRS ${pct}%` : `${fps} FPS`;
+    fpsPillEl.dataset.tier = fps >= 55 ? "high" : fps >= 35 ? "mid" : "low";
+    fpsPillEl.title = `${fps} FPS (${frameMs.toFixed(1)} ms/frame) · ${webglActive ? `RTX DRS ${pct}%` : "2D"}`;
+  }
+
+  const settingsFpsHudGroup = makeSegmentedGroup(
+    "settings-fpshud-lbl",
+    [
+      ["off", "Off"],
+      ["on", "On"]
+    ],
+    nextVal => {
+      fpsHudEnabled = nextVal === "on";
+      try {
+        localStorage.setItem(FPS_HUD_STORAGE_KEY, fpsHudEnabled ? "1" : "0");
+      } catch {}
+      if (fpsPillEl) fpsPillEl.hidden = !fpsHudEnabled || bgQualityPreference === "minimal";
+      syncSettingsDialogState();
+      pulseSettingsSaved();
+    }
+  );
+
   const settingsCustomGroup = document.createElement("div");
   settingsCustomGroup.className = "account-settings-group";
   const settingsCustomHead = document.createElement("div");
@@ -1450,6 +1493,7 @@
     settingsThemeGroup.group,
     settingsBgGroup.group,
     settingsAutoTtsGroup.group,
+    settingsFpsHudGroup.group,
     settingsCustomGroup,
     settingsFoot
   );
@@ -1482,6 +1526,9 @@
     });
     settingsAutoTtsGroup.buttons.forEach(btn => {
       btn.setAttribute("aria-checked", String(btn.dataset.val === (autoTtsEnabled ? "on" : "off")));
+    });
+    settingsFpsHudGroup.buttons.forEach(btn => {
+      btn.setAttribute("aria-checked", String(btn.dataset.val === (fpsHudEnabled ? "on" : "off")));
     });
   }
 

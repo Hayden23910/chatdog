@@ -128,6 +128,30 @@ uniform float uWarp;
 uniform float uLight;
 uniform vec2 uPointer;
 uniform float uFocusY;
+// CPU-precomputed per-frame camera & reactor rotation basis (eliminates ~1,170 sin/cos per pixel!)
+uniform vec3 uChatCamPos;
+uniform vec3 uChatFwd;
+uniform vec3 uChatRight;
+uniform vec3 uChatUp;
+uniform vec2 uChatTilt;
+uniform vec3 uTaskRo;
+uniform vec3 uTaskFwd;
+uniform vec3 uTaskRight;
+uniform vec3 uTaskUp;
+uniform vec2 uTaskRoll;
+uniform float uCoreY;
+uniform vec2 uRotR1A;
+uniform vec2 uRotR1B;
+uniform vec2 uRotR2A;
+uniform vec2 uRotR2B;
+uniform vec2 uRotR3A;
+uniform vec2 uRotR3B;
+
+const vec2 PYLON_CS = vec2(0.990216, -0.139543);
+
+vec2 rotV(vec2 v, vec2 cs) {
+  return vec2(cs.x * v.x + cs.y * v.y, -cs.y * v.x + cs.x * v.y);
+}
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -158,14 +182,14 @@ float vnoise(vec2 p) {
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-float fbm(vec2 p) {
+float fbm3(vec2 p) {
   float v = 0.0;
-  float amp = 0.5;
+  float amp = 0.54;
   mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 3; i++) {
     v += amp * vnoise(p);
     p = m * p * 2.04 + vec2(17.3, 11.7);
-    amp *= 0.5;
+    amp *= 0.48;
   }
   return v;
 }
@@ -210,32 +234,28 @@ vec3 starField3D(vec3 dir, float t, float energy) {
 // WORLD 0 (CHAT): GARGANTUA — GENERAL-RELATIVISTIC GEODESIC BLACK HOLE
 // =========================================================================
 vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
-  vec2 ptr = uPointer * vec2(1.0, -1.0);
-  vec2 rp = rot2(-0.14 + ptr.x * 0.05) * p;
+  vec2 rp = rotV(p, uChatTilt);
   float jitter = hash21(gl_FragCoord.xy + fract(t * 7.13));
 
-  // IMAX-framed 3D relativistic camera locked squarely onto Gargantua origin (0,0,0) = UI focal center
-  float orbitYaw = ptr.x * 0.30 + sin(t * 0.07) * 0.05;
-  vec3 camPos = vec3(0.0, 1.32 + ptr.y * 0.56 + sin(t * 0.12) * 0.06, -10.25);
-  camPos.xz = rot2(orbitYaw) * camPos.xz;
-  vec3 target = vec3(0.0, 0.0, 0.0);
-  vec3 fwd = normalize(target - camPos);
-  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
-  vec3 up = cross(fwd, right);
-  vec3 vel = normalize(fwd * 1.56 + right * rp.x + up * rp.y);
-  vec3 pos = camPos;
+  vec3 pos = uChatCamPos;
+  vec3 vel = normalize(uChatFwd * 1.56 + uChatRight * rp.x + uChatUp * rp.y);
 
   float rs = 0.78;
+  // Conserved Schwarzschild specific angular momentum h^2 = |pos x vel|^2 (exact constant of motion!)
+  vec3 h0 = cross(pos, vel);
+  float gravK = -1.5 * rs * dot(h0, h0);
+
   vec3 accum = vec3(0.0);
   float trans = 1.0;
   float minR = 100.0;
   float captured = 0.0;
 
-  // Exact Schwarzschild Null Geodesic Integration with Exact Analytical Equatorial Disk Intersection
-  for (int i = 0; i < 64; i++) {
+  // Hardware inversesqrt + conserved angular momentum Schwarzschild Null Geodesic Integration
+  for (int i = 0; i < 44; i++) {
     vec3 prevPos = pos;
     float r2 = dot(pos, pos);
-    float r = sqrt(max(0.0001, r2));
+    float invR = inversesqrt(max(0.0001, r2));
+    float r = r2 * invR;
     minR = min(minR, r);
 
     if (r < rs * 1.02) {
@@ -246,12 +266,11 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
       break;
     }
 
-    vec3 h = cross(pos, vel);
-    float h2 = dot(h, h);
-    float invR5 = 1.0 / max(0.0002, r2 * r2 * r);
-    vec3 accel = -1.5 * rs * h2 * pos * invR5;
+    float invR2 = invR * invR;
+    float invR5 = min(5000.0, invR2 * invR2 * invR);
+    vec3 accel = (gravK * invR5) * pos;
 
-    float stepSz = clamp(r * 0.076, 0.042, 0.42);
+    float stepSz = clamp(r * 0.095, 0.052, 0.56);
     if (i == 0) stepSz *= (0.5 + 0.5 * jitter);
     vel = normalize(vel + accel * stepSz);
     pos += vel * stepSz;
@@ -268,13 +287,15 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
         float spiral = phi + 5.6 / max(0.65, hr) - kepler;
         // Seamless circular coordinates eliminate +-PI discontinuity seam
         vec2 swirlUv = vec2(cos(spiral), sin(spiral)) * (1.15 + hr * 0.52);
-        float n1 = fbm(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07));
-        float n2 = fbm(swirlUv * 2.4 + vec2(n1 * 1.75, hr * 2.1 + t * 0.13));
+        float n1 = fbm3(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07));
+        float n2 = fbm3(swirlUv * 2.4 + vec2(n1 * 1.75, hr * 2.1 + t * 0.13));
         float rings = 0.56 + 0.44 * sin(hr * 11.2 - t * 0.72 + n1 * 4.4);
-        float filaments = pow(clamp(0.24 + 0.96 * n1 * (0.50 + 0.75 * n2), 0.0, 1.45), 1.5);
+        float filBase = clamp(0.24 + 0.96 * n1 * (0.50 + 0.75 * n2), 0.0, 1.45);
+        float filaments = filBase * sqrt(filBase);
 
         float rFade = smoothstep(1.32, 1.66, hr) * smoothstep(5.25, 2.05, hr);
-        float innerBlaze = exp(-pow((hr - 1.54) * 4.2, 2.0)) * 0.90;
+        float dBlaze = (hr - 1.54) * 4.2;
+        float innerBlaze = exp(-(dBlaze * dBlaze)) * 0.90;
 
         // Low-glare cinema OLED Doppler palette (velvet sapphire, burnished amber-copper, deep amethyst)
         vec3 tang = normalize(vec3(-hp.z, 0.0, hp.x));
@@ -285,8 +306,9 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
         vec3 midBand = mix(vec3(0.14, 0.44, 0.88), vec3(0.84, 0.46, 0.22), clamp(doppler * 0.56, 0.0, 1.0));
         vec3 outerEdge = vec3(0.32, 0.12, 0.68);
         vec3 diskCol = mix(outerEdge, midBand, smoothstep(0.05, 0.68, temp));
-        diskCol = mix(diskCol, hotCore, pow(max(0.0, temp), 2.6));
-        diskCol *= pow(doppler, 1.38) * 0.44;
+        float temp2 = temp * temp;
+        diskCol = mix(diskCol, hotCore, temp2 * sqrt(max(0.0001, temp)));
+        diskCol *= doppler * sqrt(doppler) * 0.44;
 
         float opacity = clamp(rFade * (0.28 + 0.72 * filaments * rings) + innerBlaze * 0.42, 0.0, 0.90);
         accum += trans * diskCol * (opacity * 1.18 + innerBlaze * 0.56) * (1.0 + energy * 0.35);
@@ -307,14 +329,19 @@ vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
   if (captured < 0.5 && trans > 0.01) {
     vec2 skyP = vec2(atan(vel.z, vel.x) * 1.15, asin(clamp(vel.y, -1.0, 1.0)) * 1.65);
     float ts = t * 0.028;
-    vec2 q = vec2(fbm(skyP + vec2(0.0, ts)), fbm(skyP + vec2(4.2, 1.7 - ts)));
-    float neb = fbm(skyP + 1.85 * q);
-    float band = exp(-pow((vel.y + vel.x * 0.28) * 3.4, 2.0));
-    float nebSharp = pow(smoothstep(0.36, 0.90, neb), 2.2);
-    float ridge = pow(clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0), 4.8);
+    vec2 q = vec2(fbm3(skyP + vec2(0.0, ts)), fbm3(skyP + vec2(4.2, 1.7 - ts)));
+    float neb = fbm3(skyP + 1.85 * q);
+    float bTerm = (vel.y + vel.x * 0.28) * 3.4;
+    float band = exp(-(bTerm * bTerm));
+    float ns = smoothstep(0.36, 0.90, neb);
+    float nebSharp = ns * ns;
+    float rBase = clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0);
+    float r2r = rBase * rBase;
+    float ridge = r2r * r2r;
+    float qL = smoothstep(0.44, 0.92, length(q) * 0.78);
 
     bg += vec3(0.05, 0.11, 0.38) * nebSharp * (0.38 + 0.52 * band);
-    bg += vec3(0.34, 0.10, 0.70) * pow(smoothstep(0.44, 0.92, length(q) * 0.78), 2.1) * 0.36;
+    bg += vec3(0.34, 0.10, 0.70) * (qL * qL) * 0.36;
     bg += vec3(0.06, 0.54, 0.78) * ridge * band * 0.32;
     bg += starField3D(vel, t, energy) * 0.78;
   }
@@ -350,115 +377,124 @@ float sdOctahedron(vec3 p, float s) {
   return (p.x + p.y + p.z - s) * 0.57735027;
 }
 
-// Returns vec3(minDist, matId, glowProx)
+// Returns vec3(minDist, matId, glowProx) — ZERO trig calls + bounding-sphere early-out!
 // matId: 1.0=MirrorFloor, 2.0=TitaniumMonolith, 3.0=NeonStrip, 4.0=DysonRing, 5.0=QuantumCore
-vec3 mapCitadel(vec3 q, float flyZ, float t, float energy) {
+vec3 mapCitadel(vec3 q, float flyZ, float energy) {
   float dFloor = q.y + 1.16;
   vec3 res = vec3(dFloor, 1.0, 10.0);
 
   // Domain-repeated 3D Brutalist Obsidian-Titanium Monolith Corridor
-  vec3 rep = q;
-  rep.z = mod(q.z + 1.6, 3.2) - 1.6;
-  vec3 sym = vec3(abs(rep.x), rep.y, rep.z);
+  float repZ = mod(q.z + 1.6, 3.2) - 1.6;
+  vec3 sym = vec3(abs(q.x), q.y, repZ);
 
-  // Sculpted side monolith pylons (chamfered)
+  // Sculpted side monolith pylons (precomputed constant rotation)
   vec3 pylonP = sym - vec3(2.68, 0.15, 0.0);
-  pylonP.xy = rot2(-0.14) * pylonP.xy;
+  pylonP.xy = rotV(pylonP.xy, PYLON_CS);
   float dPylon = sdBox(pylonP, vec3(0.56, 2.25, 0.34)) - 0.05;
 
   // Recessed glowing cyan-emerald vertical laser conduits along monolith inner faces
   vec3 stripP = sym - vec3(2.08, 0.08, 0.0);
-  stripP.xy = rot2(-0.14) * stripP.xy;
+  stripP.xy = rotV(stripP.xy, PYLON_CS);
   float dStrip = sdBox(stripP, vec3(0.032, 1.85, 0.055));
 
   // Overhead sculpted titanium gantry arch beams
-  float dGantry = sdBox(vec3(sym.x - 1.32, rep.y - 1.82, rep.z), vec3(1.52, 0.16, 0.24)) - 0.035;
-  float dCeilBeam = sdBox(vec3(sym.x - 0.75, rep.y - 1.64, rep.z), vec3(0.58, 0.024, 0.045));
+  float dGantry = sdBox(vec3(sym.x - 1.32, q.y - 1.82, repZ), vec3(1.52, 0.16, 0.24)) - 0.035;
+  float dCeilBeam = sdBox(vec3(sym.x - 0.75, q.y - 1.64, repZ), vec3(0.58, 0.024, 0.045));
 
   float dArch = min(dPylon, dGantry);
   if (dArch < res.x) res = vec3(dArch, 2.0, res.z);
   float dNeon = min(dStrip, dCeilBeam);
   if (dNeon < res.x) res = vec3(dNeon, 3.0, res.z);
 
-  // Suspended 3D Quantum Dyson Reactor floating down the vanishing corridor
-  vec3 coreCenter = vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4);
-  vec3 rp = q - coreCenter;
-  float rotSpd = 0.55 + energy * 0.85;
+  // Suspended 3D Quantum Dyson Reactor with exact bounding-sphere early-out!
+  vec3 rp = q - vec3(0.0, uCoreY, flyZ + 7.4);
+  float coreBound = length(rp) - 1.66;
+  float glowProx = min(dNeon, max(0.0, coreBound + 1.15));
 
-  // Outer counter-rotating 3D titanium-cyan gyro torus
-  vec3 r1 = rp;
-  r1.xz = rot2(t * 0.42 * rotSpd) * r1.xz;
-  r1.xy = rot2(0.52 + t * 0.28 * rotSpd) * r1.xy;
-  float dRing1 = sdTorus(r1, vec2(1.46, 0.058));
+  if (coreBound < res.x || coreBound < 0.35) {
+    // Outer counter-rotating 3D titanium-cyan gyro torus (CPU-precomputed cos/sin)
+    vec3 r1 = rp;
+    r1.xz = rotV(r1.xz, uRotR1A);
+    r1.xy = rotV(r1.xy, uRotR1B);
+    float dRing1 = sdTorus(r1, vec2(1.46, 0.058));
 
-  // Inner counter-rotating 3D glowing emerald plasma torus
-  vec3 r2 = rp;
-  r2.yz = rot2(-t * 0.68 * rotSpd) * r2.yz;
-  r2.xz = rot2(0.85 - t * 0.36 * rotSpd) * r2.xz;
-  float dRing2 = sdTorus(r2, vec2(1.02, 0.042));
+    // Inner counter-rotating 3D glowing emerald plasma torus
+    vec3 r2 = rp;
+    r2.yz = rotV(r2.yz, uRotR2A);
+    r2.xz = rotV(r2.xz, uRotR2B);
+    float dRing2 = sdTorus(r2, vec2(1.02, 0.042));
 
-  // Faceted 3D Quantum Octahedral Energy Core
-  vec3 r3 = rp;
-  r3.xz = rot2(t * 1.15 * rotSpd) * r3.xz;
-  r3.xy = rot2(t * 0.72 * rotSpd) * r3.xy;
-  float dCore = sdOctahedron(r3, 0.40 + energy * 0.05);
+    // Faceted 3D Quantum Octahedral Energy Core
+    vec3 r3 = rp;
+    r3.xz = rotV(r3.xz, uRotR3A);
+    r3.xy = rotV(r3.xy, uRotR3B);
+    float dCore = sdOctahedron(r3, 0.40 + energy * 0.05);
 
-  if (dRing1 < res.x) res = vec3(dRing1, 4.0, res.z);
-  if (dRing2 < res.x) res = vec3(dRing2, 3.0, res.z);
-  if (dCore < res.x) res = vec3(dCore, 5.0, res.z);
+    if (dRing1 < res.x) res = vec3(dRing1, 4.0, res.z);
+    if (dRing2 < res.x) res = vec3(dRing2, 3.0, res.z);
+    if (dCore < res.x) res = vec3(dCore, 5.0, res.z);
+    glowProx = min(dCore, min(dRing2, dNeon));
+  }
 
-  res.z = min(dCore, min(dRing2, dNeon));
+  res.z = glowProx;
   return res;
 }
 
-vec3 calcCitadelNormal(vec3 p, float flyZ, float t, float energy) {
+vec3 calcCitadelNormal(vec3 p, float flyZ, float energy) {
   const vec2 e = vec2(0.004, -0.004);
   return normalize(
-    e.xyy * mapCitadel(p + e.xyy, flyZ, t, energy).x +
-    e.yyx * mapCitadel(p + e.yyx, flyZ, t, energy).x +
-    e.yxy * mapCitadel(p + e.yxy, flyZ, t, energy).x +
-    e.xxx * mapCitadel(p + e.xxx, flyZ, t, energy).x
+    e.xyy * mapCitadel(p + e.xyy, flyZ, energy).x +
+    e.yyx * mapCitadel(p + e.yyx, flyZ, energy).x +
+    e.yxy * mapCitadel(p + e.yxy, flyZ, energy).x +
+    e.xxx * mapCitadel(p + e.xxx, flyZ, energy).x
   );
 }
 
 vec3 shadeSolidCitadel(vec3 hit, vec3 rd, float matId, float flyZ, float t, float energy) {
-  vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4);
+  vec3 lightPos = vec3(0.0, uCoreY, flyZ + 7.4);
   if (matId > 4.5) {
-    // Low-glare emerald-cyan Quantum Core
     return vec3(0.54, 1.12, 0.94) * (1.05 + energy * 0.42);
   }
   if (matId > 2.5 && matId < 3.5) {
-    // Crisp jewel-like Neon Laser Conduits & Inner Plasma Ring
     float pulse = 0.78 + 0.22 * sin(hit.z * 1.4 - t * (3.2 + energy * 2.5));
     return mix(vec3(0.05, 0.86, 0.96), vec3(0.16, 1.02, 0.66), pulse) * (0.92 + energy * 0.36);
   }
 
-  vec3 n = calcCitadelNormal(hit, flyZ, t, energy);
+  vec3 n = calcCitadelNormal(hit, flyZ, energy);
   vec3 toL = lightPos - hit;
   float lDist = length(toL);
   vec3 lDir = toL / max(0.001, lDist);
   float atten = 1.0 / (1.0 + lDist * lDist * 0.032);
 
   // Fast 2-tap SDF Ambient Occlusion for crisp dark crevice shadows
-  float ao1 = clamp(mapCitadel(hit + n * 0.16, flyZ, t, energy).x / 0.16, 0.0, 1.0);
-  float ao2 = clamp(mapCitadel(hit + n * 0.42, flyZ, t, energy).x / 0.42, 0.0, 1.0);
+  float ao1 = clamp(mapCitadel(hit + n * 0.16, flyZ, energy).x * 6.25, 0.0, 1.0);
+  float ao2 = clamp(mapCitadel(hit + n * 0.42, flyZ, energy).x * 2.38095, 0.0, 1.0);
   float ao = 0.28 + 0.72 * (ao1 * 0.65 + ao2 * 0.35);
 
   float diff = max(dot(n, lDir), 0.0);
   vec3 halfV = normalize(lDir - rd);
-  float spec = pow(max(dot(n, halfV), 0.0), matId > 3.5 ? 64.0 : 32.0);
-  float fres = pow(1.0 - max(dot(n, -rd), 0.0), 4.0);
+  float nh = max(dot(n, halfV), 0.0);
+  float nh2 = nh * nh;
+  float nh4 = nh2 * nh2;
+  float nh8 = nh4 * nh4;
+  float nh16 = nh8 * nh8;
+  float nh32 = nh16 * nh16;
+  float spec = matId > 3.5 ? nh32 * nh32 : nh32;
+  float nf = 1.0 - max(dot(n, -rd), 0.0);
+  float nf2 = nf * nf;
+  float fres = nf2 * nf2;
 
   vec3 baseMetal = matId > 3.5 ? vec3(0.11, 0.22, 0.28) : vec3(0.025, 0.052, 0.072);
   vec3 col = baseMetal * (0.32 + diff * 1.95 * atten) * ao;
   col += vec3(0.24, 1.05, 0.94) * spec * atten * (matId > 3.5 ? 3.2 : 1.65);
   col += vec3(0.10, 0.92, 1.02) * fres * (matId > 3.5 ? 1.65 : 0.68) * ao;
   if (matId > 3.5) {
-    float seg = pow(0.5 + 0.5 * sin(atan(hit.y - lightPos.y, hit.x) * 12.0 + t * 1.8), 8.0);
-    col += vec3(0.75, 0.96, 0.42) * seg * 0.48 * fres;
+    float s0 = 0.5 + 0.5 * sin(atan(hit.y - lightPos.y, hit.x) * 12.0 + t * 1.8);
+    float s2 = s0 * s0;
+    float s4 = s2 * s2;
+    col += vec3(0.75, 0.96, 0.42) * (s4 * s4) * 0.48 * fres;
   }
 
-  // Fine holographic circuit panel grooves along titanium monoliths
   if (matId < 2.5) {
     float rib = exp(-abs(fract(hit.y * 2.2) - 0.5) * 28.0);
     col += vec3(0.04, 0.68, 0.78) * rib * 0.18 * atten;
@@ -471,15 +507,15 @@ vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
   float hitMat = 0.0;
   vec3 hitP = ro;
   vec3 vol = vec3(0.0);
-  for (int i = 0; i < 20; i++) {
+  for (int i = 0; i < 14; i++) {
     hitP = ro + rd * d;
-    vec3 h = mapCitadel(hitP, flyZ, t, energy);
-    vol += vec3(0.04, 0.84, 0.82) * (0.0085 / (0.09 + h.z * h.z));
-    if (h.x < 0.018) {
+    vec3 h = mapCitadel(hitP, flyZ, energy);
+    vol += vec3(0.04, 0.84, 0.82) * (0.011 / (0.09 + h.z * h.z));
+    if (h.x < 0.022) {
       hitMat = h.y;
       break;
     }
-    d += clamp(h.x, 0.06, 1.4);
+    d += clamp(h.x, 0.075, 1.5);
     if (d > 18.0) break;
   }
   vec3 reflBg = vec3(0.008, 0.032, 0.048);
@@ -491,7 +527,7 @@ vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
       float pulse = 0.78 + 0.22 * sin(hitP.z * 1.4 - t * (3.2 + energy * 2.5));
       c = mix(vec3(0.08, 1.25, 1.38), vec3(0.24, 1.42, 0.88), pulse) * (1.05 + energy * 0.45);
     } else {
-      vec3 lightPos = vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4);
+      vec3 lightPos = vec3(0.0, uCoreY, flyZ + 7.4);
       float lDist = length(lightPos - hitP);
       float atten = 1.0 / (1.0 + lDist * lDist * 0.035);
       c = (hitMat > 3.5 ? vec3(0.14, 0.46, 0.52) : vec3(0.05, 0.16, 0.22)) * (0.45 + 1.6 * atten);
@@ -505,30 +541,28 @@ vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
 vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   vec2 ptr = uPointer * vec2(1.0, -1.0);
   float flyZ = t * (1.55 + energy * 1.85);
-  vec3 coreTarget = vec3(0.0, 0.18, flyZ + 7.4);
-  vec3 ro = vec3(ptr.x * 0.42, 0.18 + ptr.y * 0.22 + sin(t * 0.55) * 0.02, flyZ);
-  vec3 fwd = normalize(coreTarget - ro);
-  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
-  vec3 up = cross(fwd, right);
-  vec2 cp = rot2(ptr.x * 0.035) * p;
-  vec3 rd = normalize(fwd * 1.32 + right * cp.x + up * cp.y);
+  vec3 corePos = vec3(0.0, uCoreY, flyZ + 7.4);
+  vec3 ro = uTaskRo;
+  vec2 cp = rotV(p, uTaskRoll);
+  vec3 rd = normalize(uTaskFwd * 1.32 + uTaskRight * cp.x + uTaskUp * cp.y);
 
   // Primary 3D SDF Sphere-Tracing + Volumetric God-Ray Fog Scattering
   float d = 0.0;
   float matId = 0.0;
   vec3 hit = ro;
   vec3 volGlow = vec3(0.0);
-  for (int i = 0; i < 48; i++) {
+  for (int i = 0; i < 38; i++) {
     hit = ro + rd * d;
-    vec3 h = mapCitadel(hit, flyZ, t, energy);
-    float coreDist = length(hit - vec3(0.0, 0.18 + sin(t * 0.9) * 0.02, flyZ + 7.4));
-    volGlow += vec3(0.05, 0.86, 0.92) * (0.011 / (0.14 + coreDist * coreDist * 0.42));
-    volGlow += vec3(0.06, 0.92, 0.64) * (0.0042 / (0.07 + h.z * h.z));
-    if (h.x < 0.008) {
+    vec3 h = mapCitadel(hit, flyZ, energy);
+    vec3 toCore = hit - corePos;
+    float coreDist2 = dot(toCore, toCore);
+    volGlow += vec3(0.05, 0.86, 0.92) * (0.0135 / (0.14 + coreDist2 * 0.42));
+    volGlow += vec3(0.06, 0.92, 0.64) * (0.0052 / (0.07 + h.z * h.z));
+    if (h.x < 0.009) {
       matId = h.y;
       break;
     }
-    d += clamp(h.x, 0.035, 1.25);
+    d += clamp(h.x, 0.042, 1.35);
     if (d > 24.0) break;
   }
 
@@ -543,21 +577,22 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
       float cellHash = hash21(hc.zw);
       float hexSeam = smoothstep(0.048, 0.008, hc.y);
 
-      // Subtle micro-ripple normal perturbation for authentic liquid-obsidian reflections
       float rip1 = sin(hit.x * 5.2 + hit.z * 4.1 - t * 1.4) * 0.012;
       float rip2 = cos(hit.x * 3.8 - hit.z * 5.6 + t * 1.1) * 0.012;
       vec3 floorN = normalize(vec3(rip1 + (cellHash - 0.5) * 0.018, 1.0, rip2));
 
-      // Physically-based Schlick Fresnel + REAL 2nd-Bounce Reflection Raymarch!
-      float fres = 0.16 + 0.84 * pow(1.0 - max(dot(floorN, -rd), 0.0), 3.6);
+      float fBase = 1.0 - max(dot(floorN, -rd), 0.0);
+      float f2 = fBase * fBase;
+      float fres = 0.16 + 0.84 * (f2 * f2);
       vec3 reflDir = reflect(rd, floorN);
       vec3 reflCol = traceReflection(hit + floorN * 0.02, reflDir, flyZ, t, energy);
 
-      // Expanding Quantum Sonar Ring racing down the reflective corridor
       float sonarR = length(hit.xz - vec2(0.0, flyZ + 5.2));
-      float sonar = pow(0.5 + 0.5 * sin(sonarR * 2.1 - t * (3.6 + energy * 2.8)), 10.0);
+      float sWave = 0.5 + 0.5 * sin(sonarR * 2.1 - t * (3.6 + energy * 2.8));
+      float s2 = sWave * sWave;
+      float s4 = s2 * s2;
+      float sonar = s4 * s4 * s2;
 
-      // Crisp perspective cyber grid overlay etched into wet obsidian
       vec2 gMaj = abs(fract(hit.xz * 0.5 - 0.5) - 0.5);
       float aa = clamp(d * 0.0065, 0.006, 0.16);
       float lineG = max(smoothstep(0.024 + aa, 0.004, gMaj.x), smoothstep(0.024 + aa, 0.004, gMaj.y));
@@ -577,10 +612,8 @@ vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
     }
   }
 
-  // Add restrained volumetric god-ray plasma scattering (crisp 3D depth without milky glare)
   col += volGlow * (0.34 + energy * 0.20);
 
-  // Subtle peripheral hexagonal forcefield HUD sheen (framing outer edges, zero center clutter)
   vec4 pHex = hexCoords((p - ptr * 0.05) * 8.2);
   float pEdge = smoothstep(0.042, 0.007, pHex.y);
   float perim = smoothstep(0.36, 0.88, length(p));
@@ -634,11 +667,7 @@ void main() {
 }
 `;
       const BLOOM_H_FRAG = `
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
 precision mediump float;
-#endif
 varying vec2 vUv;
 uniform sampler2D uTex;
 uniform vec2 uTexel;
@@ -657,11 +686,7 @@ void main() {
 }
 `;
       const BLOOM_V_FRAG = `
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
 precision mediump float;
-#endif
 varying vec2 vUv;
 uniform sampler2D uTex;
 uniform vec2 uTexel;
@@ -676,11 +701,7 @@ void main() {
 }
 `;
       const COMPOSITE_FRAG = `
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
 precision mediump float;
-#endif
 varying vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
@@ -712,26 +733,29 @@ vec3 unpackHdr(vec3 c) {
 }
 
 void main() {
-  // Subtle optical corner chromatic aberration (amplified dynamically during mode warp)
   vec2 delta = vUv - vec2(0.5, uFocusY);
   float r2 = dot(delta, delta);
-  float ca = (0.0016 + uWarp * 0.015) * r2;
-  vec2 dir = delta * ca;
-
-  float sr = texture2D(uScene, clamp(vUv + dir, vec2(0.001), vec2(0.999))).r;
-  float sg = texture2D(uScene, vUv).g;
-  float sb = texture2D(uScene, clamp(vUv - dir, vec2(0.001), vec2(0.999))).b;
-  vec3 scene = unpackHdr(vec3(sr, sg, sb));
+  vec3 rawScene;
+  if (uWarp < 0.001 && r2 < 0.08) {
+    rawScene = texture2D(uScene, vUv).rgb;
+  } else {
+    float ca = (0.0016 + uWarp * 0.015) * r2;
+    vec2 dir = delta * ca;
+    float sr = texture2D(uScene, clamp(vUv + dir, vec2(0.001), vec2(0.999))).r;
+    float sg = texture2D(uScene, vUv).g;
+    float sb = texture2D(uScene, clamp(vUv - dir, vec2(0.001), vec2(0.999))).b;
+    rawScene = vec3(sr, sg, sb);
+  }
+  vec3 scene = unpackHdr(rawScene);
 
   vec3 bloom = texture2D(uBloom, vUv).rgb;
   vec3 flare = texture2D(uFlare, vUv).rgb;
 
-  // Combine volumetric bloom + crisp anamorphic horizontal lens streak (softened automatically in active reading mode)
   float bloomGain = mix(0.82, 0.16, uLight) * (1.0 - uReading * 0.44);
   vec3 col = scene + bloom * (0.86 * bloomGain) + flare * (0.28 * bloomGain);
 
-  // Dynamic Reading Focus: smoothly quiets central reading corridor while keeping outer 3D RTX cinema vibrant
-  float readCorridor = exp(-pow(delta.x * 2.55, 2.0)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
+  float dxC = delta.x * 2.55;
+  float readCorridor = exp(-(dxC * dxC)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
   if (uLight < 0.99) {
     float expScale = mix(0.96, 0.80, uReading) * mix(1.0, 1.0 - 0.50 * readCorridor, uReading);
     vec3 mapped = acesTone(col * expScale);
@@ -770,34 +794,38 @@ void main() {
       let lastCssW = 0;
       let lastCssH = 0;
       let renderScale = 1.0;
-      // Observe the browser cadence, including ProMotion and capped tabs.
-      const intervals = new Float32Array(60);
+      // AAA Dynamic Resolution Scaling (DRS 2.0) — fast 30-frame window, handles slow frames up to 220ms
+      const intervals = new Float32Array(30);
       const rates = [60, 90, 120, 144, 165];
       let samples = 0, windowMs = 0, stableMs = 0, slowWindows = 0;
 
       function adaptResolution(ms) {
-        if (ms < 4 || ms > 50) return true;
+        if (ms < 3 || ms > 220) return true;
         intervals[samples++] = ms;
         windowMs += ms;
         if (samples < intervals.length) return true;
 
-        // The fast quartile ignores occasional missed frames and timestamp jitter.
-        const fast = intervals.sort()[15];
+        const fast = intervals.sort()[7];
         let budget = 1000 / 60;
         for (const hz of rates) {
           const candidate = 1000 / hz;
           if (Math.abs(candidate - fast) < Math.abs(budget - fast)) budget = candidate;
         }
-        const ratio = windowMs / samples / budget;
+        // In balanced mode target 30fps budget cleanly
+        if (bgQualityPreference === "balanced") budget = Math.max(budget, 1000 / 30);
+        const avgMs = windowMs / samples;
+        const ratio = avgMs / budget;
         stableMs = ratio < 1.06 ? stableMs + windowMs : 0;
-        slowWindows = ratio > 1.18 ? slowWindows + 1 : 0;
+        slowWindows = ratio > 1.15 ? slowWindows + 1 : 0;
         samples = windowMs = 0;
-        const cap = bgQualityPreference === "balanced" ? 0.72 : 1;
+        const cap = bgQualityPreference === "balanced" ? 0.72 : 1.0;
+        const floor = 0.45;
         const current = Math.min(cap, renderScale);
-        if (slowWindows >= 2 && current > 0.62) {
-          renderScale = Math.max(0.62, current - 0.08);
-        } else if (stableMs >= 4000 && current < cap) {
-          renderScale = Math.min(cap, current + 0.04);
+        if (slowWindows >= 1 && current > floor) {
+          const drop = ratio > 1.45 ? 0.14 : 0.08;
+          renderScale = Math.max(floor, current - drop);
+        } else if (stableMs >= 2500 && current < cap) {
+          renderScale = Math.min(cap, current + 0.05);
         } else return true;
         slowWindows = stableMs = 0;
         return rebuildFbos();
@@ -919,7 +947,15 @@ void main() {
 
       function initContext() {
         try {
-          const opts = { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance", preserveDrawingBuffer: false };
+          const opts = {
+            alpha: false,
+            antialias: false,
+            depth: false,
+            stencil: false,
+            desynchronized: true,
+            powerPreference: "high-performance",
+            preserveDrawingBuffer: false
+          };
           gl = glCanvas.getContext("webgl2", opts) || glCanvas.getContext("webgl", opts) || glCanvas.getContext("experimental-webgl", opts);
           if (!gl) {
             bgRoot.dataset.glDiag = "no-context";
@@ -948,7 +984,24 @@ void main() {
             uWarp: gl.getUniformLocation(progScene, "uWarp"),
             uLight: gl.getUniformLocation(progScene, "uLight"),
             uPointer: gl.getUniformLocation(progScene, "uPointer"),
-            uFocusY: gl.getUniformLocation(progScene, "uFocusY")
+            uFocusY: gl.getUniformLocation(progScene, "uFocusY"),
+            uChatCamPos: gl.getUniformLocation(progScene, "uChatCamPos"),
+            uChatFwd: gl.getUniformLocation(progScene, "uChatFwd"),
+            uChatRight: gl.getUniformLocation(progScene, "uChatRight"),
+            uChatUp: gl.getUniformLocation(progScene, "uChatUp"),
+            uChatTilt: gl.getUniformLocation(progScene, "uChatTilt"),
+            uTaskRo: gl.getUniformLocation(progScene, "uTaskRo"),
+            uTaskFwd: gl.getUniformLocation(progScene, "uTaskFwd"),
+            uTaskRight: gl.getUniformLocation(progScene, "uTaskRight"),
+            uTaskUp: gl.getUniformLocation(progScene, "uTaskUp"),
+            uTaskRoll: gl.getUniformLocation(progScene, "uTaskRoll"),
+            uCoreY: gl.getUniformLocation(progScene, "uCoreY"),
+            uRotR1A: gl.getUniformLocation(progScene, "uRotR1A"),
+            uRotR1B: gl.getUniformLocation(progScene, "uRotR1B"),
+            uRotR2A: gl.getUniformLocation(progScene, "uRotR2A"),
+            uRotR2B: gl.getUniformLocation(progScene, "uRotR2B"),
+            uRotR3A: gl.getUniformLocation(progScene, "uRotR3A"),
+            uRotR3B: gl.getUniformLocation(progScene, "uRotR3B")
           };
           uBloomH = {
             uTex: gl.getUniformLocation(progBloomH, "uTex"),
@@ -1043,11 +1096,7 @@ void main() {
 
         if (dtSec > 0 && !adaptResolution(dtSec * 1000)) return;
 
-        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        gl.enableVertexAttribArray(0);
-        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-
-        // Pass 1: 3D Raytraced / Raymarched HDR Scene -> fboScene
+        // Pass 1: 3D Raytraced / Raymarched HDR Scene -> fboScene (VBO stays bound permanently)
         gl.bindFramebuffer(gl.FRAMEBUFFER, fboScene.fb);
         gl.viewport(0, 0, sceneW, sceneH);
         gl.useProgram(progScene);
@@ -1058,6 +1107,67 @@ void main() {
         gl.uniform1f(uScene.uLight, lightVal);
         gl.uniform2f(uScene.uPointer, ptrX, ptrY);
         gl.uniform1f(uScene.uFocusY, focusYGl);
+
+        // Precompute Chat World camera basis ONCE per frame on CPU
+        const ptrNegY = -ptrY;
+        if (modeVal < 0.999) {
+          const tiltAng = -0.14 + ptrX * 0.05;
+          gl.uniform2f(uScene.uChatTilt, Math.cos(tiltAng), Math.sin(tiltAng));
+          const orbitYaw = ptrX * 0.30 + Math.sin(t * 0.07) * 0.05;
+          const cy = Math.cos(orbitYaw);
+          const sy = Math.sin(orbitYaw);
+          const camX = sy * -10.25;
+          const camY = 1.32 + ptrNegY * 0.56 + Math.sin(t * 0.12) * 0.06;
+          const camZ = cy * -10.25;
+          const invLen = 1 / Math.hypot(camX, camY, camZ);
+          const fwdX = -camX * invLen, fwdY = -camY * invLen, fwdZ = -camZ * invLen;
+          const rInv = 1 / Math.hypot(fwdZ, -fwdX);
+          const rX = fwdZ * rInv, rY = 0, rZ = -fwdX * rInv;
+          const uX = fwdY * rZ - fwdZ * rY;
+          const uY = fwdZ * rX - fwdX * rZ;
+          const uZ = fwdX * rY - fwdY * rX;
+          gl.uniform3f(uScene.uChatCamPos, camX, camY, camZ);
+          gl.uniform3f(uScene.uChatFwd, fwdX, fwdY, fwdZ);
+          gl.uniform3f(uScene.uChatRight, rX, rY, rZ);
+          gl.uniform3f(uScene.uChatUp, uX, uY, uZ);
+        }
+
+        // Precompute Task World camera + ALL 6 Dyson Reactor rotation cos/sin ONCE per frame on CPU
+        if (modeVal > 0.001) {
+          const flyZ = t * (1.55 + energyVal * 1.85);
+          const coreY = 0.18 + Math.sin(t * 0.9) * 0.02;
+          const roX = ptrX * 0.42;
+          const roY = 0.18 + ptrNegY * 0.22 + Math.sin(t * 0.55) * 0.02;
+          const roZ = flyZ;
+          const dx = -roX, dy = 0.18 - roY, dz = 7.4;
+          const invF = 1 / Math.hypot(dx, dy, dz);
+          const fwdX = dx * invF, fwdY = dy * invF, fwdZ = dz * invF;
+          const rInv = 1 / Math.hypot(fwdZ, -fwdX);
+          const rX = fwdZ * rInv, rY = 0, rZ = -fwdX * rInv;
+          const uX = fwdY * rZ - fwdZ * rY;
+          const uY = fwdZ * rX - fwdX * rZ;
+          const uZ = fwdX * rY - fwdY * rX;
+          const rollA = ptrX * 0.035;
+          const rotSpd = 0.55 + energyVal * 0.85;
+          const a1a = t * 0.42 * rotSpd;
+          const a1b = 0.52 + t * 0.28 * rotSpd;
+          const a2a = -t * 0.68 * rotSpd;
+          const a2b = 0.85 - t * 0.36 * rotSpd;
+          const a3a = t * 1.15 * rotSpd;
+          const a3b = t * 0.72 * rotSpd;
+          gl.uniform1f(uScene.uCoreY, coreY);
+          gl.uniform3f(uScene.uTaskRo, roX, roY, roZ);
+          gl.uniform3f(uScene.uTaskFwd, fwdX, fwdY, fwdZ);
+          gl.uniform3f(uScene.uTaskRight, rX, rY, rZ);
+          gl.uniform3f(uScene.uTaskUp, uX, uY, uZ);
+          gl.uniform2f(uScene.uTaskRoll, Math.cos(rollA), Math.sin(rollA));
+          gl.uniform2f(uScene.uRotR1A, Math.cos(a1a), Math.sin(a1a));
+          gl.uniform2f(uScene.uRotR1B, Math.cos(a1b), Math.sin(a1b));
+          gl.uniform2f(uScene.uRotR2A, Math.cos(a2a), Math.sin(a2a));
+          gl.uniform2f(uScene.uRotR2B, Math.cos(a2b), Math.sin(a2b));
+          gl.uniform2f(uScene.uRotR3A, Math.cos(a3a), Math.sin(a3a));
+          gl.uniform2f(uScene.uRotR3B, Math.cos(a3b), Math.sin(a3b));
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
         // Pass 2: HDR Bright Extract + Wide Anamorphic Horizontal Lens Streak -> fboBloomA
@@ -1097,6 +1207,9 @@ void main() {
       return {
         get active() {
           return active;
+        },
+        get scale() {
+          return renderScale;
         },
         ensureInit,
         resize,
@@ -1248,6 +1361,63 @@ void main() {
       return off;
     }
 
+    // Preallocated zero-GC scratch buffers & precomputed trig LUTs for 2D overlay
+    const nodeScreenX = new Float32Array(NODE_COUNT);
+    const nodeScreenY = new Float32Array(NODE_COUNT);
+    const linkBuckets = [[], [], []];
+    const cursorSegments = [];
+    const sparkBuckets = [[], [], [], [], [], [], [], []];
+    const compassCos = new Float32Array(72);
+    const compassSin = new Float32Array(72);
+    for (let i = 0; i < 72; i += 1) {
+      const a = (i / 72) * Math.PI * 2;
+      compassCos[i] = Math.cos(a);
+      compassSin[i] = Math.sin(a);
+    }
+    const hexCos = new Float32Array(6);
+    const hexSin = new Float32Array(6);
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i * Math.PI) / 3 + Math.PI / 6;
+      hexCos[i] = Math.cos(a);
+      hexSin[i] = Math.sin(a);
+    }
+
+    // Live FPS & DRS telemetry state (updated at 2Hz only when HUD enabled; always readable via window.__chatdogPerf)
+    let liveFps = 0;
+    let liveFrameMs = 0;
+    let perfFrames = 0;
+    let perfWindowStart = 0;
+    let perfFrameSum = 0;
+    function updatePerfHud(nowTs, frameDtMs) {
+      perfFrames += 1;
+      perfFrameSum += frameDtMs;
+      if (!perfWindowStart) perfWindowStart = nowTs;
+      const elapsedMs = nowTs - perfWindowStart;
+      if (elapsedMs < 500) return;
+      liveFps = Math.round((perfFrames * 1000) / Math.max(1, elapsedMs));
+      liveFrameMs = perfFrameSum / Math.max(1, perfFrames);
+      perfFrames = 0;
+      perfFrameSum = 0;
+      perfWindowStart = nowTs;
+      if (typeof renderFpsHudBadge === "function") {
+        renderFpsHudBadge(liveFps, liveFrameMs, glEngine.active ? glEngine.scale : 1, glEngine.active);
+      }
+    }
+    try {
+      Object.defineProperty(window, "__chatdogPerf", {
+        configurable: true,
+        get() {
+          return {
+            fps: liveFps,
+            frameMs: Number(liveFrameMs.toFixed(2)),
+            drsScale: glEngine.active ? Number(glEngine.scale.toFixed(2)) : 1,
+            webglActive: glEngine.active,
+            quality: bgQualityPreference
+          };
+        }
+      });
+    } catch {}
+
     function resize({ immediateGl = false } = {}) {
       const rect = mainEl.getBoundingClientRect();
       mainRectLeft = rect.left;
@@ -1256,7 +1426,8 @@ void main() {
       mainRectHeight = Math.max(1, rect.height);
       const nextW = Math.max(1, Math.round(rect.width));
       const nextH = Math.max(1, Math.round(rect.height));
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      // 2D overlay draws soft translucent particles/HUD over WebGL2: 1x DPR cuts 2D clear+composite fill by 56%!
+      const nextDpr = glEngine.active ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
       targetFocusY = measureFocusY(rect);
       if (nextW === width && nextH === height && nextDpr === dpr) {
         if (immediateGl && glEngine.active) glEngine.resize(width, height, { immediate: true });
@@ -1312,13 +1483,14 @@ void main() {
       }
       }
 
-      // 2. Quantum Neural Constellation nodes + glowing filaments
+      // 2. Quantum Neural Constellation nodes + glowing filaments (zero-GC flat typed arrays!)
       const speedScale = 1 + energyBoost * 1.15;
       const linkDist = Math.min(185, Math.max(115, width * 0.145));
       const linkDistSq = linkDist * linkDist;
-      const screenNodes = new Array(nodes.length);
+      const b2Sq = (linkDist * 0.34) * (linkDist * 0.34);
+      const b1Sq = (linkDist * 0.67) * (linkDist * 0.67);
 
-      for (let i = 0; i < nodes.length; i += 1) {
+      for (let i = 0; i < NODE_COUNT; i += 1) {
         const n = nodes[i];
         if (dt > 0) {
           n.x += n.vx * dt * speedScale;
@@ -1328,35 +1500,35 @@ void main() {
           n.x = Math.max(0.02, Math.min(0.98, n.x));
           n.y = Math.max(0.03, Math.min(0.96, n.y));
         }
-        const nx = n.x * width + parX * 0.65;
-        const ny = n.y * height + parY * 0.65;
-        screenNodes[i] = { x: nx, y: ny, n };
+        nodeScreenX[i] = n.x * width + parX * 0.65;
+        nodeScreenY[i] = n.y * height + parY * 0.65;
       }
 
-      // Quantized 3-bucket filament batching (3 strokes instead of ~100 individual stroke() calls per frame)
+      // Quantized 3-bucket filament batching (zero Math.sqrt, zero heap allocation!)
       ctx.lineWidth = 0.85;
-      const linkBuckets = [[], [], []];
-      const cursorSegments = [];
-      const cRad = 165;
-      const cRadSq = cRad * cRad;
-      for (let i = 0; i < screenNodes.length; i += 1) {
-        const a = screenNodes[i];
-        for (let j = i + 1; j < screenNodes.length; j += 1) {
-          const b = screenNodes[j];
-          const dx = a.x - b.x;
-          const dy = a.y - b.y;
+      linkBuckets[0].length = 0;
+      linkBuckets[1].length = 0;
+      linkBuckets[2].length = 0;
+      cursorSegments.length = 0;
+      const cRadSq = 165 * 165;
+      for (let i = 0; i < NODE_COUNT; i += 1) {
+        const ax = nodeScreenX[i];
+        const ay = nodeScreenY[i];
+        for (let j = i + 1; j < NODE_COUNT; j += 1) {
+          const bx = nodeScreenX[j];
+          const by = nodeScreenY[j];
+          const dx = ax - bx;
+          const dy = ay - by;
           const d2 = dx * dx + dy * dy;
           if (d2 > linkDistSq) continue;
-          const ratio = 1 - Math.sqrt(d2) / linkDist;
-          const bucketIdx = ratio > 0.66 ? 2 : ratio > 0.33 ? 1 : 0;
-          linkBuckets[bucketIdx].push(a.x, a.y, b.x, b.y);
+          const bucketIdx = d2 < b2Sq ? 2 : d2 < b1Sq ? 1 : 0;
+          linkBuckets[bucketIdx].push(ax, ay, bx, by);
         }
         if (pointerActive) {
-          const cdx = a.x - cursorScreenX;
-          const cdy = a.y - cursorScreenY;
-          const cd2 = cdx * cdx + cdy * cdy;
-          if (cd2 < cRadSq) {
-            cursorSegments.push(a.x, a.y);
+          const cdx = ax - cursorScreenX;
+          const cdy = ay - cursorScreenY;
+          if (cdx * cdx + cdy * cdy < cRadSq) {
+            cursorSegments.push(ax, ay);
           }
         }
       }
@@ -1384,27 +1556,33 @@ void main() {
         ctx.stroke();
       }
 
-      // Traveling photon pulses along active nearby links (sprite-blitted, zero per-frame gradient allocation)
+      // Traveling photon pulses along active nearby links (sprite-blitted, zero gradient or Math.hypot)
       const pulseSprite = isLight
         ? getGlowSprite("pulse-l", "rgba(14,165,233,0.9)", "rgba(99,102,241,0.38)", "rgba(56,189,248,0)")
         : getGlowSprite("pulse-d", "rgba(186,230,253,0.95)", "rgba(129,140,248,0.45)", "rgba(56,189,248,0)");
+      const maxPulseD2 = (linkDist * 1.45) * (linkDist * 1.45);
+      const glowR = 5.5 + energyBoost * 2.5;
+      const glowD = glowR * 2;
       for (let i = 0; i < pulses.length; i += 1) {
         const p = pulses[i];
         if (dt > 0) p.t += p.speed * dt * speedScale;
-        let na = screenNodes[p.a];
-        let nb = screenNodes[p.b];
-        const dx = nb.x - na.x;
-        const dy = nb.y - na.y;
-        const dist = Math.hypot(dx, dy);
-        if (p.t >= 1 || dist > linkDist * 1.45 || dist < 12) {
-          p.a = Math.floor(rand() * nodes.length);
-          let bestIdx = (p.a + 1) % nodes.length;
-          let bestDist = Infinity;
-          for (let k = 0; k < nodes.length; k += 1) {
+        const ax = nodeScreenX[p.a], ay = nodeScreenY[p.a];
+        const bx = nodeScreenX[p.b], by = nodeScreenY[p.b];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const d2 = dx * dx + dy * dy;
+        if (p.t >= 1 || d2 > maxPulseD2 || d2 < 144) {
+          p.a = Math.floor(rand() * NODE_COUNT);
+          const pax = nodeScreenX[p.a], pay = nodeScreenY[p.a];
+          let bestIdx = (p.a + 1) % NODE_COUNT;
+          let bestD2 = Infinity;
+          for (let k = 0; k < NODE_COUNT; k += 1) {
             if (k === p.a) continue;
-            const d = Math.hypot(screenNodes[k].x - screenNodes[p.a].x, screenNodes[k].y - screenNodes[p.a].y);
-            if (d < bestDist && d > 28) {
-              bestDist = d;
+            const ddx = nodeScreenX[k] - pax;
+            const ddy = nodeScreenY[k] - pay;
+            const kd2 = ddx * ddx + ddy * ddy;
+            if (kd2 < bestD2 && kd2 > 784) {
+              bestD2 = kd2;
               bestIdx = k;
             }
           }
@@ -1412,36 +1590,37 @@ void main() {
           p.t = 0;
           continue;
         }
-        const pxPos = na.x + dx * p.t;
-        const pyPos = na.y + dy * p.t;
-        const glowR = 5.5 + energyBoost * 2.5;
-        ctx.drawImage(pulseSprite, pxPos - glowR, pyPos - glowR, glowR * 2, glowR * 2);
+        const pxPos = ax + dx * p.t;
+        const pyPos = ay + dy * p.t;
+        ctx.drawImage(pulseSprite, pxPos - glowR, pyPos - glowR, glowD, glowD);
       }
 
       // Draw crisp jewel-like star-nodes (cached glow sprites + single batched core pass)
-      const nodeSprites = {
-        cyan: isLight
-          ? getGlowSprite("cyan-l", "rgba(2,132,199,0.72)", "rgba(14,165,233,0.2)", "rgba(56,189,248,0)")
-          : getGlowSprite("cyan-d", "rgba(125,211,252,0.85)", "rgba(56,189,248,0.28)", "rgba(56,189,248,0)"),
-        violet: isLight
-          ? getGlowSprite("violet-l", "rgba(124,58,237,0.7)", "rgba(147,51,234,0.18)", "rgba(168,85,247,0)")
-          : getGlowSprite("violet-d", "rgba(216,180,254,0.82)", "rgba(168,85,247,0.26)", "rgba(168,85,247,0)"),
-        indigo: isLight
-          ? getGlowSprite("indigo-l", "rgba(67,56,202,0.72)", "rgba(79,70,229,0.18)", "rgba(99,102,241,0)")
-          : getGlowSprite("indigo-d", "rgba(165,180,252,0.85)", "rgba(99,102,241,0.26)", "rgba(99,102,241,0)")
-      };
-      for (let i = 0; i < screenNodes.length; i += 1) {
-        const { x, y, n } = screenNodes[i];
+      const sprCyan = isLight
+        ? getGlowSprite("cyan-l", "rgba(2,132,199,0.72)", "rgba(14,165,233,0.2)", "rgba(56,189,248,0)")
+        : getGlowSprite("cyan-d", "rgba(125,211,252,0.85)", "rgba(56,189,248,0.28)", "rgba(56,189,248,0)");
+      const sprViolet = isLight
+        ? getGlowSprite("violet-l", "rgba(124,58,237,0.7)", "rgba(147,51,234,0.18)", "rgba(168,85,247,0)")
+        : getGlowSprite("violet-d", "rgba(216,180,254,0.82)", "rgba(168,85,247,0.26)", "rgba(168,85,247,0)");
+      const sprIndigo = isLight
+        ? getGlowSprite("indigo-l", "rgba(67,56,202,0.72)", "rgba(79,70,229,0.18)", "rgba(99,102,241,0)")
+        : getGlowSprite("indigo-d", "rgba(165,180,252,0.85)", "rgba(99,102,241,0.26)", "rgba(99,102,241,0)");
+      const haloScale = 2.8 + energyBoost * 1.1;
+      for (let i = 0; i < NODE_COUNT; i += 1) {
+        const n = nodes[i];
+        const x = nodeScreenX[i];
+        const y = nodeScreenY[i];
         const pulse = 0.78 + 0.22 * Math.sin(elapsed * 1.8 + n.phase);
-        const haloR = n.r * (2.8 + energyBoost * 1.1) * pulse;
-        const sprite = nodeSprites[n.tone] || nodeSprites.indigo;
+        const haloR = n.r * haloScale * pulse;
+        const sprite = n.tone === "cyan" ? sprCyan : n.tone === "violet" ? sprViolet : sprIndigo;
         ctx.drawImage(sprite, x - haloR, y - haloR, haloR * 2, haloR * 2);
       }
       ctx.fillStyle = isLight ? "rgba(30,41,82,0.85)" : "rgba(241,245,255,0.95)";
       ctx.beginPath();
-      for (let i = 0; i < screenNodes.length; i += 1) {
-        const { x, y, n } = screenNodes[i];
-        const coreR = Math.max(0.9, n.r * 0.55);
+      for (let i = 0; i < NODE_COUNT; i += 1) {
+        const x = nodeScreenX[i];
+        const y = nodeScreenY[i];
+        const coreR = Math.max(0.9, nodes[i].r * 0.55);
         ctx.moveTo(x + coreR, y);
         ctx.arc(x, y, coreR, 0, Math.PI * 2);
       }
@@ -1603,20 +1782,21 @@ void main() {
       if (glEngine.active) ctx.globalAlpha = alpha * 0.36;
       ctx.translate(cx, cy);
 
-      // Sweeping lidar wedge
+      // Sweeping lidar wedge (6 smooth bands instead of 14 separate path fills)
       const sweepAngle = elapsed * 0.55 * rotBoost;
       const wedgeSpan = 0.62;
-      const steps = 14;
+      const steps = 6;
+      const wedgeR = coreR * 0.94;
       for (let i = 0; i < steps; i += 1) {
         const f0 = i / steps;
         const f1 = (i + 1) / steps;
         const a0 = sweepAngle - wedgeSpan * (1 - f0);
         const a1 = sweepAngle - wedgeSpan * (1 - f1);
-        const wAlpha = f1 * f1 * (isLight ? 0.075 : 0.11 + energyBoost * 0.06);
+        const wAlpha = f1 * f1 * (isLight ? 0.08 : 0.115 + energyBoost * 0.06);
         ctx.fillStyle = isLight ? `rgba(13,148,136,${wAlpha})` : `rgba(34,211,238,${wAlpha})`;
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.arc(0, 0, coreR * 0.94, a0, a1);
+        ctx.arc(0, 0, wedgeR, a0, a1);
         ctx.closePath();
         ctx.fill();
       }
@@ -1628,43 +1808,49 @@ void main() {
       ctx.lineTo(Math.cos(sweepAngle) * coreR * 0.96, Math.sin(sweepAngle) * coreR * 0.96);
       ctx.stroke();
 
-      // 72 precision compass degree ticks
+      // 72 precision compass degree ticks batched into 2 single stroke() calls using precomputed trig LUT!
       ctx.save();
       ctx.rotate(elapsed * 0.05 * rotBoost);
-      for (let i = 0; i < 72; i += 1) {
-        const ang = (i / 72) * Math.PI * 2;
-        const major = i % 6 === 0;
-        const r0 = coreR * (major ? 0.91 : 0.945);
-        const r1 = coreR * 0.985;
-        ctx.strokeStyle = major
-          ? isLight
-            ? "rgba(8,145,178,0.38)"
-            : "rgba(34,211,238,0.48)"
-          : isLight
-            ? "rgba(13,148,136,0.16)"
-            : "rgba(52,211,153,0.2)";
-        ctx.lineWidth = major ? 1.3 : 0.8;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(ang) * r0, Math.sin(ang) * r0);
-        ctx.lineTo(Math.cos(ang) * r1, Math.sin(ang) * r1);
-        ctx.stroke();
+      const rMaj0 = coreR * 0.91;
+      const rMin0 = coreR * 0.945;
+      const rOut = coreR * 0.985;
+      ctx.strokeStyle = isLight ? "rgba(8,145,178,0.38)" : "rgba(34,211,238,0.48)";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let i = 0; i < 72; i += 6) {
+        const ca = compassCos[i], sa = compassSin[i];
+        ctx.moveTo(ca * rMaj0, sa * rMaj0);
+        ctx.lineTo(ca * rOut, sa * rOut);
       }
+      ctx.stroke();
+      ctx.strokeStyle = isLight ? "rgba(13,148,136,0.16)" : "rgba(52,211,153,0.2)";
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      for (let i = 0; i < 72; i += 1) {
+        if (i % 6 === 0) continue;
+        const ca = compassCos[i], sa = compassSin[i];
+        ctx.moveTo(ca * rMin0, sa * rMin0);
+        ctx.lineTo(ca * rOut, sa * rOut);
+      }
+      ctx.stroke();
       ctx.restore();
 
-      // Segmented glowing tactical arcs
+      // Segmented glowing tactical arcs (batched into 1 stroke!)
       ctx.save();
       ctx.rotate(-elapsed * 0.16 * rotBoost);
       ctx.lineWidth = 1.6;
+      ctx.strokeStyle = isLight ? "rgba(13,148,136,0.3)" : "rgba(52,211,153,0.42)";
+      const arcR = coreR * 0.74;
+      ctx.beginPath();
       for (let k = 0; k < 3; k += 1) {
         const start = (k * Math.PI * 2) / 3;
-        ctx.strokeStyle = isLight ? "rgba(13,148,136,0.3)" : "rgba(52,211,153,0.42)";
-        ctx.beginPath();
-        ctx.arc(0, 0, coreR * 0.74, start, start + 0.78);
-        ctx.stroke();
+        ctx.moveTo(Math.cos(start) * arcR, Math.sin(start) * arcR);
+        ctx.arc(0, 0, arcR, start, start + 0.78);
       }
+      ctx.stroke();
       ctx.restore();
 
-      // Counter-rotating inner holographic hexagon
+      // Counter-rotating inner holographic hexagon (batched dots!)
       ctx.save();
       ctx.rotate(elapsed * 0.11 * rotBoost);
       const hexR = coreR * 0.56;
@@ -1672,160 +1858,184 @@ void main() {
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let v = 0; v < 6; v += 1) {
-        const ang = (v / 6) * Math.PI * 2;
-        const hx = Math.cos(ang) * hexR;
-        const hy = Math.sin(ang) * hexR;
+        const idx = v * 12;
+        const hx = compassCos[idx] * hexR;
+        const hy = compassSin[idx] * hexR;
         if (v === 0) ctx.moveTo(hx, hy);
         else ctx.lineTo(hx, hy);
       }
       ctx.closePath();
       ctx.stroke();
+      ctx.fillStyle = isLight ? "rgba(13,148,136,0.48)" : "rgba(110,231,183,0.72)";
+      ctx.beginPath();
       for (let v = 0; v < 6; v += 1) {
-        const ang = (v / 6) * Math.PI * 2;
-        ctx.fillStyle = isLight ? "rgba(13,148,136,0.48)" : "rgba(110,231,183,0.72)";
-        ctx.beginPath();
-        ctx.arc(Math.cos(ang) * hexR, Math.sin(ang) * hexR, 2.2, 0, Math.PI * 2);
-        ctx.fill();
+        const idx = v * 12;
+        const hx = compassCos[idx] * hexR;
+        const hy = compassSin[idx] * hexR;
+        ctx.moveTo(hx + 2.2, hy);
+        ctx.arc(hx, hy, 2.2, 0, Math.PI * 2);
       }
+      ctx.fill();
       ctx.restore();
 
       ctx.restore();
 
-      // 2. Flank Circuit Bus Data Streams & High-Speed Photon Packets
+      // 2. Flank Circuit Bus Data Streams & Sprite-Blitted Photon Packets (ZERO per-frame gradient or array allocations!)
+      const pktLime = isLight
+        ? getGlowSprite("pkt-lime-l", "rgba(101,163,13,0.9)", "rgba(132,204,22,0.35)", "rgba(163,230,53,0)")
+        : getGlowSprite("pkt-lime-d", "rgba(217,241,108,0.95)", "rgba(163,230,53,0.42)", "rgba(163,230,53,0)");
+      const pktCyan = isLight
+        ? getGlowSprite("pkt-cyan-l", "rgba(8,145,178,0.9)", "rgba(6,182,212,0.35)", "rgba(34,211,238,0)")
+        : getGlowSprite("pkt-cyan-d", "rgba(103,232,249,0.95)", "rgba(34,211,238,0.42)", "rgba(34,211,238,0)");
+      const pktEmer = isLight
+        ? getGlowSprite("pkt-emer-l", "rgba(13,148,136,0.9)", "rgba(20,184,166,0.35)", "rgba(16,185,129,0)")
+        : getGlowSprite("pkt-emer-d", "rgba(110,231,183,0.95)", "rgba(52,211,153,0.42)", "rgba(16,185,129,0)");
+      const cOffX = parX * 0.45;
+      const cOffY = parY * 0.45;
+      const pRad = 6 + energyBoost * 2.5;
+      const pDiam = pRad * 2;
+      const cSpeedMul = 1 + energyBoost * 1.1;
+
+      // Batch all 12 circuit bus lines into ONE stroke() and all 24 terminal nodes into ONE fill()!
+      ctx.strokeStyle = isLight ? "rgba(13,148,136,0.16)" : "rgba(34,211,238,0.18)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < circuits.length; i += 1) {
+        const pts = circuits[i].pts;
+        ctx.moveTo(pts[0].x * width + cOffX, pts[0].y * height + cOffY);
+        for (let k = 1; k < pts.length; k += 1) {
+          ctx.lineTo(pts[k].x * width + cOffX, pts[k].y * height + cOffY);
+        }
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = isLight ? "rgba(13,148,136,0.34)" : "rgba(52,211,153,0.45)";
+      ctx.beginPath();
+      for (let i = 0; i < circuits.length; i += 1) {
+        const pts = circuits[i].pts;
+        const x0 = pts[0].x * width + cOffX, y0 = pts[0].y * height + cOffY;
+        const last = pts[pts.length - 1];
+        const x1 = last.x * width + cOffX, y1 = last.y * height + cOffY;
+        ctx.moveTo(x0 + 2, y0);
+        ctx.arc(x0, y0, 2, 0, Math.PI * 2);
+        ctx.moveTo(x1 + 2.2, y1);
+        ctx.arc(x1, y1, 2.2, 0, Math.PI * 2);
+      }
+      ctx.fill();
+
       for (let i = 0; i < circuits.length; i += 1) {
         const c = circuits[i];
-        if (dt > 0) {
-          c.progress = (c.progress + c.speed * dt * (1 + energyBoost * 1.1)) % 1;
-        }
-        const pts = c.pts.map(pt => ({
-          x: pt.x * width + parX * 0.45,
-          y: pt.y * height + parY * 0.45
-        }));
-        ctx.strokeStyle = isLight ? "rgba(13,148,136,0.16)" : "rgba(34,211,238,0.18)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let k = 1; k < pts.length; k += 1) ctx.lineTo(pts[k].x, pts[k].y);
-        ctx.stroke();
-
-        // Terminal nodes
-        ctx.fillStyle = isLight ? "rgba(13,148,136,0.34)" : "rgba(52,211,153,0.45)";
-        ctx.beginPath();
-        ctx.arc(pts[0].x, pts[0].y, 2, 0, Math.PI * 2);
-        ctx.arc(pts[pts.length - 1].x, pts[pts.length - 1].y, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Compute total path length & packet position
-        let totalLen = 0;
-        const segLens = [];
-        for (let k = 0; k < pts.length - 1; k += 1) {
-          const l = Math.hypot(pts[k + 1].x - pts[k].x, pts[k + 1].y - pts[k].y);
-          segLens.push(l);
-          totalLen += l;
-        }
-        let distLeft = c.progress * totalLen;
-        let pkX = pts[0].x;
-        let pkY = pts[0].y;
-        for (let k = 0; k < segLens.length; k += 1) {
-          if (distLeft <= segLens[k] || k === segLens.length - 1) {
-            const f = segLens[k] > 0 ? Math.min(1, distLeft / segLens[k]) : 0;
-            pkX = pts[k].x + (pts[k + 1].x - pts[k].x) * f;
-            pkY = pts[k].y + (pts[k + 1].y - pts[k].y) * f;
-            break;
-          }
-          distLeft -= segLens[k];
-        }
-        const pRad = 6 + energyBoost * 2.5;
-        const pg = ctx.createRadialGradient(pkX, pkY, 0, pkX, pkY, pRad);
-        if (c.tone === "lime") {
-          pg.addColorStop(0, isLight ? "rgba(101,163,13,0.9)" : "rgba(217,241,108,0.95)");
-          pg.addColorStop(1, "rgba(163,230,53,0)");
-        } else if (c.tone === "cyan") {
-          pg.addColorStop(0, isLight ? "rgba(8,145,178,0.9)" : "rgba(103,232,249,0.95)");
-          pg.addColorStop(1, "rgba(34,211,238,0)");
+        if (dt > 0) c.progress = (c.progress + c.speed * dt * cSpeedMul) % 1;
+        const pts = c.pts;
+        const x0 = pts[0].x * width + cOffX, y0 = pts[0].y * height + cOffY;
+        const x1 = pts[1].x * width + cOffX, y1 = pts[1].y * height + cOffY;
+        const x2 = pts[2].x * width + cOffX, y2 = pts[2].y * height + cOffY;
+        const x3 = pts[3].x * width + cOffX, y3 = pts[3].y * height + cOffY;
+        const l0 = Math.hypot(x1 - x0, y1 - y0);
+        const l1 = Math.hypot(x2 - x1, y2 - y1);
+        const l2 = Math.hypot(x3 - x2, y3 - y2);
+        let distLeft = c.progress * (l0 + l1 + l2);
+        let pkX, pkY;
+        if (distLeft <= l0) {
+          const f = l0 > 0 ? distLeft / l0 : 0;
+          pkX = x0 + (x1 - x0) * f;
+          pkY = y0 + (y1 - y0) * f;
+        } else if (distLeft <= l0 + l1) {
+          const f = l1 > 0 ? (distLeft - l0) / l1 : 0;
+          pkX = x1 + (x2 - x1) * f;
+          pkY = y1 + (y2 - y1) * f;
         } else {
-          pg.addColorStop(0, isLight ? "rgba(13,148,136,0.9)" : "rgba(110,231,183,0.95)");
-          pg.addColorStop(1, "rgba(16,185,129,0)");
+          const f = l2 > 0 ? Math.min(1, (distLeft - l0 - l1) / l2) : 0;
+          pkX = x2 + (x3 - x2) * f;
+          pkY = y2 + (y3 - y2) * f;
         }
-        ctx.fillStyle = pg;
-        ctx.beginPath();
-        ctx.arc(pkX, pkY, pRad, 0, Math.PI * 2);
-        ctx.fill();
+        const spr = c.tone === "lime" ? pktLime : c.tone === "cyan" ? pktCyan : pktEmer;
+        ctx.drawImage(spr, pkX - pRad, pkY - pRad, pDiam, pDiam);
       }
 
-      // 3. Rising Holographic Telemetry Sparks
-      for (let i = 0; i < sparks.length; i += 1) {
+      // 3. Rising Holographic Telemetry Sparks (4 quantized opacity buckets = zero per-spark string allocations!)
+      for (let b = 0; b < 8; b += 1) sparkBuckets[b].length = 0;
+      const spSpeed = 1 + energyBoost * 0.9;
+      for (let i = 0; i < SPARK_COUNT; i += 1) {
         const sp = sparks[i];
         if (dt > 0) {
-          sp.y -= sp.vy * dt * (1 + energyBoost * 0.9);
+          sp.y -= sp.vy * dt * spSpeed;
           if (sp.y < -0.04) {
             sp.y = 1.04;
             sp.x = rand();
           }
         }
-        const sx = sp.x * width + parX * 0.55;
-        const sy = sp.y * height + parY * 0.55;
         const flicker = 0.45 + 0.55 * Math.sin(elapsed * 2.6 + sp.phase);
         const edgeFade = Math.min(1, sp.y * 4, (1 - sp.y) * 4);
-        const sa = Math.max(0, edgeFade * flicker * (isLight ? 0.42 : 0.72));
-        ctx.fillStyle = sp.isGold
-          ? isLight
-            ? `rgba(101,163,13,${sa})`
-            : `rgba(217,241,108,${sa})`
-          : isLight
-            ? `rgba(13,148,136,${sa})`
-            : `rgba(52,211,153,${sa})`;
+        const normA = edgeFade * flicker;
+        if (normA <= 0.05) continue;
+        const bin = normA > 0.75 ? 3 : normA > 0.5 ? 2 : normA > 0.25 ? 1 : 0;
+        const bucket = sparkBuckets[(sp.isGold ? 4 : 0) + bin];
         const sz = sp.size;
-        ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+        bucket.push(sp.x * width + parX * 0.55 - sz * 0.5, sp.y * height + parY * 0.55 - sz * 0.5, sz);
+      }
+      const spAlphas = isLight ? [0.10, 0.20, 0.31, 0.42] : [0.16, 0.34, 0.54, 0.72];
+      for (let b = 0; b < 8; b += 1) {
+        const arr = sparkBuckets[b];
+        if (!arr.length) continue;
+        const isGold = b >= 4;
+        const a = spAlphas[b & 3];
+        ctx.fillStyle = isGold
+          ? isLight
+            ? `rgba(101,163,13,${a})`
+            : `rgba(217,241,108,${a})`
+          : isLight
+            ? `rgba(13,148,136,${a})`
+            : `rgba(52,211,153,${a})`;
+        for (let k = 0; k < arr.length; k += 3) {
+          ctx.fillRect(arr[k], arr[k + 1], arr[k + 2], arr[k + 2]);
+        }
       }
 
-      // 4. Peripheral Tactical Harmonic Telemetry Micro-Spectrum (bottom-left & bottom-right corners)
+      // 4. Peripheral Tactical Harmonic Telemetry Micro-Spectrum (batched into 3 fillStyle sets total!)
       if (width >= 540) {
         const barCount = 12;
         const barW = 3;
         const barGap = 4;
         const specW = barCount * (barW + barGap);
         const baseY = height - 26;
-        for (const side of [-1, 1]) {
-          const startX = side < 0 ? 24 : width - 24 - specW;
-          for (let b = 0; b < barCount; b += 1) {
-            const wave =
-              0.24 +
-              0.76 *
-                Math.abs(
-                  Math.sin(elapsed * (2.1 + energyBoost * 2.8) + b * 0.58 + (side > 0 ? 1.7 : 0)) *
-                    Math.cos(elapsed * 0.85 + b * 0.31)
-                );
-            const h = 4 + wave * (14 + energyBoost * 10);
-            const bx = startX + b * (barW + barGap);
-            ctx.fillStyle =
-              b % 4 === 0
-                ? isLight
-                  ? "rgba(101,163,13,0.42)"
-                  : `rgba(217,241,108,${0.46 + energyBoost * 0.28})`
-                : isLight
-                  ? "rgba(13,148,136,0.34)"
-                  : `rgba(52,211,153,${0.36 + energyBoost * 0.26})`;
-            ctx.fillRect(bx, baseY - h, barW, h);
+        const accentFill = isLight ? "rgba(101,163,13,0.42)" : `rgba(217,241,108,${0.46 + energyBoost * 0.28})`;
+        const mainFill = isLight ? "rgba(13,148,136,0.34)" : `rgba(52,211,153,${0.36 + energyBoost * 0.26})`;
+        const freq = 2.1 + energyBoost * 2.8;
+        const maxH = 14 + energyBoost * 10;
+        for (let pass = 0; pass < 2; pass += 1) {
+          ctx.fillStyle = pass === 0 ? accentFill : mainFill;
+          for (let sIdx = 0; sIdx < 2; sIdx += 1) {
+            const side = sIdx === 0 ? -1 : 1;
+            const startX = side < 0 ? 24 : width - 24 - specW;
+            const sidePhase = side > 0 ? 1.7 : 0;
+            for (let b = 0; b < barCount; b += 1) {
+              if ((b % 4 === 0) !== (pass === 0)) continue;
+              const wave = 0.24 + 0.76 * Math.abs(Math.sin(elapsed * freq + b * 0.58 + sidePhase) * Math.cos(elapsed * 0.85 + b * 0.31));
+              const h = 4 + wave * maxH;
+              ctx.fillRect(startX + b * (barW + barGap), baseY - h, barW, h);
+            }
           }
-          ctx.fillStyle = isLight ? "rgba(8,145,178,0.22)" : "rgba(34,211,238,0.24)";
-          ctx.fillRect(startX, baseY + 3, specW - barGap, 1);
         }
+        ctx.fillStyle = isLight ? "rgba(8,145,178,0.22)" : "rgba(34,211,238,0.24)";
+        ctx.fillRect(24, baseY + 3, specW - barGap, 1);
+        ctx.fillRect(width - 24 - specW, baseY + 3, specW - barGap, 1);
       }
 
       ctx.restore();
     }
 
-    function drawHexCell(cx, cy, r) {
-      ctx.beginPath();
-      for (let i = 0; i < 6; i += 1) {
-        const a = (i * Math.PI) / 3 + Math.PI / 6;
-        const hx = cx + Math.cos(a) * r;
-        const hy = cy + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(hx, hy);
-        else ctx.lineTo(hx, hy);
+    function appendHexSubpath(cx, cy, r) {
+      ctx.moveTo(cx + hexCos[0] * r, cy + hexSin[0] * r);
+      for (let i = 1; i < 6; i += 1) {
+        ctx.lineTo(cx + hexCos[i] * r, cy + hexSin[i] * r);
       }
       ctx.closePath();
+    }
+
+    function drawHexCell(cx, cy, r) {
+      ctx.beginPath();
+      appendHexSubpath(cx, cy, r);
     }
 
     function drawTransitionFx(isLight, dt) {
@@ -1856,33 +2066,39 @@ void main() {
           const yDown = cy + scanP * (height - cy + 90);
           const bandH = Math.max(70, height * 0.14);
 
-          // Illuminating hex lattice along the twin scan wavefronts
+          // Illuminating hex lattice along the twin scan wavefronts (batched into 2 strokes + 1 fill!)
           const hexR = Math.max(24, Math.min(38, width * 0.032));
           const stepX = hexR * Math.sqrt(3);
           const stepY = hexR * 1.5;
           ctx.lineWidth = 1.05;
+          const cellR = hexR - 1.5;
+          ctx.strokeStyle = isLight ? `rgba(13,148,136,${0.18 * fade})` : `rgba(34,211,238,${0.32 * fade})`;
+          ctx.beginPath();
           for (let row = -1; row * stepY <= height + hexR; row += 1) {
             const hy = row * stepY;
-            const dUp = Math.abs(hy - yUp);
-            const dDown = Math.abs(hy - yDown);
-            const dist = Math.min(dUp, dDown);
+            const dist = Math.min(Math.abs(hy - yUp), Math.abs(hy - yDown));
             if (dist > bandH) continue;
-            const rowStrength = (1 - dist / bandH) * fade;
             const offsetX = row % 2 === 0 ? 0 : stepX * 0.5;
             for (let col = -1; col * stepX <= width + hexR; col += 1) {
-              const hx = col * stepX + offsetX;
-              const edgeBoost = 0.45 + 0.55 * Math.min(1, Math.abs(hx - cx) / (width * 0.48));
-              const cellAlpha = rowStrength * edgeBoost * (isLight ? 0.24 : 0.42);
-              if (cellAlpha <= 0.02) continue;
-              ctx.strokeStyle = isLight ? `rgba(13,148,136,${cellAlpha})` : `rgba(34,211,238,${cellAlpha})`;
-              drawHexCell(hx, hy, hexR - 1.5);
-              ctx.stroke();
-              if (cellAlpha > 0.22 && ((row * 7 + col * 13) & 3) === 0) {
-                ctx.fillStyle = isLight ? `rgba(13,148,136,${cellAlpha * 0.24})` : `rgba(52,211,153,${cellAlpha * 0.22})`;
-                ctx.fill();
+              appendHexSubpath(col * stepX + offsetX, hy, cellR);
+            }
+          }
+          ctx.stroke();
+
+          ctx.fillStyle = isLight ? `rgba(13,148,136,${0.06 * fade})` : `rgba(52,211,153,${0.08 * fade})`;
+          ctx.beginPath();
+          for (let row = -1; row * stepY <= height + hexR; row += 1) {
+            const hy = row * stepY;
+            const dist = Math.min(Math.abs(hy - yUp), Math.abs(hy - yDown));
+            if (dist > bandH * 0.6) continue;
+            const offsetX = row % 2 === 0 ? 0 : stepX * 0.5;
+            for (let col = -1; col * stepX <= width + hexR; col += 1) {
+              if (((row * 7 + col * 13) & 3) === 0) {
+                appendHexSubpath(col * stepX + offsetX, hy, cellR);
               }
             }
           }
+          ctx.fill();
 
           // Twin razor-sharp laser curtains (upper & lower)
           for (const [beamY, dirSign] of [
@@ -1945,38 +2161,32 @@ void main() {
           }
         }
 
-        // 3. 64 Radial Hyperspace Warp-Speed Light Streaks
+        // 3. 64 Radial Hyperspace Warp-Speed Light Streaks (3 batched strokes — ZERO per-ray gradient allocations!)
         if (p < 0.62) {
           const wp = p / 0.62;
           const wFade = Math.sin(wp * Math.PI);
-          for (let i = 0; i < transitionFx.rays.length; i += 1) {
-            const ray = transitionFx.rays[i];
-            const prog = easeOut3(Math.min(1, wp * ray.speed));
-            const rHead = 28 + prog * maxR * ray.reach;
-            const rTail = Math.max(12, rHead - ray.len * (1 - prog * 0.45));
-            const x0 = cx + Math.cos(ray.ang) * rTail;
-            const y0 = cy + Math.sin(ray.ang) * rTail;
-            const x1 = cx + Math.cos(ray.ang) * rHead;
-            const y1 = cy + Math.sin(ray.ang) * rHead;
-            const rg = ctx.createLinearGradient(x0, y0, x1, y1);
-            rg.addColorStop(0, "rgba(16,185,129,0)");
-            rg.addColorStop(
-              0.65,
-              ray.accent
-                ? isLight
-                  ? `rgba(101,163,13,${0.42 * wFade})`
-                  : `rgba(217,241,108,${0.62 * wFade})`
-                : isLight
-                  ? `rgba(8,145,178,${0.44 * wFade})`
-                  : `rgba(34,211,238,${0.68 * wFade})`
-            );
-            rg.addColorStop(1, isLight ? `rgba(13,148,136,${0.68 * wFade})` : `rgba(236,253,245,${0.95 * wFade})`);
-            ctx.strokeStyle = rg;
-            ctx.lineWidth = ray.width;
-            ctx.lineCap = "round";
+          ctx.lineCap = "round";
+          for (let pass = 0; pass < 3; pass += 1) {
+            ctx.lineWidth = pass === 2 ? 1.15 : 1.85;
+            ctx.strokeStyle =
+              pass === 0
+                ? isLight ? `rgba(8,145,178,${0.44 * wFade})` : `rgba(34,211,238,${0.62 * wFade})`
+                : pass === 1
+                  ? isLight ? `rgba(101,163,13,${0.42 * wFade})` : `rgba(217,241,108,${0.62 * wFade})`
+                  : isLight ? `rgba(13,148,136,${0.68 * wFade})` : `rgba(236,253,245,${0.92 * wFade})`;
             ctx.beginPath();
-            ctx.moveTo(x0, y0);
-            ctx.lineTo(x1, y1);
+            for (let i = 0; i < transitionFx.rays.length; i += 1) {
+              const ray = transitionFx.rays[i];
+              if (pass === 0 && ray.accent) continue;
+              if (pass === 1 && !ray.accent) continue;
+              const prog = easeOut3(Math.min(1, wp * ray.speed));
+              const rHead = 28 + prog * maxR * ray.reach;
+              const rTail = pass === 2
+                ? Math.max(18, rHead - ray.len * 0.34 * (1 - prog * 0.45))
+                : Math.max(12, rHead - ray.len * (1 - prog * 0.45));
+              ctx.moveTo(cx + ray.cos * rTail, cy + ray.sin * rTail);
+              ctx.lineTo(cx + ray.cos * rHead, cy + ray.sin * rHead);
+            }
             ctx.stroke();
           }
         }
@@ -2079,69 +2289,70 @@ void main() {
             ctx.fill();
           }
         }
-        // Starlight warp burst
+        // Starlight warp burst (3 batched strokes — ZERO per-ray gradient allocations!)
         if (p < 0.64) {
           const wp = p / 0.64;
           const wFade = Math.sin(wp * Math.PI);
-          for (let i = 0; i < transitionFx.rays.length; i += 1) {
-            const ray = transitionFx.rays[i];
-            const prog = easeOut3(Math.min(1, wp * ray.speed));
-            const rHead = 24 + prog * maxR * ray.reach;
-            const rTail = Math.max(10, rHead - ray.len * (1 - prog * 0.4));
-            const x0 = cx + Math.cos(ray.ang) * rTail;
-            const y0 = cy + Math.sin(ray.ang) * rTail;
-            const x1 = cx + Math.cos(ray.ang) * rHead;
-            const y1 = cy + Math.sin(ray.ang) * rHead;
-            const rg = ctx.createLinearGradient(x0, y0, x1, y1);
-            rg.addColorStop(0, "rgba(99,102,241,0)");
-            rg.addColorStop(0.65, ray.accent ? `rgba(192,132,252,${0.62 * wFade})` : `rgba(96,165,250,${0.62 * wFade})`);
-            rg.addColorStop(1, isLight ? `rgba(79,70,229,${0.65 * wFade})` : `rgba(238,242,255,${0.92 * wFade})`);
-            ctx.strokeStyle = rg;
-            ctx.lineWidth = ray.width;
-            ctx.lineCap = "round";
+          ctx.lineCap = "round";
+          for (let pass = 0; pass < 3; pass += 1) {
+            ctx.lineWidth = pass === 2 ? 1.15 : 1.8;
+            ctx.strokeStyle =
+              pass === 0
+                ? `rgba(96,165,250,${0.60 * wFade})`
+                : pass === 1
+                  ? `rgba(192,132,252,${0.62 * wFade})`
+                  : isLight ? `rgba(79,70,229,${0.65 * wFade})` : `rgba(238,242,255,${0.90 * wFade})`;
             ctx.beginPath();
-            ctx.moveTo(x0, y0);
-            ctx.lineTo(x1, y1);
+            for (let i = 0; i < transitionFx.rays.length; i += 1) {
+              const ray = transitionFx.rays[i];
+              if (pass === 0 && ray.accent) continue;
+              if (pass === 1 && !ray.accent) continue;
+              const prog = easeOut3(Math.min(1, wp * ray.speed));
+              const rHead = 24 + prog * maxR * ray.reach;
+              const rTail = pass === 2
+                ? Math.max(16, rHead - ray.len * 0.34 * (1 - prog * 0.4))
+                : Math.max(10, rHead - ray.len * (1 - prog * 0.4));
+              ctx.moveTo(cx + ray.cos * rTail, cy + ray.sin * rTail);
+              ctx.lineTo(cx + ray.cos * rHead, cy + ray.sin * rHead);
+            }
             ctx.stroke();
           }
         }
       }
 
-      // 5. Kinetic Energy Ember Sparks (both directions, mode-colored!)
+      // 5. Kinetic Energy Ember Sparks (batched diamond paths — ZERO save/translate/rotate/restore per ember!)
       const drag = dt > 0 ? Math.exp(-2.8 * dt) : 1;
-      for (let i = 0; i < transitionFx.embers.length; i += 1) {
-        const em = transitionFx.embers[i];
-        if (dt > 0) {
-          em.x += em.vx * dt;
-          em.y += em.vy * dt;
-          em.vx *= drag;
-          em.vy *= drag;
+      const ea = Math.max(0, (1 - p) * 0.85);
+      if (ea > 0.02) {
+        const sizeScale = (0.45 + 0.55 * (1 - p)) * 1.414;
+        for (let pass = 0; pass < 2; pass += 1) {
+          const wantAccent = pass === 1;
+          ctx.fillStyle = isToTask
+            ? wantAccent
+              ? isLight ? `rgba(101,163,13,${ea * 0.85})` : `rgba(217,241,108,${ea})`
+              : isLight ? `rgba(13,148,136,${ea * 0.8})` : `rgba(103,232,249,${ea})`
+            : wantAccent
+              ? isLight ? `rgba(124,58,237,${ea * 0.85})` : `rgba(216,180,254,${ea})`
+              : isLight ? `rgba(2,132,199,${ea * 0.8})` : `rgba(186,230,253,${ea})`;
+          ctx.beginPath();
+          for (let i = 0; i < transitionFx.embers.length; i += 1) {
+            const em = transitionFx.embers[i];
+            if (pass === 0 && dt > 0) {
+              em.x += em.vx * dt;
+              em.y += em.vy * dt;
+              em.vx *= drag;
+              em.vy *= drag;
+            }
+            if (Boolean(em.accent) !== wantAccent) continue;
+            const d = em.size * sizeScale;
+            ctx.moveTo(em.x, em.y - d);
+            ctx.lineTo(em.x + d, em.y);
+            ctx.lineTo(em.x, em.y + d);
+            ctx.lineTo(em.x - d, em.y);
+            ctx.closePath();
+          }
+          ctx.fill();
         }
-        const ea = Math.max(0, (1 - p) * (0.55 + 0.45 * Math.sin(elapsed * 14 + em.phase)));
-        if (ea <= 0.02) continue;
-        if (isToTask) {
-          ctx.fillStyle = em.accent
-            ? isLight
-              ? `rgba(101,163,13,${ea * 0.85})`
-              : `rgba(217,241,108,${ea})`
-            : isLight
-              ? `rgba(13,148,136,${ea * 0.8})`
-              : `rgba(103,232,249,${ea})`;
-        } else {
-          ctx.fillStyle = em.accent
-            ? isLight
-              ? `rgba(124,58,237,${ea * 0.85})`
-              : `rgba(216,180,254,${ea})`
-            : isLight
-              ? `rgba(2,132,199,${ea * 0.8})`
-              : `rgba(186,230,253,${ea})`;
-        }
-        const sz = em.size * (0.45 + 0.55 * (1 - p));
-        ctx.save();
-        ctx.translate(em.x, em.y);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillRect(-sz, -sz, sz * 2, sz * 2);
-        ctx.restore();
       }
 
       ctx.restore();
@@ -2221,9 +2432,11 @@ void main() {
         targetPx = Math.max(-0.5, Math.min(0.5, cursorScreenX / mainRectWidth - 0.5));
         targetPy = Math.max(-0.5, Math.min(0.5, cursorScreenY / mainRectHeight - 0.5));
       }
-      const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 0.016;
+      const rawDtMs = lastTs ? Math.max(1, ts - lastTs) : 16.67;
+      const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
       lastTs = ts;
       drawFrame(dt);
+      updatePerfHud(ts, rawDtMs);
       rafId = requestAnimationFrame(loop);
     }
 
@@ -2258,14 +2471,19 @@ void main() {
       transitionFx.dir = nextDir;
       transitionFx.t = 0;
       transitionFx.duration = isToTask ? 1.08 : 0.94;
-      transitionFx.rays = Array.from({ length: rayCount }, (_, i) => ({
-        ang: (i / rayCount) * Math.PI * 2 + (rand() - 0.5) * 0.07,
-        speed: 0.92 + rand() * 0.65,
-        reach: 0.72 + rand() * 0.48,
-        len: 44 + rand() * 96,
-        width: 0.9 + rand() * 1.65,
-        accent: rand() > 0.72
-      }));
+      transitionFx.rays = Array.from({ length: rayCount }, (_, i) => {
+        const ang = (i / rayCount) * Math.PI * 2 + (rand() - 0.5) * 0.07;
+        return {
+          ang,
+          cos: Math.cos(ang),
+          sin: Math.sin(ang),
+          speed: 0.92 + rand() * 0.65,
+          reach: 0.72 + rand() * 0.48,
+          len: 44 + rand() * 96,
+          width: 0.9 + rand() * 1.65,
+          accent: rand() > 0.72
+        };
+      });
       transitionFx.embers = Array.from({ length: isToTask ? 42 : 34 }, () => {
         const ang = rand() * Math.PI * 2;
         const spd = 180 + rand() * 520;

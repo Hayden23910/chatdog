@@ -799,6 +799,9 @@
     settingsAutoTtsGroup.label.textContent = t("settingsAutoTts");
     settingsAutoTtsGroup.buttons[0].textContent = t("autoTtsOff");
     settingsAutoTtsGroup.buttons[1].textContent = t("autoTtsOn");
+    settingsFpsHudGroup.label.textContent = t("settingsFpsHud");
+    settingsFpsHudGroup.buttons[0].textContent = t("autoTtsOff");
+    settingsFpsHudGroup.buttons[1].textContent = t("autoTtsOn");
     settingsCustomLabel.textContent = t("settingsCustomLabel");
     settingsCustomInput.placeholder = t("settingsCustomPlaceholder");
     settingsCustomHint.textContent = t("settingsCustomHint");
@@ -2510,7 +2513,7 @@
 
   // Floating Scroll-to-Bottom Pill (passive rAF-throttled listener + unread delta badge)
   let scrollBottomHasNew = false;
-  function syncScrollToBottomButton({ hasNewDelta = false, resetNew = false } = {}) {
+  function syncScrollToBottomButton({ hasNewDelta = false, resetNew = false, isNearBottom = null } = {}) {
     if (!scrollBottomBtn || !threadSection) return;
     if (threadSection.hidden || workspace.hidden) {
       scrollBottomHasNew = false;
@@ -2519,8 +2522,10 @@
       if (scrollBottomNewLabel) scrollBottomNewLabel.hidden = true;
       return;
     }
-    const distanceFromBottom = threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight;
-    const farFromBottom = distanceFromBottom > 160;
+    const farFromBottom =
+      typeof isNearBottom === "boolean"
+        ? !isNearBottom
+        : threadSection.scrollHeight - threadSection.scrollTop - threadSection.clientHeight > 160;
     if (!farFromBottom || resetNew) {
       scrollBottomHasNew = false;
     } else if (hasNewDelta) {

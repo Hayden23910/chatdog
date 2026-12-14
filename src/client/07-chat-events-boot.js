@@ -404,7 +404,7 @@
           threadSection.scrollTop = threadSection.scrollHeight;
         }
         if (typeof syncScrollToBottomButton === "function") {
-          syncScrollToBottomButton({ hasNewDelta: !nearBottom });
+          syncScrollToBottomButton({ hasNewDelta: !nearBottom, isNearBottom: nearBottom });
         }
       } else {
         renderThread({ loading: true, animate: false });

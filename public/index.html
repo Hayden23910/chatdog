@@ -707,16 +707,16 @@
   .account-workspace[data-mode="task"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 60% at 50% 44%,rgba(2,10,14,.48) 0%,rgba(2,10,14,.18) 58%,transparent 100%),linear-gradient(to top,rgba(2,9,13,.66) 0%,transparent 18%)}
   .account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}
   .account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}
-  .account-composer-shell{background:rgba(8,11,20,.86);backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);border-color:rgba(129,140,248,.22);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(79,70,229,.12)}
-  .account-composer-shell:focus-within{border-color:rgba(129,140,248,.46);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 34px rgba(99,102,241,.2)}
-  .account-composer{background:rgba(14,18,30,.86);border-color:rgba(255,255,255,.11)}
-  .account-workspace[data-mode="task"] .account-composer-shell{background:rgba(4,14,19,.86);border-color:rgba(52,211,153,.24);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(16,185,129,.12)}
-  .account-workspace[data-mode="task"] .account-composer-shell:focus-within{border-color:rgba(52,211,153,.52);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 36px rgba(6,182,212,.22)}
-  .account-workspace[data-mode="task"] .account-composer{background:rgba(7,19,26,.88);border-color:rgba(52,211,153,.14)}
-  .account-user-message{background:rgba(24,31,56,.88);border-color:rgba(129,140,248,.32);color:#f3f6fc;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 8px 24px rgba(0,0,0,.32)}
-  .account-workspace[data-mode="task"] .account-user-message{background:rgba(10,34,42,.88);border-color:rgba(52,211,153,.32);color:#ecfdf5}
-  .account-assistant-message{padding:13px 16px;border-radius:18px;background:rgba(7,10,20,.78);border:1px solid rgba(148,163,184,.16);color:#eef2f8;backdrop-filter:blur(18px) saturate(125%);-webkit-backdrop-filter:blur(18px) saturate(125%);box-shadow:0 12px 32px rgba(0,0,0,.36);text-shadow:none}
-  .account-workspace[data-mode="task"] .account-assistant-message{background:rgba(4,14,19,.80);border-color:rgba(52,211,153,.18);color:#ecf6f3}
+  .account-composer-shell{background:rgba(8,12,22,.93);border-color:rgba(129,140,248,.24);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(79,70,229,.12),inset 0 1px 0 rgba(255,255,255,.07)}
+  .account-composer-shell:focus-within{border-color:rgba(129,140,248,.46);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 34px rgba(99,102,241,.2),inset 0 1px 0 rgba(255,255,255,.1)}
+  .account-composer{background:rgba(14,18,30,.92);border-color:rgba(255,255,255,.11)}
+  .account-workspace[data-mode="task"] .account-composer-shell{background:rgba(4,14,20,.93);border-color:rgba(52,211,153,.26);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(16,185,129,.12),inset 0 1px 0 rgba(167,243,208,.08)}
+  .account-workspace[data-mode="task"] .account-composer-shell:focus-within{border-color:rgba(52,211,153,.52);box-shadow:0 20px 50px rgba(0,0,0,.64),0 0 36px rgba(6,182,212,.22),inset 0 1px 0 rgba(167,243,208,.12)}
+  .account-workspace[data-mode="task"] .account-composer{background:rgba(7,19,26,.94);border-color:rgba(52,211,153,.14)}
+  .account-user-message{background:rgba(24,32,58,.93);border-color:rgba(129,140,248,.32);color:#f3f6fc;box-shadow:0 8px 24px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.08)}
+  .account-workspace[data-mode="task"] .account-user-message{background:rgba(10,34,42,.93);border-color:rgba(52,211,153,.32);color:#ecfdf5}
+  .account-assistant-message{padding:13px 16px;border-radius:18px;background:rgba(8,12,23,.90);border:1px solid rgba(148,163,184,.18);color:#eef2f8;box-shadow:0 12px 32px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.06);text-shadow:none}
+  .account-workspace[data-mode="task"] .account-assistant-message{background:rgba(4,15,21,.91);border-color:rgba(52,211,153,.2);color:#ecf6f3}
   .account-home-mode{letter-spacing:.14em;padding-inline-start:.14em;text-shadow:0 0 18px rgba(129,140,248,.4)}
   .account-workspace[data-mode="task"] .account-home-mode{text-shadow:0 0 18px rgba(52,211,153,.45)}
   .account-home-avatar{box-shadow:0 0 0 1px rgba(129,140,248,.35),0 0 34px rgba(79,70,229,.28)}
@@ -727,7 +727,7 @@
   @keyframes chatdog-lock-pulse{0%{box-shadow:0 0 0 0 rgba(52,211,153,.7),0 0 28px rgba(34,211,238,.55)}45%{box-shadow:0 0 0 7px rgba(52,211,153,0),0 0 22px rgba(16,185,129,.35)}100%{box-shadow:0 0 16px rgba(16,185,129,.1)}}
   @keyframes chatdog-lock-sheen{0%{transform:translateX(-120%)}100%{transform:translateX(140%)}}
   /* AAA Cinematic Mode Transition HUD & Stage Materialization */
-  .scifi-mode-hud{position:absolute;top:60px;left:50%;z-index:6;transform:translateX(-50%);display:grid;grid-template-columns:8px minmax(0,1fr) 8px;align-items:center;column-gap:12px;padding:7px 14px;border-radius:12px;overflow:hidden;isolation:isolate;-webkit-mask-image:-webkit-radial-gradient(white,black);pointer-events:none;opacity:0;visibility:hidden;backdrop-filter:blur(16px) saturate(145%);-webkit-backdrop-filter:blur(16px) saturate(145%);max-width:calc(100% - 32px)}
+  .scifi-mode-hud{position:absolute;top:60px;left:50%;z-index:6;transform:translateX(-50%);display:grid;grid-template-columns:8px minmax(0,1fr) 8px;align-items:center;column-gap:12px;padding:7px 14px;border-radius:12px;overflow:hidden;isolation:isolate;-webkit-mask-image:-webkit-radial-gradient(white,black);pointer-events:none;opacity:0;visibility:hidden;max-width:calc(100% - 32px)}
   @media(max-width:720px){.scifi-mode-hud{top:56px;padding:6px 12px;column-gap:10px}}
   .scifi-mode-hud[data-dir="task"]{background:linear-gradient(135deg,rgba(4,24,30,.86),rgba(6,38,34,.82));border:1px solid rgba(52,211,153,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(16,185,129,.26),inset 0 1px 0 rgba(167,243,208,.35)}
   .scifi-mode-hud[data-dir="chat"]{background:linear-gradient(135deg,rgba(12,16,38,.86),rgba(24,14,44,.82));border:1px solid rgba(129,140,248,.46);box-shadow:0 12px 38px rgba(0,0,0,.55),0 0 32px rgba(99,102,241,.26),inset 0 1px 0 rgba(199,210,254,.35)}
@@ -809,7 +809,7 @@
      ChatDOG v2.1.0 — Tier 1/2/3 Workspace UX, Syntax/Math/Tables, Task Board,
      Grounding Citations, Quick Settings, Manual Theme & Battery-Saver Modes
      ========================================================================= */
-  .account-top-action{width:34px;height:34px;border-radius:10px;border:1px solid rgba(148,163,184,.2);background:rgba(15,23,42,.52);color:#cbd5e1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease,transform .12s ease;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+  .account-top-action{width:34px;height:34px;border-radius:10px;border:1px solid rgba(148,163,184,.22);background:rgba(13,19,35,.82);color:#cbd5e1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease,transform .12s ease}
   .account-top-action:hover{background:rgba(99,102,241,.22);border-color:rgba(129,140,248,.48);color:#f8fafc}
   .account-top-action:active{transform:scale(.94)}
   .account-top-action[hidden]{display:none}
@@ -1539,13 +1539,11 @@ html[data-chatdog-route-transition] .chatdog-route-transition__track {
   padding: 0 11px;
   border-radius: 999px;
   border: 1px solid rgba(129, 140, 248, 0.42);
-  background: rgba(12, 16, 32, 0.88);
+  background: rgba(12, 16, 32, 0.94);
   color: #eef2ff;
   font: 600 12px/1 var(--sans);
   cursor: pointer;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 18px rgba(99, 102, 241, 0.22);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   opacity: 0;
   transform: translateY(8px) scale(0.94);
   transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;
@@ -1933,6 +1931,77 @@ html[data-theme="dark"] .account-turnstile-hint.is-error {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
+
+/* =========================================================================
+   ChatDOG v2.9.6 — Extreme FPS GPU Containment, Off-Screen Virtualization
+   & Live Real-Time FPS / DRS Telemetry Pill
+   ========================================================================= */
+.account-thread {
+  contain: layout style;
+}
+.account-thread > .account-user-message,
+.account-thread > .account-assistant-message:not([data-streaming-bubble="true"]) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+.account-scifi-bg .scifi-gl-canvas,
+.account-scifi-bg .scifi-canvas {
+  transform: translateZ(0);
+}
+.account-fps-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  background: rgba(8, 18, 28, 0.88);
+  color: #a7f3d0;
+  font: 700 10.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  user-select: none;
+}
+.account-fps-pill[hidden] {
+  display: none !important;
+}
+.account-fps-pill[data-tier="mid"] {
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+.account-fps-pill[data-tier="low"] {
+  border-color: rgba(251, 113, 133, 0.48);
+  color: #fecdd3;
+}
+@media (prefers-color-scheme: light) {
+  .account-fps-pill {
+    background: rgba(240, 253, 244, 0.94);
+    border-color: #6ee7b7;
+    color: #065f46;
+  }
+  .account-fps-pill[data-tier="mid"] {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #92400e;
+  }
+  .account-fps-pill[data-tier="low"] {
+    background: #fff1f2;
+    border-color: #fda4af;
+    color: #9f1239;
+  }
+}
+html[data-theme="light"] .account-fps-pill {
+  background: rgba(240, 253, 244, 0.94);
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+html[data-theme="dark"] .account-fps-pill {
+  background: rgba(8, 18, 28, 0.88);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #a7f3d0;
+}
 /* CHATDOG_V2_UI_CSS_END */
 </style>
 <style id="chatdog-landing-v2">
@@ -2298,6 +2367,6 @@ html[data-theme="dark"] .account-turnstile-hint.is-error {
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.9.5" defer></script>
+  <script src="/app.js?v=2.9.6" defer></script>
 </body>
 </html>

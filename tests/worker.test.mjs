@@ -4486,6 +4486,35 @@ test("v2.9.2 Cloudflare Turnstile anti-bot verification: fail-closed siteverify,
   assert.ok(PUBLIC_APP_JS.includes("bot_verification_failed"));
 });
 
+test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D overlay, compositor de-blur, thread virtualization & FPS HUD", () => {
+  // 1) WebGL2 shaders precompute per-frame camera & reactor rotations on CPU, conserve h^2, use inversesqrt & FP16 bloom
+  for (const marker of [
+    "uRotR1A",
+    "uChatCamPos",
+    "PYLON_CS",
+    "float gravK = -1.5 * rs * dot(h0, h0);",
+    "inversesqrt(",
+    "float coreBound = length(rp) - 1.66;",
+    "desynchronized: true",
+    "__chatdogPerf",
+    "account-fps-pill",
+    "nodeScreenX = new Float32Array",
+    "compassCos = new Float32Array(72)"
+  ]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected FPS engine optimization marker: ${marker}`);
+  }
+
+  // 2) Message bubbles & composer have zero GPU-stalling backdrop-filter and enable off-screen virtualization
+  assert.ok(WORKSPACE_CSS.includes("content-visibility: auto;"));
+  assert.ok(WORKSPACE_CSS.includes("contain: layout style;"));
+  assert.ok(WORKSPACE_CSS.includes(".account-fps-pill"));
+  const bubbleRules = WORKSPACE_CSS.match(/\.account-(?:user|assistant)-message\{[^}]*\}/g) || [];
+  assert.ok(bubbleRules.length >= 2);
+  for (const rule of bubbleRules) {
+    assert.equal(/backdrop-filter/.test(rule), false, `Message bubble must not use GPU-stalling backdrop-filter: ${rule}`);
+  }
+});
+
 
 
 
