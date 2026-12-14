@@ -4520,6 +4520,19 @@ test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D
   }
 });
 
+test("v2.9.8 streaming in-place finalization reconciles buffered unrendered deltas before committing final tail", () => {
+  assert.ok(PUBLIC_APP_JS.includes("renderedText:"), "streamState must track renderedText");
+  assert.ok(PUBLIC_APP_JS.includes("streamState.renderedText = fullText"), "reconcileStreamingReply must record renderedText");
+  const idx = PUBLIC_APP_JS.indexOf("if (canFinalizeInPlace)");
+  assert.ok(idx !== -1, "canFinalizeInPlace branch must exist");
+  const branchSnippet = PUBLIC_APP_JS.slice(idx, idx + 420);
+  assert.ok(
+    branchSnippet.includes("sendJob.streamState.renderedText !== cleanReply") &&
+      branchSnippet.includes("reconcileStreamingReply(bodyWrap, cleanReply, sendJob.streamState)"),
+    "canFinalizeInPlace must reconcile unrendered deltas into bodyWrap when done arrives before next rAF"
+  );
+});
+
 
 
 

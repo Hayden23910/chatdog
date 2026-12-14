@@ -13181,6 +13181,7 @@ void main() {
       root.append(cursor);
     }
     streamState.lastTail = tail;
+    streamState.renderedText = fullText;
     return root;
   }
 
@@ -13383,7 +13384,7 @@ void main() {
       rawAttachments: turnAttachments,
       storedAttachments,
       streamText: "",
-      streamState: { replyRoot: null, tailAnchor: null, settledTexts: [], lastTail: "" },
+      streamState: { replyRoot: null, tailAnchor: null, settledTexts: [], lastTail: "", renderedText: "" },
       historyRendered: false
     };
     activeSend = sendJob;
@@ -13544,10 +13545,12 @@ void main() {
           streamedVisibly && !isContinueAppend && threadSection
             ? q('[data-streaming-bubble="true"]', threadSection)
             : null;
+        const bodyWrap = liveBubble ? q(".account-assistant-body", liveBubble) : null;
         const liveRoot = sendJob.streamState?.replyRoot;
         const liveAnchor = sendJob.streamState?.tailAnchor;
         const canFinalizeInPlace = Boolean(
           liveBubble &&
+            bodyWrap &&
             liveRoot &&
             liveAnchor &&
             liveBubble.contains(liveRoot) &&
@@ -13556,6 +13559,9 @@ void main() {
         );
 
         if (canFinalizeInPlace) {
+          if (sendJob.streamState.renderedText !== cleanReply) {
+            reconcileStreamingReply(bodyWrap, cleanReply, sendJob.streamState);
+          }
           if (shareBtn) shareBtn.hidden = false;
           if (exportBtn) exportBtn.hidden = false;
           if (autoTtsEnabled && cleanReply) {
@@ -13604,7 +13610,6 @@ void main() {
             prevUserBubble.append(createUserEditButton(userIdx));
           }
 
-          const bodyWrap = q(".account-assistant-body", liveBubble);
           if (bodyWrap) {
             if (stopped || truncated) {
               bodyWrap.append(createTruncatedNoticeBar(assistantIdx, true));
