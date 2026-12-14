@@ -4533,6 +4533,25 @@ test("v2.9.8 streaming in-place finalization reconciles buffered unrendered delt
   );
 });
 
+test("v2.9.9 GitHub Actions CI, PR verification template & post-release checks exist", () => {
+  const workflowPath = path.join(process.cwd(), ".github", "workflows", "ci-verify.yml");
+  const prTemplatePath = path.join(process.cwd(), ".github", "pull_request_template.md");
+  assert.ok(fs.existsSync(workflowPath), "Missing .github/workflows/ci-verify.yml");
+  assert.ok(fs.existsSync(prTemplatePath), "Missing .github/pull_request_template.md");
+  const yml = fs.readFileSync(workflowPath, "utf8");
+  for (const required of [
+    "pull_request:",
+    "push:",
+    "release:",
+    "npm run build",
+    "npm test",
+    "npx wrangler deploy --dry-run",
+    "post-release-live-verify"
+  ]) {
+    assert.ok(yml.includes(required), `Expected CI workflow marker: ${required}`);
+  }
+});
+
 
 
 
