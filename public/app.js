@@ -10003,19 +10003,25 @@ function createChatdogAdminConsole(opts) {
     }
   });
 
+  const historyCacheByMode = { chat: null, task: null };
+
   async function refreshHistory() {
     if (!currentUser) return;
     const reqSeq = ++historyRequestSeq;
     const requestedMode = chatMode;
     try {
       const data = await apiRequest("/api/conversations?mode=" + encodeURIComponent(requestedMode));
-      if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
+      if (!currentUser) return;
       const fetched = Array.isArray(data.conversations) ? data.conversations : [];
       const fetchedIds = new Set(fetched.map(c => String(c.id)));
-      const localNewer = cachedConversations.filter(
+      const prevModeList = Array.isArray(historyCacheByMode[requestedMode]) ? historyCacheByMode[requestedMode] : cachedConversations;
+      const localNewer = prevModeList.filter(
         c => !fetchedIds.has(String(c.id)) && ((activeSend && String(activeSend.convId) === String(c.id)) || (activeConversation && String(activeConversation.id) === String(c.id)))
       );
-      cachedConversations = [...localNewer, ...fetched];
+      const merged = [...localNewer, ...fetched];
+      historyCacheByMode[requestedMode] = merged;
+      if (reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
+      cachedConversations = merged;
       renderHistoryList();
     } catch (error) {
       if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
@@ -10067,10 +10073,13 @@ function createChatdogAdminConsole(opts) {
     closeComposerPopovers();
     if (promptInput) modeDrafts[chatMode] = promptInput.value;
     modeAttachments[chatMode] = pendingAttachments.slice();
+    historyCacheByMode[chatMode] = cachedConversations.slice();
     chatMode = nextMode;
     pendingAttachments = (modeAttachments[chatMode] || []).slice();
     activeConversation = null;
     pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;
+    cachedConversations = Array.isArray(historyCacheByMode[chatMode]) ? historyCacheByMode[chatMode].slice() : [];
+    renderHistoryList();
     if (searchInput) searchInput.value = "";
     if (promptInput) {
       promptInput.value = modeDrafts[chatMode] || "";
@@ -10108,6 +10117,8 @@ function createChatdogAdminConsole(opts) {
     activeConversation = null;
     clearAllFailedTurns();
     cachedConversations = [];
+    historyCacheByMode.chat = null;
+    historyCacheByMode.task = null;
     deletingIds.clear();
     deletedConvIds.clear();
     saveQueueByConvId.clear();
