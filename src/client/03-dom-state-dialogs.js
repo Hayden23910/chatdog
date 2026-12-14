@@ -1392,6 +1392,28 @@
     }
   );
 
+  const AUTO_TTS_STORAGE_KEY = "chatdog.autoTts.v1";
+  let autoTtsEnabled = false;
+  try {
+    autoTtsEnabled = localStorage.getItem(AUTO_TTS_STORAGE_KEY) === "1";
+  } catch {}
+
+  const settingsAutoTtsGroup = makeSegmentedGroup(
+    "settings-autotts-lbl",
+    [
+      ["off", "Off"],
+      ["on", "On"]
+    ],
+    nextVal => {
+      autoTtsEnabled = nextVal === "on";
+      try {
+        localStorage.setItem(AUTO_TTS_STORAGE_KEY, autoTtsEnabled ? "1" : "0");
+      } catch {}
+      syncSettingsDialogState();
+      pulseSettingsSaved();
+    }
+  );
+
   const settingsCustomGroup = document.createElement("div");
   settingsCustomGroup.className = "account-settings-group";
   const settingsCustomHead = document.createElement("div");
@@ -1427,6 +1449,7 @@
     settingsLangGroup.group,
     settingsThemeGroup.group,
     settingsBgGroup.group,
+    settingsAutoTtsGroup.group,
     settingsCustomGroup,
     settingsFoot
   );
@@ -1456,6 +1479,9 @@
     });
     settingsBgGroup.buttons.forEach(btn => {
       btn.setAttribute("aria-checked", String(btn.dataset.val === bgQualityPreference));
+    });
+    settingsAutoTtsGroup.buttons.forEach(btn => {
+      btn.setAttribute("aria-checked", String(btn.dataset.val === (autoTtsEnabled ? "on" : "off")));
     });
   }
 

@@ -2697,6 +2697,9 @@ function createChatdogAdminConsole(opts) {
       settingsBgUltra: "極致 RTX",
       settingsBgBalanced: "均衡省電",
       settingsBgMinimal: "靜態極簡",
+      settingsAutoTts: "自動朗讀 AI 回覆（免提語音）",
+      autoTtsOff: "關閉",
+      autoTtsOn: "開啟",
       settingsCustomLabel: "AI 個人化指示（長期記憶）",
       settingsCustomPlaceholder: "例如：請優先用香港廣東話書面語簡潔回覆，程式碼以 TypeScript 為主…",
       settingsCustomHint: "每次對話都會安全附帶此偏好指示（最多 1000 字，僅存於你嘅瀏覽器）。",
@@ -2979,6 +2982,9 @@ function createChatdogAdminConsole(opts) {
       settingsBgUltra: "极致 RTX",
       settingsBgBalanced: "均衡省电",
       settingsBgMinimal: "静态极简",
+      settingsAutoTts: "自动朗读 AI 回复（免提语音）",
+      autoTtsOff: "关闭",
+      autoTtsOn: "开启",
       settingsCustomLabel: "AI 个性化指令（长期记忆）",
       settingsCustomPlaceholder: "例如：请用简洁清晰的方式回答，代码优先使用 TypeScript…",
       settingsCustomHint: "每次对话都会安全附带此偏好指令（最多 1000 字，仅保存在本地浏览器）。",
@@ -3261,6 +3267,9 @@ function createChatdogAdminConsole(opts) {
       settingsBgUltra: "RTX Ultra",
       settingsBgBalanced: "Balanced",
       settingsBgMinimal: "Static Saver",
+      settingsAutoTts: "Auto-read AI replies (hands-free)",
+      autoTtsOff: "Off",
+      autoTtsOn: "On",
       settingsCustomLabel: "Custom Instructions (Personal Memory)",
       settingsCustomPlaceholder: "e.g., Keep replies concise, explain trade-offs clearly, prefer TypeScript examples...",
       settingsCustomHint: "Included safely with each AI request (up to 1000 chars, stored locally in your browser).",
@@ -3543,6 +3552,9 @@ function createChatdogAdminConsole(opts) {
       settingsBgUltra: "RTX ウルトラ",
       settingsBgBalanced: "バランス",
       settingsBgMinimal: "省電力スタティック",
+      settingsAutoTts: "AIの返信を自動読み上げ",
+      autoTtsOff: "オフ",
+      autoTtsOn: "オン",
       settingsCustomLabel: "AI カスタム指示（パーソナル設定）",
       settingsCustomPlaceholder: "例：簡潔に要点を先に答えてください。コードは TypeScript を優先…",
       settingsCustomHint: "毎回のリクエストに安全に反映されます（最大 1000 文字、ブラウザに保存）。",
@@ -5273,6 +5285,28 @@ function createChatdogAdminConsole(opts) {
     }
   );
 
+  const AUTO_TTS_STORAGE_KEY = "chatdog.autoTts.v1";
+  let autoTtsEnabled = false;
+  try {
+    autoTtsEnabled = localStorage.getItem(AUTO_TTS_STORAGE_KEY) === "1";
+  } catch {}
+
+  const settingsAutoTtsGroup = makeSegmentedGroup(
+    "settings-autotts-lbl",
+    [
+      ["off", "Off"],
+      ["on", "On"]
+    ],
+    nextVal => {
+      autoTtsEnabled = nextVal === "on";
+      try {
+        localStorage.setItem(AUTO_TTS_STORAGE_KEY, autoTtsEnabled ? "1" : "0");
+      } catch {}
+      syncSettingsDialogState();
+      pulseSettingsSaved();
+    }
+  );
+
   const settingsCustomGroup = document.createElement("div");
   settingsCustomGroup.className = "account-settings-group";
   const settingsCustomHead = document.createElement("div");
@@ -5308,6 +5342,7 @@ function createChatdogAdminConsole(opts) {
     settingsLangGroup.group,
     settingsThemeGroup.group,
     settingsBgGroup.group,
+    settingsAutoTtsGroup.group,
     settingsCustomGroup,
     settingsFoot
   );
@@ -5337,6 +5372,9 @@ function createChatdogAdminConsole(opts) {
     });
     settingsBgGroup.buttons.forEach(btn => {
       btn.setAttribute("aria-checked", String(btn.dataset.val === bgQualityPreference));
+    });
+    settingsAutoTtsGroup.buttons.forEach(btn => {
+      btn.setAttribute("aria-checked", String(btn.dataset.val === (autoTtsEnabled ? "on" : "off")));
     });
   }
 
@@ -7373,6 +7411,9 @@ function createChatdogAdminConsole(opts) {
     settingsBgGroup.buttons.forEach(btn => {
       btn.textContent = bgCopyMap[btn.dataset.val] || btn.dataset.val;
     });
+    settingsAutoTtsGroup.label.textContent = t("settingsAutoTts");
+    settingsAutoTtsGroup.buttons[0].textContent = t("autoTtsOff");
+    settingsAutoTtsGroup.buttons[1].textContent = t("autoTtsOn");
     settingsCustomLabel.textContent = t("settingsCustomLabel");
     settingsCustomInput.placeholder = t("settingsCustomPlaceholder");
     settingsCustomHint.textContent = t("settingsCustomHint");
@@ -13071,6 +13112,10 @@ void main() {
         if (canFinalizeInPlace) {
           if (shareBtn) shareBtn.hidden = false;
           if (exportBtn) exportBtn.hidden = false;
+          if (autoTtsEnabled && cleanReply) {
+            const ttsBtn = q(".account-act-tts", liveBubble);
+            if (ttsBtn) toggleMessageSpeech(cleanReply, ttsBtn);
+          }
           qa(".account-stream-cursor", liveRoot).forEach(el => el.remove());
           while (liveAnchor.nextSibling) {
             liveAnchor.nextSibling.remove();

@@ -535,6 +535,10 @@
         if (canFinalizeInPlace) {
           if (shareBtn) shareBtn.hidden = false;
           if (exportBtn) exportBtn.hidden = false;
+          if (autoTtsEnabled && cleanReply) {
+            const ttsBtn = q(".account-act-tts", liveBubble);
+            if (ttsBtn) toggleMessageSpeech(cleanReply, ttsBtn);
+          }
           qa(".account-stream-cursor", liveRoot).forEach(el => el.remove());
           while (liveAnchor.nextSibling) {
             liveAnchor.nextSibling.remove();

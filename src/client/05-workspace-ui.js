@@ -796,6 +796,9 @@
     settingsBgGroup.buttons.forEach(btn => {
       btn.textContent = bgCopyMap[btn.dataset.val] || btn.dataset.val;
     });
+    settingsAutoTtsGroup.label.textContent = t("settingsAutoTts");
+    settingsAutoTtsGroup.buttons[0].textContent = t("autoTtsOff");
+    settingsAutoTtsGroup.buttons[1].textContent = t("autoTtsOn");
     settingsCustomLabel.textContent = t("settingsCustomLabel");
     settingsCustomInput.placeholder = t("settingsCustomPlaceholder");
     settingsCustomHint.textContent = t("settingsCustomHint");
