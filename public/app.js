@@ -75,6 +75,9 @@ function createChatdogAdminConsole(opts) {
   const healthKeyShield = byId("health-key-shield");
   const healthKeyShieldChip = byId("health-key-shield-chip");
   const healthPools = byId("health-pools");
+  const smartQuotaBadge = byId("smart-quota-badge");
+  const smartQuotaTierEl = byId("smart-quota-tier");
+  const smartQuotaModeSelect = byId("smart-quota-mode");
   const housekeepingBtn = byId("housekeeping-btn");
 
   const selectAllUsersCb = byId("select-all-users");
@@ -1536,6 +1539,65 @@ function createChatdogAdminConsole(opts) {
       }
       healthPools.replaceChildren(frag);
     }
+    if (smartQuotaTierEl && cachedHealth.smartQuota) {
+      const sq = cachedHealth.smartQuota;
+      const tierColors = {
+        relaxed: "var(--emerald)",
+        balanced: "var(--amber)",
+        guard: "var(--rose)"
+      };
+      const reasonLabels = {
+        ample_capacity: "全站餘裕",
+        normal_traffic: "正常流量",
+        upstream_pressure: "上游限流保護",
+        high_global_usage: "高流量水位",
+        manual_override: "手動鎖定"
+      };
+      const chatRatio = Number(sq.globalChatUsed || 0) + "/" + Number(sq.globalChatBudget || 400);
+      smartQuotaTierEl.textContent = String(sq.tierLabel || sq.effectiveTier) + " · " + chatRatio;
+      smartQuotaTierEl.style.color = tierColors[sq.effectiveTier] || "var(--text)";
+      if (smartQuotaModeSelect && sq.mode) {
+        smartQuotaModeSelect.value = sq.mode;
+      }
+      if (smartQuotaBadge) {
+        smartQuotaBadge.title =
+          "智能配額（" +
+          (reasonLabels[sq.reason] || sq.reason || "自動") +
+          "）：今日全站對話 " +
+          chatRatio +
+          " · DOG Bark " +
+          Number(sq.globalImageUsed || 0) +
+          "/" +
+          Number(sq.globalImageBudget || 30) +
+          " · 近 15 分鐘 429 壓力 " +
+          Number(sq.recentPressures || 0) +
+          " 次 · 目前標準上限 會員 " +
+          Number(sq.memberChatLimit || 40) +
+          " / 管理員 " +
+          Number(sq.adminChatLimit || 120);
+      }
+    }
+  }
+
+  if (smartQuotaModeSelect) {
+    smartQuotaModeSelect.addEventListener("change", async () => {
+      const nextMode = smartQuotaModeSelect.value || "auto";
+      smartQuotaModeSelect.disabled = true;
+      try {
+        const res = await api("/api/admin/smart-quota", {
+          method: "POST",
+          body: JSON.stringify({ mode: nextMode })
+        });
+        const label = res?.smartQuota?.tierLabel || nextMode;
+        setStatus("全站智能配額已切換為：" + label + (nextMode === "auto" ? "（自動調節）" : "（手動鎖定）"), "ok");
+        showToast("已更新全站智能配額模式", "ok");
+        await loadAll({ silent: true });
+      } catch (error) {
+        handleApiError(error);
+      } finally {
+        smartQuotaModeSelect.disabled = false;
+      }
+    });
   }
 
   if (housekeepingBtn) {
@@ -1575,7 +1637,8 @@ function createChatdogAdminConsole(opts) {
     bulk_enable_users: { label: "批次啟用", cls: "badge badge-done" },
     housekeeping: { label: "資料庫清理", cls: "badge badge-lime" },
     reset_user_quota: { label: "重設用量", cls: "badge badge-cyan" },
-    update_user_quota: { label: "調整限額", cls: "badge badge-lime" }
+    update_user_quota: { label: "調整限額", cls: "badge badge-lime" },
+    update_smart_quota: { label: "智能配額", cls: "badge badge-cyan" }
   };
 
   function renderAuditLogs() {
@@ -6065,7 +6128,8 @@ function createChatdogAdminConsole(opts) {
       image_generation_failed: t("errImageFailed"),
       invalid_image_prompt: t("errInvalidImagePrompt"),
       daily_chat_quota_exceeded: t("errChatQuotaExceeded"),
-      invalid_quota_limit: t("errBadRequest")
+      invalid_quota_limit: t("errBadRequest"),
+      invalid_smart_quota_mode: t("errBadRequest")
     };
     if (map[code]) return map[code];
     // Never leak untranslated backend Cantonese/Traditional Chinese error messages into non-zh-Hant UIs

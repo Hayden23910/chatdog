@@ -33,6 +33,7 @@ import {
   deleteSessionByRequest,
   getAdminOverview,
   getSessionUser,
+  getSmartQuotaState,
   getUserDailyUsageSummary,
   importLegacyHistoryForUser,
   issueDirectResetCodeForMember,
@@ -49,6 +50,7 @@ import {
   toPublicUser,
   toSafeMillis,
   updateMemberStatus,
+  updateSmartQuotaMode,
   updateUserDailyLimits
 } from "./db.js";
 import { getModelPoolHealth } from "./chat.js";
@@ -752,7 +754,7 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
       const startedAt = Date.now();
-      const { users, summary, requests, auditLogs, expiredSessions } = await getAdminOverview(db, startedAt);
+      const { users, summary, requests, auditLogs, expiredSessions, smartQuota } = await getAdminOverview(db, startedAt);
       const imageStudio = await getImageStudioStats(db, env, startedAt).catch(() => null);
       const d1LatencyMs = Math.max(0, Date.now() - startedAt);
       return jsonResponse({
@@ -768,6 +770,7 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
           totalStorageBytes: summary.totalStorageBytes || 0,
           modelPools: getModelPoolHealth(Date.now()),
           ...(imageStudio ? { imageStudio } : {}),
+          ...(smartQuota ? { smartQuota } : {}),
           keyShield: {
             configured: Boolean(
               typeof env?.GEMINI_API_KEY === "string" &&
@@ -805,12 +808,27 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
       return jsonResponse({ ok: true, ...result });
     }
 
+    // --- Admin: Configure Global Smart Dynamic Quota Mode ---
+    if (path === "/api/admin/smart-quota" && request.method === "GET") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
+      const smartQuota = await getSmartQuotaState(db, Date.now());
+      return jsonResponse({ ok: true, smartQuota });
+    }
+    if (path === "/api/admin/smart-quota" && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 30, 60 * 1000);
+      const body = await readJsonBody(request, 8 * 1024);
+      const smartQuota = await updateSmartQuotaMode(db, body.mode, { actor: admin, ip });
+      return jsonResponse({ ok: true, smartQuota });
+    }
+
     // --- Admin: List Users (with per-user activity stats + global summary) ---
     if (path === "/api/admin/users" && request.method === "GET") {
       const admin = await requireAdminUser(request, env);
       enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
-      const { users, summary } = await listAdminUsersWithStats(db, Date.now());
-      return jsonResponse({ ok: true, users, summary });
+      const { users, summary, smartQuota } = await listAdminUsersWithStats(db, Date.now());
+      return jsonResponse({ ok: true, users, summary, ...(smartQuota ? { smartQuota } : {}) });
     }
 
     // --- Admin: List Password Reset Requests ---
