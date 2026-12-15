@@ -585,7 +585,7 @@
     setText("#account-greeting-prefix", isTask ? t("greetingTask") : t("greetingChat"));
     setText("#account-home-subtitle", isTask ? t("subtitleTask") : t("subtitleChat"));
     setText("#account-composer-mode", isTask ? t("taskModeName") : t("chatModeName"));
-    setText("#account-composer-hint", isTask ? t("composerHintTask") : t("composerHintChat"));
+    setText("#account-composer-hint", imageGenMode ? t("composerHintImage") : isTask ? t("composerHintTask") : t("composerHintChat"));
     setText("#account-cloud-badge-text", t("cloudBadge"));
     setText("#account-sidebar-footer-note", t("idleStatus"));
     setText("#account-workspace-note", t("workspaceNote"));
@@ -606,7 +606,7 @@
       searchInput.setAttribute("aria-label", sp);
     }
     if (promptInput) {
-      promptInput.placeholder = isTask ? t("promptTask") : t("promptChat");
+      promptInput.placeholder = imageGenMode ? t("promptImage") : isTask ? t("promptTask") : t("promptChat");
     }
     workspace.setAttribute("aria-label", t("wsAriaLabel"));
     q(".account-mode-nav", workspace)?.setAttribute("aria-label", t("navAriaLabel"));
@@ -698,10 +698,11 @@
     const effortCopyMap = {
       low: { model: t("effortLowModel"), label: t("effortLow"), sub: t("effortLowSub"), tip: t("effortLowTip") },
       medium: { model: t("effortMediumModel"), label: t("effortMedium"), sub: t("effortMediumSub"), tip: t("effortMediumTip") },
-      high: { model: t("effortHighModel"), label: t("effortHigh"), sub: t("effortHighSub"), tip: t("effortHighTip") }
+      high: { model: t("effortHighModel"), label: t("effortHigh"), sub: t("effortHighSub"), tip: t("effortHighTip") },
+      image: { model: t("effortImageModel"), label: t("effortImage"), sub: t("effortImageSub"), tip: t("effortImageTip") }
     };
     const isTaskLocked = chatMode === "task";
-    const effectiveEffort = getEffectiveEffort(chatMode);
+    const effectiveEffort = isTaskLocked ? "high" : imageGenMode ? "image" : getEffectiveEffort(chatMode);
     const activeEffortCopy = effortCopyMap[effectiveEffort] || effortCopyMap.low;
     if (effortTriggerText) {
       effortTriggerText.textContent = `${activeEffortCopy.model} · ${activeEffortCopy.label}`;
@@ -773,6 +774,8 @@
     }
     if (webSearchLabelEl) webSearchLabelEl.textContent = t("webSearchLabel");
     setWebSearchEnabled(webSearchEnabled, { persist: false });
+    if (imageGenLabelEl) imageGenLabelEl.textContent = t("imageGenLabel");
+    setImageGenMode(imageGenMode, { persist: false });
 
     settingsTitle.textContent = t("settingsTitle");
     settingsDesc.textContent = t("settingsDesc");
@@ -815,11 +818,26 @@
   }
 
   function setThinkingEffort(nextEffort, { focusButton = false, closeMenu = false } = {}) {
-    if (chatMode === "task" || !EFFORT_LEVELS.includes(nextEffort) || isSending) return;
+    if (chatMode === "task" || !MODEL_MENU_LEVELS.includes(nextEffort) || isSending) return;
+    if (nextEffort === "image") {
+      setImageGenMode(true, { persist: true, focusButton, closeMenu });
+      return;
+    }
+    if (imageGenMode) {
+      imageGenMode = false;
+      try {
+        localStorage.setItem(IMAGE_GEN_STORAGE_KEY, "0");
+      } catch {}
+    }
     thinkingEffort = nextEffort;
     try {
       localStorage.setItem(EFFORT_STORAGE_KEY, thinkingEffort);
     } catch {}
+    if (imageGenBtn) {
+      imageGenBtn.setAttribute("aria-pressed", "false");
+      imageGenBtn.title = t("imageGenOffTip");
+      imageGenBtn.setAttribute("aria-label", `${t("imageGenLabel")} — ${t("imageGenOffTip")}`);
+    }
     const labelKeyMap = {
       low: ["effortLowModel", "effortLow", "effortLowTip"],
       medium: ["effortMediumModel", "effortMedium", "effortMediumTip"],
@@ -838,6 +856,7 @@
       btn.tabIndex = active ? 0 : -1;
       if (active && focusButton) btn.focus({ preventScroll: true });
     });
+    syncComposerImagePromptUi();
     if (closeMenu) {
       closeComposerPopovers({ focusTrigger: "effort" });
     }
@@ -877,7 +896,8 @@
     if (willOpen) {
       effortBar.hidden = false;
       effortTrigger?.setAttribute("aria-expanded", "true");
-      const activeBtn = effortButtons.find(b => b.dataset.effort === thinkingEffort) || effortButtons[0];
+      const activeKey = imageGenMode ? "image" : thinkingEffort;
+      const activeBtn = effortButtons.find(b => b.dataset.effort === activeKey) || effortButtons[0];
       activeBtn?.focus({ preventScroll: true });
     }
   }
@@ -2117,6 +2137,7 @@
     if (promptInput) promptInput.disabled = sending;
     if (attachBtn) attachBtn.disabled = sending;
     if (webSearchBtn) webSearchBtn.disabled = sending;
+    if (imageGenBtn) imageGenBtn.disabled = sending;
     if (effortTrigger) effortTrigger.disabled = sending || chatMode === "task";
     effortButtons.forEach(btn => {
       btn.disabled = sending;
@@ -2162,7 +2183,7 @@
   }
 
   function renderWaitingNode(effort, mode, startedAt) {
-    const safeEffort = EFFORT_LEVELS.includes(effort) ? effort : "low";
+    const safeEffort = effort === "image" ? "image" : EFFORT_LEVELS.includes(effort) ? effort : "low";
     const isTask = mode === "task";
     const card = document.createElement("div");
     card.className = "account-wait-card";
@@ -2180,7 +2201,11 @@
     const emblem = document.createElement("span");
     emblem.className = "account-wait-emblem";
     emblem.setAttribute("aria-hidden", "true");
-    if (safeEffort === "low") {
+    if (safeEffort === "image") {
+      const palette = document.createElement("span");
+      palette.className = "account-wait-palette";
+      emblem.append(palette);
+    } else if (safeEffort === "low") {
       const bars = document.createElement("span");
       bars.className = "account-wait-bars";
       bars.append(
@@ -2205,26 +2230,30 @@
     const badge = document.createElement("span");
     badge.className = "account-wait-badge";
     badge.textContent =
-      safeEffort === "high"
-        ? t("effortHighModel")
-        : safeEffort === "medium"
-          ? t("effortMediumModel")
-          : t("effortLowModel");
+      safeEffort === "image"
+        ? t("effortImageModel")
+        : safeEffort === "high"
+          ? t("effortHighModel")
+          : safeEffort === "medium"
+            ? t("effortMediumModel")
+            : t("effortLowModel");
 
     const label = document.createElement("span");
     label.className = "account-wait-label";
     label.textContent =
-      safeEffort === "high"
-        ? isTask
-          ? t("waitingEffortHighTask")
-          : t("waitingEffortHigh")
-        : safeEffort === "medium"
+      safeEffort === "image"
+        ? t("waitingImageGen")
+        : safeEffort === "high"
           ? isTask
-            ? t("waitingEffortMediumTask")
-            : t("waitingEffortMedium")
-          : isTask
-            ? t("waitingEffortLowTask")
-            : t("waitingEffortLow");
+            ? t("waitingEffortHighTask")
+            : t("waitingEffortHigh")
+          : safeEffort === "medium"
+            ? isTask
+              ? t("waitingEffortMediumTask")
+              : t("waitingEffortMedium")
+            : isTask
+              ? t("waitingEffortLowTask")
+              : t("waitingEffortLow");
 
     const timerEl = document.createElement("span");
     timerEl.className = "account-wait-timer";
@@ -2247,6 +2276,74 @@
 
     card.append(rail, head, lines);
     return card;
+  }
+
+  function renderGeneratedImagesGrid(images, onRedraw = null) {
+    if (!Array.isArray(images) || images.length === 0) return null;
+    const grid = document.createElement("div");
+    grid.className = "account-gen-images";
+    for (const imgMeta of images) {
+      if (!imgMeta?.url) continue;
+      const card = document.createElement("figure");
+      card.className = "account-gen-image-card";
+
+      const zoomTrigger = document.createElement("button");
+      zoomTrigger.type = "button";
+      zoomTrigger.className = "account-gen-img-btn";
+      zoomTrigger.setAttribute("aria-label", t("imgZoomBtn"));
+      const imgEl = document.createElement("img");
+      imgEl.className = "account-gen-img";
+      imgEl.src = imgMeta.url;
+      imgEl.alt = imgMeta.prompt || "ChatDOG AI Image";
+      imgEl.loading = "lazy";
+      zoomTrigger.append(imgEl);
+      zoomTrigger.addEventListener("click", () => openImageLightbox(imgMeta));
+
+      const meta = document.createElement("figcaption");
+      meta.className = "account-gen-meta";
+      if (imgMeta.revisedPrompt) {
+        const promptDet = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.className = "account-gen-prompt";
+        summary.style.cursor = "pointer";
+        summary.textContent = t("imgPromptToggle");
+        const promptText = document.createElement("p");
+        promptText.className = "account-gen-prompt";
+        promptText.style.marginTop = "4px";
+        promptText.textContent = imgMeta.revisedPrompt;
+        promptDet.append(summary, promptText);
+        meta.append(promptDet);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "account-gen-actions";
+      const zoomBtn = document.createElement("button");
+      zoomBtn.type = "button";
+      zoomBtn.className = "account-gen-act";
+      zoomBtn.textContent = `🔍 ${t("imgZoomBtn")}`;
+      zoomBtn.addEventListener("click", () => openImageLightbox(imgMeta));
+
+      const ext = (imgMeta.mimeType || "").includes("svg") ? "svg" : (imgMeta.mimeType || "").includes("png") ? "png" : "jpg";
+      const dlLink = document.createElement("a");
+      dlLink.className = "account-gen-act";
+      dlLink.href = imgMeta.url;
+      dlLink.download = `chatdog-image-${String(imgMeta.id || "art").slice(0, 12)}.${ext}`;
+      dlLink.textContent = `⬇ ${t("imgDownloadBtn")}`;
+
+      actions.append(zoomBtn, dlLink);
+      if (typeof onRedraw === "function" && imgMeta.prompt) {
+        const redrawBtn = document.createElement("button");
+        redrawBtn.type = "button";
+        redrawBtn.className = "account-gen-act";
+        redrawBtn.textContent = `🎨 ${t("imgRedrawBtn")}`;
+        redrawBtn.addEventListener("click", () => onRedraw(imgMeta.prompt));
+        actions.append(redrawBtn);
+      }
+      meta.append(actions);
+      card.append(zoomTrigger, meta);
+      grid.append(card);
+    }
+    return grid.childElementCount > 0 ? grid : null;
   }
 
   function renderThread({ loading = false, animate = false, scrollToStart = false } = {}) {
@@ -2392,7 +2489,11 @@
               if (isSending) return;
               stopActiveTts();
               const prefixMessages = savedMessages.slice(0, prevUserIdx);
-              sendChatMessage(prevText, false, null, { baseMessagesOverride: prefixMessages });
+              const hadImages = Array.isArray(savedMessages[msgIndex]?.images) && savedMessages[msgIndex].images.length > 0;
+              sendChatMessage(prevText, false, null, {
+                baseMessagesOverride: prefixMessages,
+                ...(hadImages ? { forceImageGen: true } : {})
+              });
             };
           }
         }
@@ -2403,7 +2504,7 @@
     const renderAssistantBubble = (
       contentNode,
       withEnter,
-      { sources = null, rawContent = null, msgIndex = null, truncated = false } = {}
+      { sources = null, images = null, rawContent = null, msgIndex = null, truncated = false } = {}
     ) => {
       const div = document.createElement("div");
       div.className = "account-assistant-message" + (withEnter ? " message-enter" : "");
@@ -2415,6 +2516,12 @@
       const bodyWrap = document.createElement("div");
       bodyWrap.className = "account-assistant-body";
       bodyWrap.append(contentNode);
+
+      const imagesGrid = renderGeneratedImagesGrid(images, promptForRedraw => {
+        if (isSending) return;
+        sendChatMessage(promptForRedraw, false, null, { forceImageGen: true });
+      });
+      if (imagesGrid) bodyWrap.append(imagesGrid);
 
       if (truncated && msgIndex !== null) {
         bodyWrap.append(createTruncatedNoticeBar(msgIndex, !effectivePending && !busySending));
@@ -2455,6 +2562,7 @@
         threadSection.append(
           renderAssistantBubble(rendered, withEnter, {
             sources: msg?.sources || null,
+            images: Array.isArray(msg?.images) ? msg.images : null,
             rawContent: content,
             msgIndex: index,
             truncated: Boolean(msg?.truncated)
@@ -2639,6 +2747,18 @@
         disabled: isSending,
         run: () => {
           if (!isSending) setWebSearchEnabled(!webSearchEnabled, { persist: true });
+        }
+      },
+      {
+        id: "act:imggen",
+        section: "actions",
+        icon: "🎨",
+        title: t("cmdToggleImageGen"),
+        badge: imageGenMode ? t("cmdOn") : t("cmdOff"),
+        keywords: "image draw generate studio 製作圖片 繪圖 畫圖 生成图片 绘图 画像生成",
+        disabled: isSending,
+        run: () => {
+          if (!isSending) setImageGenMode(!imageGenMode, { persist: true });
         }
       }
     ];

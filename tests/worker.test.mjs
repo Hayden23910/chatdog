@@ -1851,12 +1851,13 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.deepEqual(allAbortModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
   assert.equal(allAbortEvents.find(e => e.type === "error")?.code, "upstream_timeout");
 
-  // 6) Frontend assets include exactly 3 effort levels (low/medium/high) & persistence hook
+  // 6) Frontend assets include effort levels (low/medium/high) + DOG Studio image mode & persistence hook
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-effort-bar"'));
-  assert.equal((PUBLIC_INDEX_HTML.match(/role="menuitemradio" data-effort="/g) || []).length, 3);
+  assert.equal((PUBLIC_INDEX_HTML.match(/role="menuitemradio" data-effort="/g) || []).length, 4);
   assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="low"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="medium"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="high"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="image"'));
   assert.equal(PUBLIC_INDEX_HTML.includes('data-effort="minimal"'), false);
   assert.ok(PUBLIC_APP_JS.includes("EFFORT_STORAGE_KEY"));
   assert.ok(PUBLIC_APP_JS.includes("thinkingEffort"));
@@ -4550,6 +4551,175 @@ test("v2.9.9 GitHub Actions CI, PR verification template & post-release checks e
   ]) {
     assert.ok(yml.includes(required), `Expected CI workflow marker: ${required}`);
   }
+});
+
+test("v2.10.0 AI Image Studio: Gemini prompt optimizer + Workers AI FLUX.1, D1 quota safety, isolation & frontend guards", async () => {
+  resetRateLimitsForTests();
+  const { resetImageSchemaCacheForTests } = await import("../src/image.js");
+  resetImageSchemaCacheForTests();
+
+  const sampleJpegBytes = new Uint8Array(128).fill(0xab);
+  sampleJpegBytes[0] = 0xff;
+  sampleJpegBytes[1] = 0xd8;
+  const sampleB64 = toBase64(sampleJpegBytes);
+
+  let aiCalls = [];
+  let shouldFailAi = false;
+  const env = makeEnv({
+    AI: {
+      async run(model, input) {
+        aiCalls.push({ model, input });
+        if (shouldFailAi) throw new Error("Workers AI synthetic failure");
+        return { image: sampleB64 };
+      }
+    }
+  });
+
+  // 1) Unauthenticated request blocked cleanly
+  const unauthRes = await handleFetch(
+    makeReq("/api/images", { method: "POST", body: { prompt: "a cyber dog" } }),
+    env
+  );
+  assert.equal(unauthRes.status, 401);
+
+  // 2) Register User A & User B
+  const regA = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "ArtUserA", password: "Password210!" } }),
+    env
+  );
+  assert.equal(regA.status, 201);
+  const cookieA = extractCookie(regA);
+
+  const regB = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "ArtUserB", password: "Password210!" } }),
+    env
+  );
+  assert.equal(regB.status, 201);
+  const cookieB = extractCookie(regB);
+
+  // 3) Mock Gemini prompt optimizer response
+  const geminiFetch = async url => {
+    assert.ok(String(url).includes(":generateContent"));
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    prompt: "A joyful Shiba Inu drinking pour-over coffee on a neon spacecraft deck, cinematic rim light",
+                    caption: "已為你畫好太空飲咖啡柴犬！"
+                  })
+                }
+              ]
+            }
+          }
+        ]
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  // 4) Failed generation rolls back daily quota cleanly
+  shouldFailAi = true;
+  const failGenRes = await handleFetch(
+    makeReq("/api/images", {
+      method: "POST",
+      cookie: cookieA,
+      body: { prompt: "幫我畫一隻柴犬", replyLang: "zh-Hant" }
+    }),
+    env,
+    geminiFetch
+  );
+  assert.equal(failGenRes.status, 502);
+  const quotaAfterFail = await (await handleFetch(makeReq("/api/images", { cookie: cookieA }), env)).json();
+  assert.equal(quotaAfterFail.quota.userUsed, 0);
+
+  // 5) Successful generation optimizes via Gemini + renders via FLUX.1 + serves privately to User A only
+  shouldFailAi = false;
+  const okGenRes = await handleFetch(
+    makeReq("/api/images", {
+      method: "POST",
+      cookie: cookieA,
+      body: { prompt: "幫我畫一隻喺太空飲咖啡嘅柴犬", replyLang: "zh-Hant" }
+    }),
+    env,
+    geminiFetch
+  );
+  assert.equal(okGenRes.status, 200);
+  const okData = await okGenRes.json();
+  assert.equal(okData.ok, true);
+  assert.equal(okData.model, "@cf/black-forest-labs/flux-1-schnell");
+  assert.equal(okData.reply, "已為你畫好太空飲咖啡柴犬！");
+  assert.ok(okData.image.url.startsWith("/api/images/"));
+  assert.equal(okData.quota.userUsed, 1);
+  assert.ok(aiCalls.at(-1).input.prompt.includes("Shiba Inu"));
+
+  // Same user fetches generated image binary cleanly
+  const imgAssetA = await handleFetch(makeReq(okData.image.url, { cookie: cookieA }), env);
+  assert.equal(imgAssetA.status, 200);
+  assert.equal(imgAssetA.headers.get("content-type"), "image/jpeg");
+  assert.equal(imgAssetA.headers.get("x-content-type-options"), "nosniff");
+  const rawBytes = new Uint8Array(await imgAssetA.arrayBuffer());
+  assert.equal(rawBytes.byteLength, 128);
+
+  // Cross-user isolation: User B must NOT access User A's generated image
+  const imgAssetB = await handleFetch(makeReq(okData.image.url, { cookie: cookieB }), env);
+  assert.equal(imgAssetB.status, 404);
+
+  // 6) Conversation persistence accepts assistant messages carrying generated image metadata
+  const saveConvRes = await handleFetch(
+    makeReq("/api/conversations", {
+      method: "POST",
+      cookie: cookieA,
+      body: {
+        mode: "chat",
+        messages: [
+          { role: "user", content: "幫我畫柴犬", at: Date.now() },
+          { role: "assistant", content: okData.reply, images: [okData.image], at: Date.now() }
+        ]
+      }
+    }),
+    env
+  );
+  assert.equal(saveConvRes.status, 200);
+
+  // 7) Daily quota cap enforces $0 ceiling cleanly
+  for (let i = 1; i < 8; i += 1) {
+    resetRateLimitsForTests();
+    const r = await handleFetch(
+      makeReq("/api/images", { method: "POST", cookie: cookieA, body: { prompt: `art #${i}` } }),
+      env,
+      geminiFetch
+    );
+    assert.equal(r.status, 200);
+  }
+  resetRateLimitsForTests();
+  const cappedRes = await handleFetch(
+    makeReq("/api/images", { method: "POST", cookie: cookieA, body: { prompt: "one too many" } }),
+    env,
+    geminiFetch
+  );
+  assert.equal(cappedRes.status, 429);
+  const cappedJson = await cappedRes.json();
+  assert.equal(cappedJson.error.code, "image_quota_exceeded");
+
+  // 8) Frontend & Wrangler guards
+  const wranglerRaw = fs.readFileSync(path.join(process.cwd(), "wrangler.jsonc"), "utf8");
+  assert.ok(wranglerRaw.includes('"binding": "AI"'));
+  for (const marker of [
+    "account-imggen-btn",
+    "account-lightbox-dialog",
+    "extractAutoImagePrompt",
+    "renderGeneratedImagesGrid",
+    "image_quota_exceeded"
+  ]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected Image Studio UI marker: ${marker}`);
+  }
+  assert.equal(/flash/i.test(PUBLIC_APP_JS), false, "No flash substring in frontend");
+  assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });
 
 

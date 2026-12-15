@@ -1143,6 +1143,7 @@ export async function deleteMemberAccount(db, userId, auditCtx = null) {
   if (!results?.[3]?.meta?.changes) {
     throw new AppError("not_found", "搵唔到可以刪除嘅會員帳戶。", 404);
   }
+  await db.prepare("DELETE FROM generated_images WHERE user_id = ?").bind(userId).run().catch(() => {});
   return {
     id: target.id,
     username: target.username

@@ -1,6 +1,7 @@
 import { PAGE_CSP, SECURITY_HEADERS, failResponse, htmlResponse } from "./http.js";
 import { getSessionUser, toPublicUser } from "./db.js";
 import { handleChatRequest, handleTranscribeRequest } from "./chat.js";
+import { handleImageRequest, handleServeImageAsset } from "./image.js";
 import { handleApiRequest } from "./api.js";
 import { renderAdminPage } from "./admin-page.js";
 
@@ -334,9 +335,22 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
       });
     }
 
-    // 4. AI Chat & Voice Transcription endpoints
+    // 4. AI Chat, Image Generation & Voice Transcription endpoints
     if (pathname === "/api/chat") {
       return handleChatRequest(request, env, fetchImpl, ctx);
+    }
+    if (pathname === "/api/images") {
+      return handleImageRequest(request, env, fetchImpl, ctx);
+    }
+    if (pathname.startsWith("/api/images/")) {
+      const rawSeg = pathname.slice("/api/images/".length);
+      let decodedSeg = "";
+      try {
+        decodedSeg = decodeURIComponent(rawSeg);
+      } catch {
+        return failResponse("not_found", "找不到呢張圖片。", 404);
+      }
+      return handleServeImageAsset(request, env, decodedSeg);
     }
     if (pathname === "/api/transcribe") {
       return handleTranscribeRequest(request, env, fetchImpl, ctx);

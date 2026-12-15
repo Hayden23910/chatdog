@@ -13,6 +13,7 @@ const SRC_FILES = [
   "src/admin-page.js",
   "src/pages.js",
   "src/chat.js",
+  "src/image.js",
   "src/api.js",
   "src/worker.js"
 ];
