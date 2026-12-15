@@ -1,6 +1,6 @@
-// ChatDOG Service Worker (v2.10.2)
+// ChatDOG Service Worker (v2.11.0)
 // Safe strategy: never cache /api/* or /admin; network-first for HTML/JS; true cache-first for immutable icons/images.
-const CACHE_NAME = "chatdog-static-v2.10.2";
+const CACHE_NAME = "chatdog-static-v2.11.0";
 const PRECACHE_ASSETS = [
   "/manifest.webmanifest",
   "/chatdog-mark.png",

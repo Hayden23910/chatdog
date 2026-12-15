@@ -4727,6 +4727,243 @@ test("v2.10.0 AI Image Studio: Gemini prompt optimizer + Workers AI FLUX.1, D1 q
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });
 
+test("v2.11.0 Admin DOG Bark health pool, per-account daily chat/image quotas, rollback, admin reset & custom limits", async () => {
+  resetRateLimitsForTests();
+  const originalFetch = globalThis.fetch;
+  const env = makeEnv({
+    AI: {
+      async run() {
+        return { image: Buffer.from(new Uint8Array(128).fill(7)).toString("base64") };
+      }
+    }
+  });
+
+  try {
+    // 1. Register a regular member and an admin account
+    const regRes = await handleFetch(
+      makeReq("/api/auth/register", {
+        method: "POST",
+        ip: "203.0.113.51",
+        body: {
+          username: "QuotaMember",
+          password: "Password123!"
+        }
+      }),
+      env
+    );
+    assert.equal(regRes.status, 201);
+    const regData = await regRes.json();
+    const memberId = regData.user.id;
+    const memberCookie = extractCookie(regRes);
+
+    // Check default /api/auth/me quota payload
+    const memberMeRes = await handleFetch(makeReq("/api/auth/me", { cookie: memberCookie }), env);
+    assert.equal(memberMeRes.status, 200);
+    const memberMeData = await memberMeRes.json();
+    assert.equal(memberMeData.quota.chatLimit, 40);
+    assert.equal(memberMeData.quota.chatUsed, 0);
+    assert.equal(memberMeData.quota.chatRemaining, 40);
+    assert.equal(memberMeData.quota.imageLimit, 8);
+    assert.equal(memberMeData.quota.imageRemaining, 8);
+
+    const adminRegRes = await handleFetch(
+      makeReq("/api/auth/register", {
+        method: "POST",
+        ip: "203.0.113.52",
+        body: {
+          username: "Hayden",
+          password: "AdminPassword123!",
+          adminCode: env.CHATDOG_ADMIN_PASSWORD
+        }
+      }),
+      env
+    );
+    assert.equal(adminRegRes.status, 201);
+    const adminCookie = extractCookie(adminRegRes);
+    const adminMeRes = await handleFetch(makeReq("/api/auth/me", { cookie: adminCookie }), env);
+    assert.equal(adminMeRes.status, 200);
+    const adminMeData = await adminMeRes.json();
+    assert.equal(adminMeData.quota.chatLimit, 120);
+    assert.equal(adminMeData.quota.imageLimit, 15);
+
+    // 2. Admin sets custom daily quota limits for member (chatLimit = 2, imageLimit = 3)
+    const badQuotaRes = await handleFetch(
+      makeReq(`/api/admin/users/${memberId}/quota`, {
+        method: "POST",
+        cookie: adminCookie,
+        ip: "203.0.113.52",
+        body: { chatLimit: 99999, imageLimit: 3 }
+      }),
+      env
+    );
+    assert.equal(badQuotaRes.status, 400);
+    assert.equal((await badQuotaRes.json()).error.code, "invalid_quota_limit");
+
+    const setQuotaRes = await handleFetch(
+      makeReq(`/api/admin/users/${memberId}/quota`, {
+        method: "POST",
+        cookie: adminCookie,
+        ip: "203.0.113.52",
+        body: { chatLimit: 2, imageLimit: 3 }
+      }),
+      env
+    );
+    assert.equal(setQuotaRes.status, 200);
+    const setQuotaData = await setQuotaRes.json();
+    assert.equal(setQuotaData.quota.chatLimit, 2);
+    assert.equal(setQuotaData.quota.imageLimit, 3);
+    assert.equal(setQuotaData.quota.custom, true);
+
+    // 3. Upstream failure must roll back daily chat quota reservation
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "upstream down" } }), { status: 500 });
+    const failedChatRes = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie: memberCookie,
+        ip: "203.0.113.51",
+        body: {
+          mode: "chat",
+          modelTier: "fast",
+          stream: false,
+          messages: [{ role: "user", content: "hi" }]
+        }
+      }),
+      env
+    );
+    assert.ok(failedChatRes.status >= 500);
+
+    const meAfterFailRes = await handleFetch(makeReq("/api/auth/me", { cookie: memberCookie }), env);
+    const meAfterFailData = await meAfterFailRes.json();
+    assert.equal(meAfterFailData.quota.chatUsed, 0);
+    assert.equal(meAfterFailData.quota.chatRemaining, 2);
+
+    // 4. Successful chats consume quota until daily limit (2) is reached, then 3rd returns 429 daily_chat_quota_exceeded
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Hello from ChatDOG" }] }, finishReason: "STOP" }]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+
+    for (let i = 0; i < 2; i += 1) {
+      const okChat = await handleFetch(
+        makeReq("/api/chat", {
+          method: "POST",
+          cookie: memberCookie,
+          ip: "203.0.113.51",
+          body: {
+            mode: "chat",
+            modelTier: "fast",
+            stream: false,
+            messages: [{ role: "user", content: `turn ${i + 1}` }]
+          }
+        }),
+        env
+      );
+      assert.equal(okChat.status, 200);
+    }
+
+    const blockedChatRes = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie: memberCookie,
+        ip: "203.0.113.51",
+        body: {
+          mode: "chat",
+          modelTier: "fast",
+          stream: false,
+          messages: [{ role: "user", content: "turn 3 blocked" }]
+        }
+      }),
+      env
+    );
+    assert.equal(blockedChatRes.status, 429);
+    const blockedChatData = await blockedChatRes.json();
+    assert.equal(blockedChatData.error.code, "daily_chat_quota_exceeded");
+
+    // 5. Image Studio honors custom imageLimit (3) and updates admin overview health.imageStudio & users[].quota
+    const imgRes = await handleFetch(
+      makeReq("/api/images", {
+        method: "POST",
+        cookie: memberCookie,
+        ip: "203.0.113.51",
+        body: { prompt: "a cybernetic corgi on mars" }
+      }),
+      env
+    );
+    assert.equal(imgRes.status, 200);
+    const imgData = await imgRes.json();
+    assert.equal(imgData.quota.userLimit, 3);
+    assert.equal(imgData.quota.userUsed, 1);
+    assert.equal(imgData.quota.userRemaining, 2);
+
+    const overviewRes = await handleFetch(makeReq("/api/admin/overview", { cookie: adminCookie }), env);
+    assert.equal(overviewRes.status, 200);
+    const overviewData = await overviewRes.json();
+    assert.equal(overviewData.health.imageStudio.aiBound, true);
+    assert.equal(overviewData.health.imageStudio.dailyUsed, 1);
+    assert.equal(overviewData.health.imageStudio.dailyLimit, 30);
+    assert.equal(overviewData.health.imageStudio.totalStoredImages, 1);
+
+    const trackedMember = overviewData.users.find((u) => u.id === memberId);
+    assert.ok(trackedMember);
+    assert.equal(trackedMember.quota.chatUsed, 2);
+    assert.equal(trackedMember.quota.chatRemaining, 0);
+    assert.equal(trackedMember.quota.imageUsed, 1);
+    assert.equal(trackedMember.quota.imageRemaining, 2);
+
+    // 6. Admin resets today's usage -> chat & image used reset to 0 and audit logs record both actions
+    const resetRes = await handleFetch(
+      makeReq(`/api/admin/users/${memberId}/reset-quota`, {
+        method: "POST",
+        cookie: adminCookie,
+        ip: "203.0.113.52"
+      }),
+      env
+    );
+    assert.equal(resetRes.status, 200);
+    const resetData = await resetRes.json();
+    assert.equal(resetData.quota.chatUsed, 0);
+    assert.equal(resetData.quota.chatRemaining, 2);
+    assert.equal(resetData.quota.imageUsed, 0);
+    assert.equal(resetData.quota.imageRemaining, 3);
+
+    const overviewAfterResetRes = await handleFetch(makeReq("/api/admin/overview", { cookie: adminCookie }), env);
+    const overviewAfterReset = await overviewAfterResetRes.json();
+    const auditActions = new Set((overviewAfterReset.auditLogs || []).map((log) => log.action));
+    assert.ok(auditActions.has("update_user_quota"));
+    assert.ok(auditActions.has("reset_user_quota"));
+
+    // 7. Admin HTML + built frontend bundle contain DOG Bark & quota UI markers without .innerHTML or flash
+    const adminHtmlRes = await handleFetch(makeReq("/admin", { cookie: adminCookie }), env);
+    assert.equal(adminHtmlRes.status, 200);
+    const adminHtml = await adminHtmlRes.text();
+    for (const marker of [
+      "今日剩餘用量",
+      "detail-quota-summary",
+      "detail-quota-chat-input",
+      "detail-quota-image-input",
+      "detail-quota-save-btn",
+      "detail-quota-reset-btn"
+    ]) {
+      assert.ok(adminHtml.includes(marker), `Expected /admin HTML marker: ${marker}`);
+    }
+    for (const marker of [
+      "health-pool-dog-bark",
+      "errChatQuotaExceeded",
+      "daily_chat_quota_exceeded",
+      "invalid_quota_limit"
+    ]) {
+      assert.ok(PUBLIC_APP_JS.includes(marker), `Expected PUBLIC_APP_JS marker: ${marker}`);
+    }
+    assert.equal(/flash/i.test(PUBLIC_APP_JS), false, "No flash substring in frontend");
+    assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 
 
 

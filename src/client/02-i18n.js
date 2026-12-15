@@ -573,7 +573,8 @@
       errImageGlobalQuota: "全站今日免費 AI 繪圖安全額度已達上限，將於 00:00 UTC 重置。",
       errImageUnavailable: "AI 繪圖引擎尚未就緒，請稍後再試。",
       errImageFailed: "AI 繪圖暫時忙碌或無法生成，請換個描述再試。",
-      errInvalidImagePrompt: "請輸入想製作圖片嘅描述文字。"
+      errInvalidImagePrompt: "請輸入想製作圖片嘅描述文字。",
+      errChatQuotaExceeded: "今日帳戶 AI 對話免費額度已用完，聽日 00:00 UTC 自動重置。"
     },
     "zh-Hans": {
       pageTitle: "ChatDOG — 好点子，值得有人同行",
@@ -880,7 +881,8 @@
       errImageGlobalQuota: "全站今日免费 AI 绘图安全额度已达上限，将于 00:00 UTC 重置。",
       errImageUnavailable: "AI 绘图引擎尚未就绪，请稍后再试。",
       errImageFailed: "AI 绘图暂时忙碌或无法生成，请换个描述再试。",
-      errInvalidImagePrompt: "请输入想制作图片的描述文字。"
+      errInvalidImagePrompt: "请输入想制作图片的描述文字。",
+      errChatQuotaExceeded: "今日账户 AI 对话免费额度已用完，明天 00:00 UTC 自动重置。"
     },
     en: {
       pageTitle: "ChatDOG — Good company for big ideas",
@@ -1187,7 +1189,8 @@
       errImageGlobalQuota: "Daily site-wide free image limit reached to stay $0. Resets at 00:00 UTC.",
       errImageUnavailable: "AI image engine is unavailable right now.",
       errImageFailed: "Image generation failed temporarily. Please try a different prompt.",
-      errInvalidImagePrompt: "Please enter a description for the image you want to create."
+      errInvalidImagePrompt: "Please enter a description for the image you want to create.",
+      errChatQuotaExceeded: "Your daily free AI chat quota is used up. Resets at 00:00 UTC."
     },
     ja: {
       pageTitle: "ChatDOG — いいアイデアに、いい仲間を",
@@ -1494,7 +1497,8 @@
       errImageGlobalQuota: "サイト全体の本日無料画像枠の上限に達しました（00:00 UTC リセット）。",
       errImageUnavailable: "画像生成エンジンは現在利用できません。",
       errImageFailed: "画像生成に失敗しました。別の説明で再度お試しください。",
-      errInvalidImagePrompt: "生成したい画像の説明を入力してください。"
+      errInvalidImagePrompt: "生成したい画像の説明を入力してください。",
+      errChatQuotaExceeded: "本日の AI チャット無料枠を使い切りました（00:00 UTC リセット）。"
     }
   };
 

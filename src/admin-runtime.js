@@ -109,6 +109,11 @@ export function createChatdogAdminConsole(opts) {
   const detailCreated = byId("detail-created");
   const detailLastActive = byId("detail-last-active");
   const detailStorage = byId("detail-storage");
+  const detailQuotaSummary = byId("detail-quota-summary");
+  const detailQuotaChatInput = byId("detail-quota-chat-input");
+  const detailQuotaImgInput = byId("detail-quota-image-input");
+  const detailQuotaSaveBtn = byId("detail-quota-save-btn");
+  const detailQuotaResetBtn = byId("detail-quota-reset-btn");
   const detailHistory = byId("detail-reset-history");
   const detailActions = byId("detail-actions");
   const detailCloseBtn = byId("detail-close-btn");
@@ -1169,6 +1174,19 @@ export function createChatdogAdminConsole(opts) {
     if (detailStorage) {
       detailStorage.textContent = formatBytes(user.storageBytes || 0);
     }
+    const uq = user.quota || { chatRemaining: 0, chatLimit: 40, imageRemaining: 0, imageLimit: 8, custom: false };
+    if (detailQuotaSummary) {
+      detailQuotaSummary.textContent =
+        "對話 " + uq.chatRemaining + "/" + uq.chatLimit + " · DOG Bark " + uq.imageRemaining + "/" + uq.imageLimit + (uq.custom ? "（自訂）" : "");
+    }
+    if (detailQuotaChatInput) {
+      detailQuotaChatInput.value = uq.custom ? String(uq.chatLimit) : "";
+      detailQuotaChatInput.placeholder = isAdmin ? "預設 120" : "預設 40";
+    }
+    if (detailQuotaImgInput) {
+      detailQuotaImgInput.value = uq.custom ? String(uq.imageLimit) : "";
+      detailQuotaImgInput.placeholder = isAdmin ? "預設 15" : "預設 8";
+    }
 
     if (detailHistory) {
       detailHistory.replaceChildren();
@@ -1281,6 +1299,47 @@ export function createChatdogAdminConsole(opts) {
       if (ok) showToast("已複製用戶 ID", "ok");
     });
   }
+  if (detailQuotaSaveBtn) {
+    detailQuotaSaveBtn.addEventListener("click", async () => {
+      if (!activeDetailUserId) return;
+      detailQuotaSaveBtn.disabled = true;
+      try {
+        const rawChat = detailQuotaChatInput ? detailQuotaChatInput.value.trim() : "";
+        const rawImg = detailQuotaImgInput ? detailQuotaImgInput.value.trim() : "";
+        await api("/api/admin/users/" + encodeURIComponent(activeDetailUserId) + "/quota", {
+          method: "POST",
+          body: JSON.stringify({
+            chatLimit: rawChat ? Number(rawChat) : null,
+            imageLimit: rawImg ? Number(rawImg) : null
+          })
+        });
+        showToast("已更新帳戶每日限額", "ok");
+        await loadAll({ silent: true });
+      } catch (err) {
+        handleApiError(err);
+      } finally {
+        detailQuotaSaveBtn.disabled = false;
+      }
+    });
+  }
+  if (detailQuotaResetBtn) {
+    detailQuotaResetBtn.addEventListener("click", async () => {
+      if (!activeDetailUserId) return;
+      detailQuotaResetBtn.disabled = true;
+      try {
+        await api("/api/admin/users/" + encodeURIComponent(activeDetailUserId) + "/reset-quota", {
+          method: "POST",
+          body: "{}"
+        });
+        showToast("已重設帳戶今日已用量", "ok");
+        await loadAll({ silent: true });
+      } catch (err) {
+        handleApiError(err);
+      } finally {
+        detailQuotaResetBtn.disabled = false;
+      }
+    });
+  }
 
   // --- Filtered Lists & CSV Export ---
   function getFilteredSortedUsers() {
@@ -1298,6 +1357,12 @@ export function createChatdogAdminConsole(opts) {
       copy.sort((a, b) => (Number(b.lastActiveAt) || 0) - (Number(a.lastActiveAt) || 0));
     } else if (userSort === "conversations") {
       copy.sort((a, b) => (Number(b.conversationCount) || 0) - (Number(a.conversationCount) || 0));
+    } else if (userSort === "quota") {
+      copy.sort((a, b) => {
+        const aRem = (Number(a.quota?.chatRemaining ?? 999)) + (Number(a.quota?.imageRemaining ?? 999)) * 4;
+        const bRem = (Number(b.quota?.chatRemaining ?? 999)) + (Number(b.quota?.imageRemaining ?? 999)) * 4;
+        return aRem - bRem;
+      });
     } else if (userSort === "storage") {
       copy.sort((a, b) => (Number(b.storageBytes) || 0) - (Number(a.storageBytes) || 0));
     } else if (userSort === "name") {
@@ -1432,6 +1497,41 @@ export function createChatdogAdminConsole(opts) {
         pill.append(dot, txt);
         frag.append(pill);
       }
+      if (cachedHealth.imageStudio) {
+        const bark = cachedHealth.imageStudio;
+        const used = Number(bark.dailyUsed || 0);
+        const limit = Number(bark.dailyLimit || 30);
+        const aiReady = Boolean(bark.aiBound);
+        const barkState = !aiReady ? "degraded" : used >= limit ? "cooldown" : "healthy";
+        const barkPill = document.createElement("span");
+        barkPill.className = "pool-pill";
+        barkPill.id = "health-pool-dog-bark";
+        barkPill.setAttribute("data-state", barkState);
+        barkPill.title =
+          "DOG Bark（" +
+          String(bark.model || "FLUX.1") +
+          "）：今日全站已生成 " +
+          used +
+          " / " +
+          limit +
+          " 張（剩餘 " +
+          Math.max(0, limit - used) +
+          " 張）· 雲端圖庫共 " +
+          Number(bark.totalStoredImages || 0) +
+          " 張";
+        const dot = document.createElement("span");
+        dot.className = "pool-dot";
+        dot.setAttribute("aria-hidden", "true");
+        const txt = document.createElement("span");
+        const barkSuffix = !aiReady
+          ? "未綁定"
+          : used >= limit
+            ? "今日額滿 (" + used + "/" + limit + ")"
+            : "正常 (" + used + "/" + limit + ")";
+        txt.textContent = "DOG Bark · " + barkSuffix;
+        barkPill.append(dot, txt);
+        frag.append(barkPill);
+      }
       healthPools.replaceChildren(frag);
     }
   }
@@ -1471,7 +1571,9 @@ export function createChatdogAdminConsole(opts) {
     bulk_revoke_sessions: { label: "批次登出", cls: "badge badge-pending" },
     bulk_disable_users: { label: "批次停用", cls: "badge badge-danger" },
     bulk_enable_users: { label: "批次啟用", cls: "badge badge-done" },
-    housekeeping: { label: "資料庫清理", cls: "badge badge-lime" }
+    housekeeping: { label: "資料庫清理", cls: "badge badge-lime" },
+    reset_user_quota: { label: "重設用量", cls: "badge badge-cyan" },
+    update_user_quota: { label: "調整限額", cls: "badge badge-lime" }
   };
 
   function renderAuditLogs() {
@@ -1540,6 +1642,10 @@ export function createChatdogAdminConsole(opts) {
         "Conversations",
         "Chats",
         "Tasks",
+        "Chat Remaining",
+        "Chat Daily Limit",
+        "DOG Bark Remaining",
+        "DOG Bark Daily Limit",
         "Active Sessions",
         "Last Active",
         "Created At"
@@ -1555,6 +1661,10 @@ export function createChatdogAdminConsole(opts) {
             u.conversationCount || 0,
             u.chatCount || 0,
             u.taskCount || 0,
+            u.quota ? u.quota.chatRemaining : "",
+            u.quota ? u.quota.chatLimit : "",
+            u.quota ? u.quota.imageRemaining : "",
+            u.quota ? u.quota.imageLimit : "",
             u.activeSessions || 0,
             u.lastActiveAt ? new Date(u.lastActiveAt).toISOString() : "",
             u.createdAt ? new Date(u.createdAt).toISOString() : ""
@@ -1762,7 +1872,7 @@ export function createChatdogAdminConsole(opts) {
     if (!filtered.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 6;
+      td.colSpan = 7;
       td.className = "empty-cell";
       td.textContent = cachedUsers.length ? "目前無符合篩選或搜尋條件的帳戶。" : "目前未有帳戶。";
       tr.append(td);
@@ -1817,6 +1927,33 @@ export function createChatdogAdminConsole(opts) {
       sessLine.textContent = isOnline ? user.activeSessions + " 裝置在線" : "目前離線";
       activityTd.append(convLine, sessLine);
 
+      const quotaTd = document.createElement("td");
+      quotaTd.className = "quota-cell";
+      const q = user.quota || { chatRemaining: 0, chatLimit: isAdmin ? 120 : 40, imageRemaining: 0, imageLimit: isAdmin ? 15 : 8, custom: false };
+      const getQuotaLevel = (rem, lim) => (rem <= 0 ? "empty" : rem <= Math.max(1, Math.floor(lim * 0.25)) ? "warn" : "ok");
+      const chatQLine = document.createElement("div");
+      chatQLine.className = "quota-line";
+      const chatQTag = document.createElement("span");
+      chatQTag.className = "quota-tag";
+      chatQTag.textContent = "對話" + (q.custom ? " · 自訂" : "");
+      const chatQVal = document.createElement("span");
+      chatQVal.className = "quota-val";
+      chatQVal.setAttribute("data-level", getQuotaLevel(q.chatRemaining, q.chatLimit));
+      chatQVal.textContent = q.chatRemaining + "/" + q.chatLimit;
+      chatQLine.append(chatQTag, chatQVal);
+
+      const imgQLine = document.createElement("div");
+      imgQLine.className = "quota-line";
+      const imgQTag = document.createElement("span");
+      imgQTag.className = "quota-tag";
+      imgQTag.textContent = "DOG Bark";
+      const imgQVal = document.createElement("span");
+      imgQVal.className = "quota-val";
+      imgQVal.setAttribute("data-level", getQuotaLevel(q.imageRemaining, q.imageLimit));
+      imgQVal.textContent = q.imageRemaining + "/" + q.imageLimit;
+      imgQLine.append(imgQTag, imgQVal);
+      quotaTd.append(chatQLine, imgQLine);
+
       const timeTd = document.createElement("td");
       timeTd.className = "mono-cell";
       const lastAct = document.createElement("div");
@@ -1860,7 +1997,7 @@ export function createChatdogAdminConsole(opts) {
       }
 
       actionTd.append(btnGroup);
-      tr.append(checkTd, nameTd, roleStatusTd, activityTd, timeTd, actionTd);
+      tr.append(checkTd, nameTd, roleStatusTd, activityTd, quotaTd, timeTd, actionTd);
       fragment.append(tr);
     }
     userRows.replaceChildren(fragment);

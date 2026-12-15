@@ -10,7 +10,7 @@ import {
   redactSecrets
 } from "./http.js";
 import { acquireConcurrencySlot, checkRateLimit, releaseConcurrencySlot } from "./rate-limit.js";
-import { getSessionUser, readSessionCookie } from "./db.js";
+import { getSessionUser, readSessionCookie, reserveDailyChatQuota, rollbackDailyChatQuota } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
   // 最快檔 (low / DOG Lite)：15-RPM 3.5-flash-lite (low) 打頭陣，把 5-RPM 模型留給 Pro/Ultra -> 3.8-flash (low) -> 4-hydrogen (low 兜底)
@@ -1076,7 +1076,7 @@ async function handleStreamingChat(
   fetchImpl,
   deadlineAt,
   hasAttachments = false,
-  { webSearch = false, customInstructions = "", replyLang = "zh-Hant", apiKey = null, onRelease = null } = {}
+  { webSearch = false, customInstructions = "", replyLang = "zh-Hant", apiKey = null, onRelease = null, onRollbackQuota = null } = {}
 ) {
   const startedAt = Date.now();
   const encoder = new TextEncoder();
@@ -1091,6 +1091,13 @@ async function handleStreamingChat(
   let detachExternal = null;
   let keepaliveTimer = null;
   let cancelled = false;
+  let producedVisibleOutput = false;
+  let quotaHandled = false;
+  const rollbackQuotaOnce = async () => {
+    if (quotaHandled || producedVisibleOutput || !onRollbackQuota) return;
+    quotaHandled = true;
+    await Promise.resolve(onRollbackQuota()).catch(() => {});
+  };
 
   const stopKeepalive = () => {
     if (keepaliveTimer) {
@@ -1282,6 +1289,7 @@ async function handleStreamingChat(
                 })
               );
               const bufferedSources = extractGroundingSources(candidate, new Set());
+              producedVisibleOutput = true;
               safeEnqueue(encodeSseEvent(encoder, { type: "delta", text }));
               if (bufferedSources.length > 0) {
                 safeEnqueue(encodeSseEvent(encoder, { type: "sources", sources: bufferedSources }));
@@ -1499,6 +1507,7 @@ async function handleStreamingChat(
             };
 
             try {
+              producedVisibleOutput = true;
               safeEnqueue(encodeSseEvent(encoder, { type: "delta", text: firstText }));
 
               if (!streamFinishedEarly) {
@@ -1780,6 +1789,9 @@ async function handleStreamingChat(
         stopKeepalive();
         detachExternal?.();
         detachExternal = null;
+        if (!producedVisibleOutput) {
+          await rollbackQuotaOnce();
+        }
         onRelease?.();
       }
     },
@@ -1791,6 +1803,9 @@ async function handleStreamingChat(
       activeIterator?.return?.().catch(() => {});
       detachExternal?.();
       detachExternal = null;
+      if (!producedVisibleOutput) {
+        void rollbackQuotaOnce();
+      }
       onRelease?.();
     }
   });
@@ -1988,8 +2003,29 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     return failResponse("service_not_configured", "AI 服務尚未設定好，請稍後再試。", 503);
   }
 
+  let chatQuotaReservation = null;
+  if (sessionUser?.id && env?.DB) {
+    try {
+      chatQuotaReservation = await reserveDailyChatQuota(env.DB, sessionUser, Date.now());
+    } catch (error) {
+      if (error instanceof AppError) {
+        return failResponse(error.code, error.message, error.status, error.headers || {});
+      }
+      throw error;
+    }
+  }
+  const rollbackChatQuota = async () => {
+    if (!chatQuotaReservation || !env?.DB) return;
+    const resToRollback = chatQuotaReservation;
+    chatQuotaReservation = null;
+    await rollbackDailyChatQuota(env.DB, resToRollback);
+  };
+
   const concShield = acquireAiConcurrencyShield(request, sessionUser);
-  if (!concShield.ok) return concShield.response;
+  if (!concShield.ok) {
+    await rollbackChatQuota();
+    return concShield.response;
+  }
 
   const startedAt = Date.now();
   const { budget: effortBudgetMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
@@ -2005,9 +2041,10 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
         fetchImpl,
         deadlineAt,
         hasAttachments,
-        { webSearch, customInstructions, replyLang, apiKey, onRelease: concShield.release }
+        { webSearch, customInstructions, replyLang, apiKey, onRelease: concShield.release, onRollbackQuota: rollbackChatQuota }
       );
     } catch (streamInitError) {
+      await rollbackChatQuota();
       concShield.release();
       throw streamInitError;
     }
@@ -2068,6 +2105,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       }
 
       if (result?.contentFiltered) {
+        await rollbackChatQuota();
         return failResponse(
           "content_filtered",
           "內容可能觸及安全限制，請換個表達方式再試。",
@@ -2125,6 +2163,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   const status = lastFailure?.response?.status;
+  await rollbackChatQuota();
   if (status === 429) {
     return failResponse(
       "rate_limited",
