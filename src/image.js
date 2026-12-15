@@ -186,7 +186,7 @@ function buildLocalPreviewMockSvgBase64(promptText, revisedPrompt) {
     `<rect width="1024" height="1024" fill="url(#g1)"/>` +
     `<circle cx="512" cy="450" r="220" fill="none" stroke="url(#ring)" stroke-width="14" opacity="0.9"/>` +
     `<circle cx="512" cy="450" r="145" fill="#0b1224" fill-opacity="0.72" stroke="#bae6fd" stroke-opacity="0.45" stroke-width="3"/>` +
-    `<text x="512" y="440" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="38" font-weight="700">ChatDOG Image Studio</text>` +
+    `<text x="512" y="440" text-anchor="middle" fill="#e2e8f0" font-family="system-ui,sans-serif" font-size="38" font-weight="700">ChatDOG · DOG Bark</text>` +
     `<text x="512" y="492" text-anchor="middle" fill="#93c5fd" font-family="system-ui,sans-serif" font-size="24">LOCAL PREVIEW MOCK (FLUX.1 Ready)</text>` +
     `<rect x="96" y="730" width="832" height="184" rx="24" fill="#090e1d" fill-opacity="0.82" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="2"/>` +
     `<text x="512" y="795" text-anchor="middle" fill="#f8fafc" font-family="system-ui,sans-serif" font-size="28" font-weight="600">${safeTitle}</text>` +

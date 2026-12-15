@@ -1851,7 +1851,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.deepEqual(allAbortModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
   assert.equal(allAbortEvents.find(e => e.type === "error")?.code, "upstream_timeout");
 
-  // 6) Frontend assets include effort levels (low/medium/high) + DOG Studio image mode & persistence hook
+  // 6) Frontend assets include effort levels (low/medium/high) + DOG Bark image mode & persistence hook
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-effort-bar"'));
   assert.equal((PUBLIC_INDEX_HTML.match(/role="menuitemradio" data-effort="/g) || []).length, 4);
   assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="low"'));
@@ -4710,14 +4710,16 @@ test("v2.10.0 AI Image Studio: Gemini prompt optimizer + Workers AI FLUX.1, D1 q
   const wranglerRaw = fs.readFileSync(path.join(process.cwd(), "wrangler.jsonc"), "utf8");
   assert.ok(wranglerRaw.includes('"binding": "AI"'));
   for (const marker of [
+    "DOG Bark",
     "account-imggen-btn",
     "account-lightbox-dialog",
     "extractAutoImagePrompt",
     "renderGeneratedImagesGrid",
     "image_quota_exceeded"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected Image Studio UI marker: ${marker}`);
+    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected DOG Bark UI marker: ${marker}`);
   }
+  assert.ok(PUBLIC_INDEX_HTML.includes("DOG Bark"));
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false, "No flash substring in frontend");
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });

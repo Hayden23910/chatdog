@@ -2755,7 +2755,7 @@
         icon: "🎨",
         title: t("cmdToggleImageGen"),
         badge: imageGenMode ? t("cmdOn") : t("cmdOff"),
-        keywords: "image draw generate studio 製作圖片 繪圖 畫圖 生成图片 绘图 画像生成",
+        keywords: "image draw generate studio bark dog 製作圖片 繪圖 畫圖 生成图片 绘图 画像生成",
         disabled: isSending,
         run: () => {
           if (!isSending) setImageGenMode(!imageGenMode, { persist: true });
