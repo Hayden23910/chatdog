@@ -38,6 +38,9 @@
       "database_id": "83c91798-58ca-4893-a0a7-fb1a1cfeeeaa"
     }
   ],
+  "ai": {
+    "binding": "AI"
+  },
   "vars": {
     "TURNSTILE_SITEKEY": "0x4AAAAAAGuMR7t81JWje8rF",
     "TURNSTILE_HOSTNAMES": "chatdog.bigvincent.workers.dev"

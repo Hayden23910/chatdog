@@ -293,6 +293,52 @@
     return { reply: fullReply, model, truncated: truncated || !receivedDone, sources };
   }
 
+  function extractAutoImagePrompt(rawText, attachments = [], isContinueAppend = false, opts = {}) {
+    const text = String(rawText || "").trim();
+    if (!text) return null;
+    if (opts?.forceImageGen) return text;
+    if (isContinueAppend) return null;
+    const slashMatch = /^\/(?:imagine|image|draw|畫圖|畫|画图|画)\s+([\s\S]+)$/i.exec(text);
+    if (slashMatch?.[1]?.trim()) {
+      return slashMatch[1].trim();
+    }
+    if (imageGenMode) {
+      return text;
+    }
+    if (Array.isArray(attachments) && attachments.length > 0) return null;
+    if (
+      /\b(python|javascript|typescript|html|css|svg|canvas|react|mermaid|code|script|tutorial|explain)\b/i.test(text) ||
+      /(點樣|如何|怎麼|為什麼|程式|代碼|語法|步驟|教學|原理)/.test(text)
+    ) {
+      return null;
+    }
+    if (
+      /(?:幫我|帮我|請|请|可唔可以|麻煩|麻烦)?(?:畫|画|繪製|绘制|製作|制作|生成|整|做)(?:出|返)?(?:一張|一幅|一隻|一個|一张|一幅|一只|一个|張|幅|张)?.*?(?:圖片|图片|畫作|画作|插畫|插画|海報|海报|桌布|壁紙|壁纸|頭像|头像|風景圖|风景图|logo|画像|イラスト)/i.test(
+        text
+      ) ||
+      /^(?:幫我|帮我|請|请)?(?:畫|画|繪製|绘制|生成一張|生成一张|製作一張|制作一张|整張|整张)(?:一?(?:張|幅|隻|個|张|只|个))?.{2,}/i.test(
+        text
+      ) ||
+      /^(?:please\s+)?(?:draw|paint|sketch|generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|wallpaper|poster|logo|icon)\b/i.test(
+        text
+      )
+    ) {
+      return text;
+    }
+    return null;
+  }
+
+  async function requestGeneratedImage(promptText, signal) {
+    return apiRequest("/api/images", {
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        prompt: promptText,
+        replyLang: currentLanguage
+      })
+    });
+  }
+
   async function sendChatMessage(rawText, isRetry = false, retryAttachments = null, opts = {}) {
     if (isSending || isTranscribing || isRequestingMic || isSettlingRecorder || !currentUser || !promptInput) return;
     if (isLiveDictating || isAiRecording) {
@@ -324,8 +370,10 @@
     }
 
     const storedAttachments = toStoredAttachmentMeta(turnAttachments);
+    const detectedImagePrompt = extractAutoImagePrompt(text, turnAttachments, isContinueAppend, opts);
+    const isImageRequest = Boolean(detectedImagePrompt);
     const requestMode = chatMode;
-    const requestEffort = getEffectiveEffort(requestMode);
+    const requestEffort = isImageRequest ? "image" : getEffectiveEffort(requestMode);
     const isNewConv = !activeConversation;
     const baseConversation = activeConversation
       ? {
@@ -435,9 +483,10 @@
 
     const persistTurn = (
       replyText,
-      { stopped = false, streamedVisibly = false, sources = [], truncated = false } = {}
+      { stopped = false, streamedVisibly = false, sources = [], images = [], truncated = false } = {}
     ) => {
       const cleanReply = replyText.trim();
+      const hasImages = Array.isArray(images) && images.length > 0;
       const now = Date.now();
       const existingMessages = baseConversation?.messages ? baseConversation.messages.slice() : [];
       let updatedMessages;
@@ -474,6 +523,7 @@
           role: "assistant",
           content: cleanReply,
           at: Date.now(),
+          ...(hasImages ? { images } : {}),
           ...(Array.isArray(sources) && sources.length > 0 ? { sources } : {}),
           ...(stopped || truncated ? { truncated: true } : {})
         };
@@ -670,11 +720,30 @@
     failedTurns.delete(pendingKey);
     setSendingState(true);
     if (chatStatus) {
-      chatStatus.textContent = requestMode === "task" ? t("waitingTask") : t("waitingChat");
+      chatStatus.textContent = isImageRequest
+        ? t("waitingImageGen")
+        : requestMode === "task"
+          ? t("waitingTask")
+          : t("waitingChat");
     }
     renderThread({ loading: true, animate: true });
 
     try {
+      if (isImageRequest) {
+        const imgResult = await requestGeneratedImage(detectedImagePrompt, controller.signal);
+        clearTimeout(timer);
+        if (activeSend !== sendJob || !currentUser) return;
+        const createdImg = imgResult?.image;
+        if (!createdImg?.url) {
+          throw new Error(t("errImageFailed"));
+        }
+        persistTurn(imgResult.reply || "", {
+          stopped: false,
+          streamedVisibly: false,
+          images: [createdImg]
+        });
+        return;
+      }
       const payloadMessages = buildChatPayloadMessages(
         text,
         requestMode,
@@ -1360,6 +1429,11 @@
   webSearchBtn?.addEventListener("click", () => {
     if (isSending) return;
     setWebSearchEnabled(!webSearchEnabled, { persist: true });
+  });
+
+  imageGenBtn?.addEventListener("click", () => {
+    if (isSending) return;
+    setImageGenMode(!imageGenMode, { persist: true });
   });
 
   shareBtn?.addEventListener("click", shareActiveConversation);

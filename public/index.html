@@ -430,6 +430,7 @@
   .account-effort-btn[data-effort="low"] .account-effort-dot{background:#d9f16c}
   .account-effort-btn[data-effort="medium"] .account-effort-dot{background:#c084fc}
   .account-effort-btn[data-effort="high"] .account-effort-dot{background:#fb923c}
+  .account-effort-btn[data-effort="image"] .account-effort-dot{background:linear-gradient(135deg,#38bdf8,#c084fc)}
   .account-effort-check{opacity:0;font-weight:700;color:#e4f88a;margin-left:auto;flex:none}
   .account-effort-btn[aria-checked="true"]{background:rgba(255,255,255,.09)}
   .account-effort-btn[aria-checked="true"] .account-effort-check{opacity:1}
@@ -814,11 +815,12 @@
   .account-top-action:active{transform:scale(.94)}
   .account-top-action[hidden]{display:none}
 
-  .account-websearch-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#9ca3af;font:500 12.5px/1 var(--sans);cursor:pointer;flex:none;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}
-  .account-websearch-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:#e5e7eb}
-  .account-websearch-btn:disabled{opacity:.45;cursor:not-allowed}
+  .account-websearch-btn,.account-imggen-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#9ca3af;font:500 12.5px/1 var(--sans);cursor:pointer;flex:none;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}
+  .account-websearch-btn:hover:not(:disabled),.account-imggen-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:#e5e7eb}
+  .account-websearch-btn:disabled,.account-imggen-btn:disabled{opacity:.45;cursor:not-allowed}
   .account-websearch-btn[aria-pressed="true"]{background:rgba(14,165,233,.18);border-color:rgba(56,189,248,.58);color:#bae6fd;box-shadow:0 0 16px rgba(56,189,248,.22)}
-  @media(max-width:520px){.account-websearch-btn span{display:none}.account-websearch-btn{padding:0 9px}}
+  .account-imggen-btn[aria-pressed="true"]{background:linear-gradient(135deg,rgba(56,189,248,.22),rgba(192,132,252,.22));border-color:rgba(167,139,250,.68);color:#f3e8ff;box-shadow:0 0 18px rgba(167,139,250,.28)}
+  @media(max-width:560px){.account-websearch-btn span,.account-imggen-btn span{display:none}.account-websearch-btn,.account-imggen-btn{padding:0 9px}}
 
   .account-assistant-body{min-width:0;flex:1;display:grid;gap:10px}
   .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;padding-top:6px}
@@ -965,8 +967,9 @@
   @media(prefers-color-scheme:light){
     .account-top-action{background:rgba(255,255,255,.82);border-color:rgba(99,102,241,.2);color:#334155}
     .account-top-action:hover{background:#e0e7ff;color:#1e1b4b}
-    .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}
+    .account-websearch-btn,.account-imggen-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}
     .account-websearch-btn[aria-pressed="true"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1;box-shadow:none}
+    .account-imggen-btn[aria-pressed="true"]{background:rgba(124,58,237,.12);border-color:rgba(124,58,237,.45);color:#6d28d9;box-shadow:none}
     .account-msg-actions{border-top-color:rgba(15,23,42,.09)}
     .account-msg-act-btn{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.1);color:#64748b}
     .account-msg-act-btn:hover{background:rgba(99,102,241,.1);border-color:rgba(99,102,241,.3);color:#1e1b4b}
@@ -1029,8 +1032,9 @@
   html[data-theme="light"] .account-user-message{background:rgba(234,240,252,.94)!important;border-color:rgba(99,102,241,.26)!important;color:#182036!important}
   html[data-theme="light"] .account-assistant-message{background:rgba(255,255,255,.92)!important;border-color:rgba(99,102,241,.18)!important;color:#182032!important;text-shadow:none!important}
   html[data-theme="light"] .account-top-action{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.22);color:#334155}
-  html[data-theme="light"] .account-websearch-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.15);color:#475569}
+  html[data-theme="light"] .account-websearch-btn,html[data-theme="light"] .account-imggen-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.15);color:#475569}
   html[data-theme="light"] .account-websearch-btn[aria-pressed="true"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1}
+  html[data-theme="light"] .account-imggen-btn[aria-pressed="true"]{background:rgba(124,58,237,.12);border-color:rgba(124,58,237,.45);color:#6d28d9}
   html[data-theme="light"] .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}
   html[data-theme="light"] .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a}
   html[data-theme="light"] .account-settings-head h2,html[data-theme="light"] .account-settings-label{color:#0f172a}
@@ -2002,6 +2006,164 @@ html[data-theme="dark"] .account-fps-pill {
   border-color: rgba(52, 211, 153, 0.36);
   color: #a7f3d0;
 }
+
+/* ChatDOG v2.10.0 — AI Image Studio Cards, Wait Emblem & Lightbox */
+.account-wait-card[data-effort="image"] .account-wait-rail {
+  background: linear-gradient(180deg, #38bdf8, #a855f7);
+}
+.account-wait-card[data-effort="image"] .account-wait-badge {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(168, 85, 247, 0.22));
+  border-color: rgba(167, 139, 250, 0.45);
+  color: #e9d5ff;
+}
+.account-wait-palette {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: conic-gradient(#38bdf8, #818cf8, #c084fc, #f472b6, #38bdf8);
+  display: inline-block;
+  animation: accountSpinOrbit 1.4s linear infinite;
+}
+.account-gen-images {
+  display: grid;
+  gap: 10px;
+  max-width: 520px;
+}
+.account-gen-image-card {
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(10, 15, 28, 0.72);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+.account-gen-img-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: rgba(15, 23, 42, 0.7);
+  cursor: zoom-in;
+}
+.account-gen-img {
+  display: block;
+  width: 100%;
+  max-height: 440px;
+  object-fit: cover;
+  aspect-ratio: 1 / 1;
+  transition: transform 0.22s ease;
+}
+.account-gen-img-btn:hover .account-gen-img {
+  transform: scale(1.015);
+}
+.account-gen-meta {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+.account-gen-prompt {
+  margin: 0;
+  color: #94a3b8;
+  font: 400 12px/1.45 var(--sans);
+  word-break: break-word;
+}
+.account-gen-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.account-gen-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+  text-decoration: none;
+  font: 500 12px/1.1 var(--sans);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.account-gen-act:hover {
+  background: rgba(129, 140, 248, 0.22);
+  border-color: rgba(129, 140, 248, 0.48);
+}
+.account-lightbox-dialog {
+  max-width: min(94vw, 880px);
+  max-height: 92vh;
+  padding: 0;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 18px;
+  background: rgba(8, 12, 24, 0.96);
+  color: #f8fafc;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+.account-lightbox-dialog::backdrop {
+  background: rgba(2, 6, 23, 0.8);
+}
+.account-lightbox-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+}
+.account-lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: 72vh;
+  margin: 0 auto;
+  border-radius: 12px;
+  object-fit: contain;
+}
+.account-lightbox-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.account-lightbox-caption {
+  flex: 1 1 260px;
+  margin: 0;
+  color: #cbd5e1;
+  font: 400 13px/1.45 var(--sans);
+}
+@media (prefers-color-scheme: light) {
+  .account-gen-image-card {
+    background: #ffffff;
+    border-color: #d6dfd2;
+    box-shadow: 0 10px 26px rgba(24, 36, 24, 0.08);
+  }
+  .account-gen-meta {
+    border-top-color: #e4eae0;
+  }
+  .account-gen-prompt {
+    color: #5b675b;
+  }
+  .account-gen-act {
+    background: #f3f6f0;
+    border-color: #d4ddd0;
+    color: #1f2820;
+  }
+  .account-gen-act:hover {
+    background: #e7eee2;
+    border-color: #98b448;
+  }
+}
+html[data-theme="light"] .account-gen-image-card {
+  background: #ffffff;
+  border-color: #d6dfd2;
+  box-shadow: 0 10px 26px rgba(24, 36, 24, 0.08);
+}
+html[data-theme="light"] .account-gen-prompt {
+  color: #5b675b;
+}
+html[data-theme="light"] .account-gen-act {
+  background: #f3f6f0;
+  border-color: #d4ddd0;
+  color: #1f2820;
+}
 /* CHATDOG_V2_UI_CSS_END */
 </style>
 <style id="chatdog-landing-v2">
@@ -2362,11 +2524,11 @@ html[data-theme="dark"] .account-fps-pill {
       <header class="account-topbar"><div class="account-top-left"><button class="account-icon-button" id="account-top-toggle" aria-controls="account-sidebar" type="button" aria-label="開啟側欄"><span class="account-menu-icon" aria-hidden="true"><i></i><i></i><i></i></span></button><span id="account-mode-title">對話</span></div><div class="account-top-right"><button class="account-top-action" id="account-share-btn" type="button" hidden aria-label="複製對話摘要（純文字）" title="複製對話摘要（純文字）"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button><button class="account-top-action" id="account-export-btn" type="button" hidden aria-label="匯出對話（Markdown）" title="匯出對話（Markdown）"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button><button class="account-top-action" id="account-settings-btn" type="button" aria-label="工作區設定" title="工作區設定"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button><span class="account-local-badge" id="account-cloud-badge"><i></i><span id="account-cloud-badge-text">雲端同步</span></span><span class="account-avatar-top" aria-hidden="true" id="account-avatar-top">C</span></div></header>
       <section class="account-home" id="account-home"><img class="account-home-avatar" src="/avatar.jpg" alt="ChatDOG" width="52" height="52" decoding="async"><div class="account-home-mode" id="account-home-mode">CHATDOG · 對話</div><div class="account-home-title"><span class="account-greeting-prefix" id="account-greeting-prefix">你好，</span><span id="account-greeting"></span></div><p id="account-home-subtitle">今日想由咩開始？</p></section>
       <section class="account-thread" id="account-thread" hidden></section>
-      <div class="account-composer-position"><div class="account-composer-shell" id="account-composer-shell"><form class="account-composer" id="account-chat-form"><div class="account-composer-context" aria-hidden="true"><span class="account-composer-mode-dot"></span><span id="account-composer-mode">對話</span><small id="account-composer-hint">直接問 ChatDOG 任何問題</small></div><div class="account-attachments" id="account-attachments" hidden aria-label="已附加圖片與檔案"></div><input type="file" id="account-photo-input" accept="image/*" multiple hidden><input type="file" id="account-file-input" accept=".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.cc,.h,.hpp,.go,.rs,.rb,.php,.sh,.bash,.zsh,.sql,.yaml,.yml,.toml,.ini,.env,.log,.svg,application/pdf,text/*,audio/*" multiple hidden><div class="account-drop-hint" id="account-drop-hint" hidden aria-hidden="true">放開即可附加圖片或檔案</div><label class="sr" for="account-prompt">輸入訊息</label><textarea id="account-prompt" rows="1" placeholder="問 ChatDOG 任何問題，可加相片、檔案或語音…"></textarea><div class="account-voice-banner" id="account-voice-banner" hidden role="status" aria-live="polite"><span class="account-voice-dot" aria-hidden="true"></span><span class="account-voice-text" id="account-voice-text">正在聆聽…</span><span class="account-voice-timer" id="account-voice-timer"></span><button type="button" class="account-voice-cancel" id="account-voice-cancel">取消</button></div><div class="account-composer-bottom"><div class="account-composer-left"><div class="account-pop-wrap"><button type="button" class="account-tool-btn account-plus-btn" id="account-attach-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-attach-menu" aria-label="附加圖片或檔案" title="附加圖片或檔案"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><div class="account-popover account-attach-menu" id="account-attach-menu" role="menu" hidden><button type="button" class="account-pop-item" id="account-add-photo" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5.2-5.2a1.5 1.5 0 0 0-2.1 0L6 18.5"/></svg></span><span class="account-pop-copy"><b id="account-add-photo-label">上傳相片</b><small id="account-add-photo-desc">PNG、JPG、WebP（支援貼上截圖）</small></span></button><button type="button" class="account-pop-item" id="account-add-file" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></span><span class="account-pop-copy"><b id="account-add-file-label">上傳檔案</b><small id="account-add-file-desc">PDF、文字、CSV、程式碼或音訊</small></span></button><div class="account-pop-foot" id="account-attach-limit-note">最多 5 個附件 · 單檔上限 4 MB</div></div></div><div class="account-pop-wrap account-effort-wrap"><button type="button" class="account-effort-trigger" id="account-effort-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="account-effort-bar" aria-label="選擇 AI 思考強度"><img class="account-sparkle-icon" src="/avatar.jpg" alt="" aria-hidden="true" width="20" height="20"><span class="account-effort-trigger-text" id="account-effort-trigger-text">DOG Lite · 極速</span><svg class="account-chevron-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="account-popover account-effort-menu" id="account-effort-bar" role="menu" aria-label="DOG 模型與思考強度" hidden><div class="account-pop-head" id="account-effort-label">DOG 模型與思考強度</div><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="low" aria-checked="true" tabindex="0"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">極速</b><small class="account-effort-sub">DOG Lite · 最快回覆</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="medium" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">均衡</b><small class="account-effort-sub">DOG Pro · 均衡推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="high" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">深度</b><small class="account-effort-sub">DOG Ultra · 深度推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button></div></div><button type="button" class="account-websearch-btn" id="account-websearch-btn" aria-pressed="false" aria-label="聯網搜尋" title="開啟 Google 即時聯網搜尋"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span id="account-websearch-label">聯網搜尋</span></button></div><div class="account-composer-right"><button type="button" class="account-tool-btn account-voice-btn" id="account-voice-btn" aria-pressed="false" aria-label="即時語音輸入" title="即時語音輸入"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg></button><button type="button" class="account-ai-voice-btn" id="account-ai-voice-btn" aria-pressed="false" aria-label="AI 高準度語音轉文字" title="AI 高準度語音轉文字"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 10.5v3M9.5 7.5v9M13 5.5v13M16.5 9.5v5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path fill="currentColor" d="M18.6 3.2c.25 1.8 1.55 3.1 3.35 3.35-1.8.25-3.1 1.55-3.35 3.35-.25-1.8-1.55-3.1-3.35-3.35 1.8-.25 3.1-1.55 3.35-3.35z"/></svg></button><button class="account-send" id="account-send-btn" type="submit" aria-label="送出訊息" title="送出訊息"><svg class="account-send-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="account-stop-square" aria-hidden="true"></span></button></div></div></form></div><div class="account-composer-meta"><span id="account-chat-status" role="status" aria-live="polite">雲端同步 · AI 會回覆你</span></div></div>
+      <div class="account-composer-position"><div class="account-composer-shell" id="account-composer-shell"><form class="account-composer" id="account-chat-form"><div class="account-composer-context" aria-hidden="true"><span class="account-composer-mode-dot"></span><span id="account-composer-mode">對話</span><small id="account-composer-hint">直接問 ChatDOG 任何問題</small></div><div class="account-attachments" id="account-attachments" hidden aria-label="已附加圖片與檔案"></div><input type="file" id="account-photo-input" accept="image/*" multiple hidden><input type="file" id="account-file-input" accept=".pdf,.txt,.md,.markdown,.csv,.tsv,.json,.xml,.html,.htm,.css,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.c,.cpp,.cc,.h,.hpp,.go,.rs,.rb,.php,.sh,.bash,.zsh,.sql,.yaml,.yml,.toml,.ini,.env,.log,.svg,application/pdf,text/*,audio/*" multiple hidden><div class="account-drop-hint" id="account-drop-hint" hidden aria-hidden="true">放開即可附加圖片或檔案</div><label class="sr" for="account-prompt">輸入訊息</label><textarea id="account-prompt" rows="1" placeholder="問 ChatDOG 任何問題，可加相片、檔案或語音…"></textarea><div class="account-voice-banner" id="account-voice-banner" hidden role="status" aria-live="polite"><span class="account-voice-dot" aria-hidden="true"></span><span class="account-voice-text" id="account-voice-text">正在聆聽…</span><span class="account-voice-timer" id="account-voice-timer"></span><button type="button" class="account-voice-cancel" id="account-voice-cancel">取消</button></div><div class="account-composer-bottom"><div class="account-composer-left"><div class="account-pop-wrap"><button type="button" class="account-tool-btn account-plus-btn" id="account-attach-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-attach-menu" aria-label="附加圖片或檔案" title="附加圖片或檔案"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><div class="account-popover account-attach-menu" id="account-attach-menu" role="menu" hidden><button type="button" class="account-pop-item" id="account-add-photo" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5.2-5.2a1.5 1.5 0 0 0-2.1 0L6 18.5"/></svg></span><span class="account-pop-copy"><b id="account-add-photo-label">上傳相片</b><small id="account-add-photo-desc">PNG、JPG、WebP（支援貼上截圖）</small></span></button><button type="button" class="account-pop-item" id="account-add-file" role="menuitem"><span class="account-pop-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg></span><span class="account-pop-copy"><b id="account-add-file-label">上傳檔案</b><small id="account-add-file-desc">PDF、文字、CSV、程式碼或音訊</small></span></button><div class="account-pop-foot" id="account-attach-limit-note">最多 5 個附件 · 單檔上限 4 MB</div></div></div><div class="account-pop-wrap account-effort-wrap"><button type="button" class="account-effort-trigger" id="account-effort-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="account-effort-bar" aria-label="選擇 AI 思考強度"><img class="account-sparkle-icon" src="/avatar.jpg" alt="" aria-hidden="true" width="20" height="20"><span class="account-effort-trigger-text" id="account-effort-trigger-text">DOG Lite · 極速</span><svg class="account-chevron-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div class="account-popover account-effort-menu" id="account-effort-bar" role="menu" aria-label="DOG 模型與思考強度" hidden><div class="account-pop-head" id="account-effort-label">DOG 模型與思考強度</div><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="low" aria-checked="true" tabindex="0"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">極速</b><small class="account-effort-sub">DOG Lite · 最快回覆</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="medium" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">均衡</b><small class="account-effort-sub">DOG Pro · 均衡推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="high" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">深度</b><small class="account-effort-sub">DOG Ultra · 深度推理</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button><button class="account-effort-btn" type="button" role="menuitemradio" data-effort="image" aria-checked="false" tabindex="-1"><span class="account-effort-dot" aria-hidden="true"></span><span class="account-effort-copy"><b class="account-effort-name">繪圖</b><small class="account-effort-sub">DOG Studio · AI 製作圖片</small></span><span class="account-effort-check" aria-hidden="true">✓</span></button></div></div><button type="button" class="account-websearch-btn" id="account-websearch-btn" aria-pressed="false" aria-label="聯網搜尋" title="開啟 Google 即時聯網搜尋"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span id="account-websearch-label">聯網搜尋</span></button><button type="button" class="account-imggen-btn" id="account-imggen-btn" aria-pressed="false" aria-label="製作圖片" title="開啟 AI 製作圖片模式"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-4.6-4.6a1.5 1.5 0 0 0-2.1 0L7 19"/></svg><span id="account-imggen-label">製作圖片</span></button></div><div class="account-composer-right"><button type="button" class="account-tool-btn account-voice-btn" id="account-voice-btn" aria-pressed="false" aria-label="即時語音輸入" title="即時語音輸入"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></svg></button><button type="button" class="account-ai-voice-btn" id="account-ai-voice-btn" aria-pressed="false" aria-label="AI 高準度語音轉文字" title="AI 高準度語音轉文字"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 10.5v3M9.5 7.5v9M13 5.5v13M16.5 9.5v5" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path fill="currentColor" d="M18.6 3.2c.25 1.8 1.55 3.1 3.35 3.35-1.8.25-3.1 1.55-3.35 3.35-.25-1.8-1.55-3.1-3.35-3.35 1.8-.25 3.1-1.55 3.35-3.35z"/></svg></button><button class="account-send" id="account-send-btn" type="submit" aria-label="送出訊息" title="送出訊息"><svg class="account-send-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="account-stop-square" aria-hidden="true"></span></button></div></div></form></div><div class="account-composer-meta"><span id="account-chat-status" role="status" aria-live="polite">雲端同步 · AI 會回覆你</span></div></div>
       <p class="account-workspace-note" id="account-workspace-note">帳戶與對話紀錄安全儲存於 Cloudflare；請勿輸入極度敏感私密資料</p>
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.9.9" defer></script>
+  <script src="/app.js?v=2.10.0" defer></script>
 </body>
 </html>

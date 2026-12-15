@@ -49,6 +49,7 @@ import {
   updateMemberStatus
 } from "./db.js";
 import { getModelPoolHealth } from "./chat.js";
+import { getImageStudioStats } from "./image.js";
 import { checkRateLimit } from "./rate-limit.js";
 import { renderUpgradePage } from "./pages.js";
 
@@ -589,6 +590,35 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
         return safe;
       };
 
+      const sanitizeStoredGeneratedImages = rawList => {
+        if (!Array.isArray(rawList) || rawList.length === 0) return [];
+        const safe = [];
+        for (const raw of rawList.slice(0, 4)) {
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+          const id = String(raw.id || "").trim().slice(0, 100);
+          if (!id || !/^[A-Za-z0-9._-]+$/.test(id) || id === "." || id === "..") continue;
+          const rawUrl = typeof raw.url === "string" ? raw.url.trim() : `/api/images/${id}`;
+          if (!/^\/api\/images\/[A-Za-z0-9._-]+$/.test(rawUrl)) continue;
+          const prompt = String(raw.prompt || "")
+            .replace(/[\x00-\x1f\x7f]/g, " ")
+            .trim()
+            .slice(0, 1200);
+          const revisedPrompt = String(raw.revisedPrompt || "")
+            .replace(/[\x00-\x1f\x7f]/g, " ")
+            .trim()
+            .slice(0, 1000);
+          const mimeType = String(raw.mimeType || "image/jpeg").trim().slice(0, 64);
+          safe.push({
+            id,
+            url: rawUrl,
+            ...(prompt ? { prompt } : {}),
+            ...(revisedPrompt ? { revisedPrompt } : {}),
+            ...(mimeType ? { mimeType } : {})
+          });
+        }
+        return safe;
+      };
+
       const now = Date.now();
       const maxFutureMs = now + 5 * 60 * 1000;
       const messages = body.messages.map(item => {
@@ -605,6 +635,10 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
           const safeSources = sanitizeStoredSources(item.sources);
           if (safeSources.length > 0) cleaned.sources = safeSources;
         }
+        if (item?.role === "assistant" && Array.isArray(item?.images) && item.images.length > 0) {
+          const safeImages = sanitizeStoredGeneratedImages(item.images);
+          if (safeImages.length > 0) cleaned.images = safeImages;
+        }
         if (item?.role === "assistant" && item?.truncated === true) {
           cleaned.truncated = true;
         }
@@ -616,7 +650,9 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
           item =>
             !["user", "assistant"].includes(item.role) ||
             typeof item.content !== "string" ||
-            (!item.content && !(item.role === "user" && Array.isArray(item.attachments) && item.attachments.length > 0)) ||
+            (!item.content &&
+              !(item.role === "user" && Array.isArray(item.attachments) && item.attachments.length > 0) &&
+              !(item.role === "assistant" && Array.isArray(item.images) && item.images.length > 0)) ||
             item.content.length > 50000
         )
       ) {
@@ -714,6 +750,7 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
       enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
       const startedAt = Date.now();
       const { users, summary, requests, auditLogs, expiredSessions } = await getAdminOverview(db, startedAt);
+      const imageStudio = await getImageStudioStats(db, env, startedAt).catch(() => null);
       const d1LatencyMs = Math.max(0, Date.now() - startedAt);
       return jsonResponse({
         ok: true,
@@ -727,6 +764,7 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
           expiredSessions,
           totalStorageBytes: summary.totalStorageBytes || 0,
           modelPools: getModelPoolHealth(Date.now()),
+          ...(imageStudio ? { imageStudio } : {}),
           keyShield: {
             configured: Boolean(
               typeof env?.GEMINI_API_KEY === "string" &&

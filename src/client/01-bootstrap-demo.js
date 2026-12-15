@@ -5,10 +5,12 @@
   const THEME_STORAGE_KEY = "chatdog.theme.v1";
   const BG_QUALITY_STORAGE_KEY = "chatdog.bgQuality.v1";
   const WEB_SEARCH_STORAGE_KEY = "chatdog.webSearch.v1";
+  const IMAGE_GEN_STORAGE_KEY = "chatdog.imageGen.v1";
   const CUSTOM_INSTR_STORAGE_KEY = "chatdog.customInstructions.v1";
   const PINS_STORAGE_KEY = "chatdog.pinnedConvs.v1";
   const TASK_CHECKS_STORAGE_KEY = "chatdog.taskChecks.v1";
   const EFFORT_LEVELS = ["low", "medium", "high"];
+  const MODEL_MENU_LEVELS = ["low", "medium", "high", "image"];
   const MAX_CUSTOM_INSTR_CHARS = 1000;
   const CHAT_TIMEOUT_MS = 190000;
   const MAX_CHAT_PAYLOAD_BYTES = 60 * 1024;

@@ -134,7 +134,12 @@
       upstream_unavailable: t("errGeneric"),
       upstream_error: t("errGeneric"),
       empty_reply: t("errGeneric"),
-      incomplete_reply: t("errGeneric")
+      incomplete_reply: t("errGeneric"),
+      image_quota_exceeded: t("errImageQuotaExceeded"),
+      image_global_quota_exceeded: t("errImageGlobalQuota"),
+      image_engine_unavailable: t("errImageUnavailable"),
+      image_generation_failed: t("errImageFailed"),
+      invalid_image_prompt: t("errInvalidImagePrompt")
     };
     if (map[code]) return map[code];
     // Never leak untranslated backend Cantonese/Traditional Chinese error messages into non-zh-Hant UIs
@@ -324,6 +329,11 @@
         lines.push(`> Attachments: ${msg.attachments.map(a => a?.name || "file").join(", ")}`, "");
       }
       lines.push(String(msg?.content || "").trim(), "");
+      if (Array.isArray(msg?.images) && msg.images.length > 0) {
+        for (const img of msg.images) {
+          lines.push(`> [AI Generated Image: ${img?.prompt || "image"}] (${img?.url || ""})`, "");
+        }
+      }
       if (Array.isArray(msg?.sources) && msg.sources.length > 0) {
         lines.push("**Sources:**");
         for (const src of msg.sources) {
@@ -365,7 +375,12 @@
         .replace(/\*\*([^*]+)\*\*/g, "$1")
         .replace(/`([^`]+)`/g, "$1")
         .trim();
-      lines.push(`${speaker}:`, cleanBody, "");
+      const imageNote =
+        Array.isArray(msg?.images) && msg.images.length > 0
+          ? msg.images.map(img => `[AI Image: ${img?.prompt || "image"}]`).join(" ")
+          : "";
+      const combined = [cleanBody, imageNote].filter(Boolean).join("\n");
+      lines.push(`${speaker}:`, combined, "");
     }
     try {
       await navigator.clipboard.writeText(lines.join("\n").trim());

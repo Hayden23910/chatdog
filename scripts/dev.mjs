@@ -341,6 +341,7 @@ const MAX_LOCAL_BODY_BYTES = 13 * 1024 * 1024;
 const env = {
   DB: new LocalD1(dbPath),
   ASSETS: localAssets,
+  LOCAL_PREVIEW: "1",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || devVars.GEMINI_API_KEY || "local-preview-mock-key",
   CHATDOG_ADMIN_PASSWORD: process.env.CHATDOG_ADMIN_PASSWORD || devVars.CHATDOG_ADMIN_PASSWORD || "chatdog-local-admin",
   ...(process.env.TURNSTILE_SITEKEY || devVars.TURNSTILE_SITEKEY

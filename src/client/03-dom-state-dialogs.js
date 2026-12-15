@@ -351,7 +351,7 @@
       effHead.className = "account-pop-head";
       effHead.id = "account-effort-label";
       effMenu.append(effHead);
-      for (const level of EFFORT_LEVELS) {
+      for (const level of MODEL_MENU_LEVELS) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "account-effort-btn";
@@ -460,6 +460,8 @@
   let settingsBtn = q("#account-settings-btn", workspace);
   let webSearchBtn = q("#account-websearch-btn", workspace);
   let webSearchLabelEl = q("#account-websearch-label", workspace);
+  let imageGenBtn = q("#account-imggen-btn", workspace);
+  let imageGenLabelEl = q("#account-imggen-label", workspace);
   const topRightEl = q(".account-top-right", workspace);
   if (topRightEl && !settingsBtn) {
     settingsBtn = document.createElement("button");
@@ -517,6 +519,17 @@
     webSearchBtn.append(webSearchLabelEl);
     composerLeftEl.append(webSearchBtn);
   }
+  if (composerLeftEl && !imageGenBtn) {
+    imageGenBtn = document.createElement("button");
+    imageGenBtn.type = "button";
+    imageGenBtn.id = "account-imggen-btn";
+    imageGenBtn.className = "account-imggen-btn";
+    imageGenBtn.setAttribute("aria-pressed", "false");
+    imageGenLabelEl = document.createElement("span");
+    imageGenLabelEl.id = "account-imggen-label";
+    imageGenBtn.append(imageGenLabelEl);
+    composerLeftEl.append(imageGenBtn);
+  }
 
   // =========================================================================
   // 4. State
@@ -533,12 +546,14 @@
   let themePreference = "auto"; // "auto" | "dark" | "light"
   let bgQualityPreference = "ultra"; // "ultra" | "balanced" | "minimal"
   let webSearchEnabled = false;
+  let imageGenMode = false;
   try {
     const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
     if (savedTheme === "dark" || savedTheme === "light" || savedTheme === "auto") themePreference = savedTheme;
     const savedBg = localStorage.getItem(BG_QUALITY_STORAGE_KEY);
     if (savedBg === "ultra" || savedBg === "balanced" || savedBg === "minimal") bgQualityPreference = savedBg;
     webSearchEnabled = localStorage.getItem(WEB_SEARCH_STORAGE_KEY) === "1";
+    imageGenMode = localStorage.getItem(IMAGE_GEN_STORAGE_KEY) === "1";
   } catch {}
   let customInstructionsText = "";
   let pinnedConvIds = new Set();
@@ -649,6 +664,61 @@
       const tip = webSearchEnabled ? t("webSearchOnTip") : t("webSearchOffTip");
       webSearchBtn.title = tip;
       webSearchBtn.setAttribute("aria-label", `${t("webSearchLabel")} — ${tip}`);
+    }
+  }
+
+  function syncComposerImagePromptUi() {
+    const isTask = chatMode === "task";
+    const hintKey = imageGenMode ? "composerHintImage" : isTask ? "composerHintTask" : "composerHintChat";
+    const promptKey = imageGenMode ? "promptImage" : isTask ? "promptTask" : "promptChat";
+    const hintEl = q("#account-composer-hint", workspace);
+    if (hintEl) hintEl.textContent = t(hintKey);
+    if (promptInput) promptInput.placeholder = t(promptKey);
+  }
+
+  function setImageGenMode(nextEnabled, { persist = true, focusButton = false, closeMenu = false } = {}) {
+    imageGenMode = Boolean(nextEnabled);
+    if (persist) {
+      try {
+        localStorage.setItem(IMAGE_GEN_STORAGE_KEY, imageGenMode ? "1" : "0");
+      } catch {}
+    }
+    if (imageGenBtn) {
+      imageGenBtn.setAttribute("aria-pressed", String(imageGenMode));
+      const tip = imageGenMode ? t("imageGenOnTip") : t("imageGenOffTip");
+      imageGenBtn.title = tip;
+      imageGenBtn.setAttribute("aria-label", `${t("imageGenLabel")} — ${tip}`);
+    }
+    if (effortTriggerText) {
+      if (chatMode === "task") {
+        effortTriggerText.textContent = `${t("effortHighModel")} · ${t("effortHigh")}`;
+      } else if (imageGenMode) {
+        effortTriggerText.textContent = `${t("effortImageModel")} · ${t("effortImage")}`;
+      } else {
+        const keyMap = {
+          low: ["effortLowModel", "effortLow"],
+          medium: ["effortMediumModel", "effortMedium"],
+          high: ["effortHighModel", "effortHigh"]
+        };
+        const [mk, lk] = keyMap[thinkingEffort] || keyMap.low;
+        effortTriggerText.textContent = `${t(mk)} · ${t(lk)}`;
+      }
+    }
+    if (effortTrigger && chatMode !== "task") {
+      effortTrigger.title = imageGenMode
+        ? t("effortImageTip")
+        : t(thinkingEffort === "high" ? "effortHighTip" : thinkingEffort === "medium" ? "effortMediumTip" : "effortLowTip");
+    }
+    const activeChoice = chatMode === "task" ? "high" : imageGenMode ? "image" : thinkingEffort;
+    effortButtons.forEach(btn => {
+      const active = btn.dataset.effort === activeChoice;
+      btn.setAttribute("aria-checked", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      if (active && focusButton) btn.focus({ preventScroll: true });
+    });
+    syncComposerImagePromptUi();
+    if (closeMenu && typeof closeComposerPopovers === "function") {
+      closeComposerPopovers({ focusTrigger: "effort" });
     }
   }
   let cachedConversations = [];
@@ -1697,3 +1767,52 @@
   cmdCard.append(cmdSearchWrap, cmdList, cmdFooter);
   cmdDialog.append(cmdCard);
   document.body.append(cmdDialog);
+
+  // Image Studio Lightbox Dialog (pure DOM, zero innerHTML)
+  const imgLightboxDialog = document.createElement("dialog");
+  imgLightboxDialog.id = "account-lightbox-dialog";
+  imgLightboxDialog.className = "account-lightbox-dialog";
+  const imgLightboxCard = document.createElement("div");
+  imgLightboxCard.className = "account-lightbox-card";
+  const imgLightboxImg = document.createElement("img");
+  imgLightboxImg.className = "account-lightbox-img";
+  imgLightboxImg.alt = "";
+  const imgLightboxFoot = document.createElement("div");
+  imgLightboxFoot.className = "account-lightbox-foot";
+  const imgLightboxCaption = document.createElement("p");
+  imgLightboxCaption.className = "account-lightbox-caption";
+  const imgLightboxActions = document.createElement("div");
+  imgLightboxActions.className = "account-gen-actions";
+  const imgLightboxDownloadBtn = document.createElement("a");
+  imgLightboxDownloadBtn.className = "account-gen-act";
+  imgLightboxDownloadBtn.download = "chatdog-image.jpg";
+  const imgLightboxCloseBtn = document.createElement("button");
+  imgLightboxCloseBtn.type = "button";
+  imgLightboxCloseBtn.className = "account-gen-act";
+  imgLightboxActions.append(imgLightboxDownloadBtn, imgLightboxCloseBtn);
+  imgLightboxFoot.append(imgLightboxCaption, imgLightboxActions);
+  imgLightboxCard.append(imgLightboxImg, imgLightboxFoot);
+  imgLightboxDialog.append(imgLightboxCard);
+  document.body.append(imgLightboxDialog);
+
+  imgLightboxCloseBtn.addEventListener("click", () => {
+    if (imgLightboxDialog.open) imgLightboxDialog.close();
+  });
+  imgLightboxDialog.addEventListener("click", event => {
+    if (event.target === imgLightboxDialog) imgLightboxDialog.close();
+  });
+
+  function openImageLightbox(imgMeta) {
+    if (!imgMeta?.url) return;
+    imgLightboxImg.src = imgMeta.url;
+    imgLightboxImg.alt = imgMeta.prompt || "ChatDOG AI Image";
+    imgLightboxCaption.textContent = imgMeta.revisedPrompt && imgMeta.revisedPrompt !== imgMeta.prompt
+      ? `${imgMeta.prompt || ""} (${imgMeta.revisedPrompt})`
+      : imgMeta.prompt || "";
+    const ext = (imgMeta.mimeType || "").includes("svg") ? "svg" : (imgMeta.mimeType || "").includes("png") ? "png" : "jpg";
+    imgLightboxDownloadBtn.href = imgMeta.url;
+    imgLightboxDownloadBtn.download = `chatdog-image-${String(imgMeta.id || "art").slice(0, 12)}.${ext}`;
+    imgLightboxDownloadBtn.textContent = `⬇ ${t("imgDownloadBtn")}`;
+    imgLightboxCloseBtn.textContent = t("imgLightboxClose");
+    if (!imgLightboxDialog.open) imgLightboxDialog.showModal();
+  }
