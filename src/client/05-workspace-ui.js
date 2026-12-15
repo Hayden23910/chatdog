@@ -2204,6 +2204,7 @@
     if (safeEffort === "image") {
       const palette = document.createElement("span");
       palette.className = "account-wait-palette";
+      palette.append(document.createElement("i"));
       emblem.append(palette);
     } else if (safeEffort === "low") {
       const bars = document.createElement("span");
@@ -2262,6 +2263,44 @@
     timerEl.textContent = `${elapsedSec}s`;
 
     head.append(emblem, badge, label, timerEl);
+
+    if (safeEffort === "image") {
+      const stage = document.createElement("div");
+      stage.className = "account-wait-artframe";
+      stage.setAttribute("aria-hidden", "true");
+
+      const gridLayer = document.createElement("div");
+      gridLayer.className = "account-wait-artframe-grid";
+
+      const orbA = document.createElement("div");
+      orbA.className = "account-wait-orb is-a";
+      const orbB = document.createElement("div");
+      orbB.className = "account-wait-orb is-b";
+      const orbC = document.createElement("div");
+      orbC.className = "account-wait-orb is-c";
+
+      const scanBeam = document.createElement("div");
+      scanBeam.className = "account-wait-scan";
+
+      const sparks = document.createElement("div");
+      sparks.className = "account-wait-sparks";
+      for (let i = 0; i < 6; i += 1) {
+        sparks.append(document.createElement("i"));
+      }
+
+      const stageFoot = document.createElement("div");
+      stageFoot.className = "account-wait-artfoot";
+      const chip = document.createElement("span");
+      chip.className = "account-wait-artchip";
+      chip.textContent = "FLUX.1 · LATENT DIFFUSION";
+      const artbar = document.createElement("span");
+      artbar.className = "account-wait-artbar";
+      stageFoot.append(chip, artbar);
+
+      stage.append(gridLayer, orbA, orbB, orbC, scanBeam, sparks, stageFoot);
+      card.append(rail, head, stage);
+      return card;
+    }
 
     const lines = document.createElement("div");
     lines.className = "account-wait-lines";

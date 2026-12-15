@@ -2007,22 +2007,198 @@ html[data-theme="dark"] .account-fps-pill {
   color: #a7f3d0;
 }
 
-/* ChatDOG v2.10.0 — AI Image Studio Cards, Wait Emblem & Lightbox */
-.account-wait-card[data-effort="image"] .account-wait-rail {
-  background: linear-gradient(180deg, #38bdf8, #a855f7);
+/* ChatDOG v2.10.2 — DOG Bark Image Cards, Diffusion Stage Animation & Lightbox */
+.account-wait-card[data-effort="image"] {
+  min-width: min(320px, calc(100vw - 88px));
+  max-width: 480px;
+  border-color: rgba(129, 140, 248, 0.36);
+  background: linear-gradient(155deg, rgba(16, 22, 42, 0.96), rgba(14, 12, 30, 0.98));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 0 28px rgba(56, 189, 248, 0.12);
+}
+.account-wait-card[data-effort="image"] .account-wait-rail::after {
+  width: 58%;
+  left: -58%;
+  background: linear-gradient(90deg, transparent, #38bdf8, #c084fc, #f472b6, transparent);
+  animation: chatdog-wait-sweep 1.45s ease-in-out infinite;
 }
 .account-wait-card[data-effort="image"] .account-wait-badge {
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(168, 85, 247, 0.22));
-  border-color: rgba(167, 139, 250, 0.45);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.24));
+  border-color: rgba(167, 139, 250, 0.5);
   color: #e9d5ff;
 }
+.account-wait-card[data-effort="image"] .account-wait-label {
+  background-image: linear-gradient(90deg, #93c5fd 0%, #f5d0fe 48%, #ffffff 62%, #93c5fd 100%);
+  animation-duration: 1.75s;
+}
 .account-wait-palette {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
+  position: relative;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+}
+.account-wait-palette::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
   background: conic-gradient(#38bdf8, #818cf8, #c084fc, #f472b6, #38bdf8);
-  display: inline-block;
-  animation: accountSpinOrbit 1.4s linear infinite;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: chatdog-wait-spin 1.15s linear infinite;
+}
+.account-wait-palette i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ffffff 0%, #38bdf8 55%, #a855f7 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+  animation: chatdog-wait-core 1.25s ease-in-out infinite;
+}
+.account-wait-artframe {
+  position: relative;
+  height: 158px;
+  border-radius: 13px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.14), rgba(10, 14, 28, 0.92) 70%);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 10px 12px;
+}
+.account-wait-artframe-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse at center, #000 40%, transparent 95%);
+}
+.account-wait-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(22px);
+  opacity: 0.72;
+  will-change: transform, opacity;
+}
+.account-wait-orb.is-a {
+  width: 140px;
+  height: 140px;
+  left: -18px;
+  top: -22px;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.72), rgba(56, 189, 248, 0));
+  animation: chatdog-bark-orb-a 3.2s ease-in-out infinite alternate;
+}
+.account-wait-orb.is-b {
+  width: 156px;
+  height: 156px;
+  right: -24px;
+  top: -12px;
+  background: radial-gradient(circle, rgba(192, 132, 252, 0.68), rgba(192, 132, 252, 0));
+  animation: chatdog-bark-orb-b 3.8s ease-in-out infinite alternate;
+}
+.account-wait-orb.is-c {
+  width: 132px;
+  height: 132px;
+  left: 34%;
+  bottom: -36px;
+  background: radial-gradient(circle, rgba(244, 114, 182, 0.6), rgba(244, 114, 182, 0));
+  animation: chatdog-bark-orb-c 2.9s ease-in-out infinite alternate;
+}
+.account-wait-scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -28px;
+  height: 44px;
+  background: linear-gradient(180deg, transparent 0%, rgba(56, 189, 248, 0.24) 55%, rgba(232, 121, 249, 0.45) 94%, rgba(255, 255, 255, 0.8) 100%);
+  border-bottom: 1.5px solid rgba(186, 230, 253, 0.85);
+  box-shadow: 0 4px 16px rgba(56, 189, 248, 0.35);
+  will-change: transform;
+  animation: chatdog-bark-scan 2.2s cubic-bezier(0.42, 0, 0.58, 1) infinite;
+}
+.account-wait-sparks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.account-wait-sparks i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #bae6fd;
+  box-shadow: 0 0 10px rgba(186, 230, 253, 0.9);
+  animation: chatdog-bark-spark 2.1s ease-in-out infinite;
+}
+.account-wait-sparks i:nth-child(1) { left: 16%; top: 28%; animation-delay: 0s; }
+.account-wait-sparks i:nth-child(2) { left: 38%; top: 54%; animation-delay: 0.35s; background: #e9d5ff; }
+.account-wait-sparks i:nth-child(3) { left: 56%; top: 24%; animation-delay: 0.7s; }
+.account-wait-sparks i:nth-child(4) { left: 74%; top: 48%; animation-delay: 1.05s; background: #fbcfe8; }
+.account-wait-sparks i:nth-child(5) { left: 26%; top: 68%; animation-delay: 1.4s; }
+.account-wait-sparks i:nth-child(6) { left: 82%; top: 26%; animation-delay: 1.75s; background: #c4b5fd; }
+.account-wait-artfoot {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+}
+.account-wait-artchip {
+  font: 700 10px/1 var(--mono);
+  letter-spacing: 0.08em;
+  color: rgba(226, 232, 240, 0.88);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.account-wait-artbar {
+  position: relative;
+  display: block;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+.account-wait-artbar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -46%;
+  width: 46%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #c084fc, #f472b6);
+  animation: chatdog-wait-sweep 1.55s ease-in-out infinite;
+}
+@keyframes chatdog-bark-orb-a {
+  0% { transform: translate3d(0, 0, 0) scale(0.95); }
+  100% { transform: translate3d(90px, 42px, 0) scale(1.22); }
+}
+@keyframes chatdog-bark-orb-b {
+  0% { transform: translate3d(0, 0, 0) scale(1.05); }
+  100% { transform: translate3d(-84px, 50px, 0) scale(0.88); }
+}
+@keyframes chatdog-bark-orb-c {
+  0% { transform: translate3d(-24px, 0, 0) scale(0.92); }
+  100% { transform: translate3d(40px, -48px, 0) scale(1.18); }
+}
+@keyframes chatdog-bark-scan {
+  0% { transform: translate3d(0, 0, 0); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translate3d(0, 188px, 0); opacity: 0; }
+}
+@keyframes chatdog-bark-spark {
+  0%, 100% { transform: scale(0.5); opacity: 0.25; }
+  50% { transform: scale(1.35); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-wait-palette::before,
+  .account-wait-palette i,
+  .account-wait-orb,
+  .account-wait-scan,
+  .account-wait-sparks i,
+  .account-wait-artbar::after {
+    animation: none !important;
+  }
 }
 .account-gen-images {
   display: grid;
@@ -2150,6 +2326,42 @@ html[data-theme="dark"] .account-fps-pill {
     background: #e7eee2;
     border-color: #98b448;
   }
+  .account-wait-card[data-effort="image"] {
+    background: linear-gradient(155deg, #f3f8ff, #f5f0ff);
+    border-color: #c4b5fd;
+    box-shadow: 0 12px 28px rgba(79, 70, 229, 0.12);
+  }
+  .account-wait-card[data-effort="image"] .account-wait-badge {
+    background: linear-gradient(135deg, #e0f2fe, #f3e8ff);
+    border-color: #a5b4fc;
+    color: #4c1d95;
+  }
+  .account-wait-card[data-effort="image"] .account-wait-label {
+    background-image: linear-gradient(90deg, #0369a1 0%, #6d28d9 50%, #0369a1 100%);
+  }
+  .account-wait-artframe {
+    background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.18), rgba(241, 245, 249, 0.94) 70%);
+    border-color: #cbd5e1;
+  }
+  .account-wait-artchip {
+    color: #334155;
+    text-shadow: none;
+  }
+}
+html[data-theme="light"] .account-wait-card[data-effort="image"] {
+  background: linear-gradient(155deg, #f3f8ff, #f5f0ff);
+  border-color: #c4b5fd;
+}
+html[data-theme="light"] .account-wait-card[data-effort="image"] .account-wait-label {
+  background-image: linear-gradient(90deg, #0369a1 0%, #6d28d9 50%, #0369a1 100%);
+}
+html[data-theme="light"] .account-wait-artframe {
+  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.18), rgba(241, 245, 249, 0.94) 70%);
+  border-color: #cbd5e1;
+}
+html[data-theme="light"] .account-wait-artchip {
+  color: #334155;
+  text-shadow: none;
 }
 html[data-theme="light"] .account-gen-image-card {
   background: #ffffff;
@@ -2529,6 +2741,6 @@ html[data-theme="light"] .account-gen-act {
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.10.1" defer></script>
+  <script src="/app.js?v=2.10.2" defer></script>
 </body>
 </html>
