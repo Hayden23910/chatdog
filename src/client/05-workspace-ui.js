@@ -764,10 +764,6 @@
       shareBtn.setAttribute("aria-label", t("shareConv"));
       shareBtn.title = t("shareConv");
     }
-    if (exportBtn) {
-      exportBtn.setAttribute("aria-label", t("exportConv"));
-      exportBtn.title = t("exportConv");
-    }
     if (settingsBtn) {
       settingsBtn.setAttribute("aria-label", t("settingsBtn"));
       settingsBtn.title = t("settingsBtn");
@@ -2397,7 +2393,6 @@
 
     const hasSavedMsgs = Boolean(activeConversation && savedMessages.length > 0);
     if (shareBtn) shareBtn.hidden = !hasSavedMsgs;
-    if (exportBtn) exportBtn.hidden = !hasSavedMsgs;
 
     // P0 FIX: explicitly toggle welcome home vs conversation thread!
     if (homeSection) homeSection.hidden = hasContent;
@@ -2857,18 +2852,6 @@
         run: () => openSettingsDialog()
       }
     );
-
-    if (activeConversation && Array.isArray(activeConversation.messages) && activeConversation.messages.length > 0) {
-      actions.push({
-        id: "act:export",
-        section: "actions",
-        icon: "↓",
-        title: t("exportConv"),
-        badge: ".md",
-        keywords: "export markdown download 匯出 导出 下載 下载",
-        run: () => exportActiveConversation()
-      });
-    }
 
     if (currentUser?.role === "admin") {
       const adminHref = location.pathname.startsWith("/api/app") ? "/api/admin" : "/admin";

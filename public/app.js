@@ -2817,9 +2817,7 @@ function createChatdogAdminConsole(opts) {
       renameConv: "重新命名",
       renameSave: "儲存名稱",
       renameCancel: "取消重新命名",
-      exportConv: "匯出對話（Markdown）",
-      exportEmpty: "目前對話未有可匯出內容",
-      exportedToast: "已匯出 Markdown 檔案",
+      exportEmpty: "目前對話未有可複製內容",
       undoDeleteText: "已刪除「{title}」",
       undoDeleteBtn: "復原",
       undoRestoredToast: "已復原對話",
@@ -3125,9 +3123,7 @@ function createChatdogAdminConsole(opts) {
       renameConv: "重命名",
       renameSave: "保存名称",
       renameCancel: "取消重命名",
-      exportConv: "导出对话（Markdown）",
-      exportEmpty: "当前对话暂无可导出内容",
-      exportedToast: "已导出 Markdown 文件",
+      exportEmpty: "当前对话暂无可复制内容",
       undoDeleteText: "已删除“{title}”",
       undoDeleteBtn: "撤销",
       undoRestoredToast: "已恢复对话",
@@ -3433,9 +3429,7 @@ function createChatdogAdminConsole(opts) {
       renameConv: "Rename",
       renameSave: "Save title",
       renameCancel: "Cancel rename",
-      exportConv: "Export conversation (Markdown)",
-      exportEmpty: "No messages to export yet",
-      exportedToast: "Exported Markdown file",
+      exportEmpty: "No messages to copy yet",
       undoDeleteText: "Deleted “{title}”",
       undoDeleteBtn: "Undo",
       undoRestoredToast: "Conversation restored",
@@ -3741,9 +3735,7 @@ function createChatdogAdminConsole(opts) {
       renameConv: "名前を変更",
       renameSave: "保存",
       renameCancel: "キャンセル",
-      exportConv: "会話をエクスポート (Markdown)",
-      exportEmpty: "エクスポートできるメッセージがありません",
-      exportedToast: "Markdown ファイルを保存しました",
+      exportEmpty: "コピーできるメッセージがありません",
       undoDeleteText: "「{title}」を削除しました",
       undoDeleteBtn: "元に戻す",
       undoRestoredToast: "会話を復元しました",
@@ -4580,7 +4572,6 @@ function createChatdogAdminConsole(opts) {
   const voiceBtn = q("#account-voice-btn", workspace);
   const aiVoiceBtn = q("#account-ai-voice-btn", workspace);
   let shareBtn = q("#account-share-btn", workspace);
-  let exportBtn = q("#account-export-btn", workspace);
   let settingsBtn = q("#account-settings-btn", workspace);
   let webSearchBtn = q("#account-websearch-btn", workspace);
   let webSearchLabelEl = q("#account-websearch-label", workspace);
@@ -4594,15 +4585,6 @@ function createChatdogAdminConsole(opts) {
     settingsBtn.className = "account-top-action";
     settingsBtn.textContent = "⚙";
     topRightEl.prepend(settingsBtn);
-  }
-  if (topRightEl && !exportBtn) {
-    exportBtn = document.createElement("button");
-    exportBtn.type = "button";
-    exportBtn.id = "account-export-btn";
-    exportBtn.className = "account-top-action";
-    exportBtn.hidden = true;
-    exportBtn.textContent = "↓";
-    topRightEl.prepend(exportBtn);
   }
   let cmdTriggerBtn = q("#account-cmd-btn", workspace);
   if (topRightEl && !cmdTriggerBtn) {
@@ -6248,61 +6230,6 @@ function createChatdogAdminConsole(opts) {
     }
   }
 
-  function exportActiveConversation() {
-    if (!activeConversation || !Array.isArray(activeConversation.messages) || !activeConversation.messages.length) {
-      showToast(t("exportEmpty"));
-      return;
-    }
-    const conv = activeConversation;
-    const title = conv.title || t("historyFallback");
-    const modeLabel = conv.mode === "task" ? t("taskModeName") : t("chatModeName");
-    const dateStr = new Date(conv.updatedAt || Date.now()).toLocaleString(currentLanguage);
-    const lines = [
-      `# ${title}`,
-      "",
-      `- **Mode**: ${modeLabel}`,
-      `- **Updated**: ${dateStr}`,
-      "",
-      "---",
-      ""
-    ];
-    for (const msg of conv.messages) {
-      const roleHeading = msg?.role === "user" ? "## User" : "## ChatDOG";
-      lines.push(roleHeading, "");
-      if (Array.isArray(msg?.attachments) && msg.attachments.length > 0) {
-        lines.push(`> Attachments: ${msg.attachments.map(a => a?.name || "file").join(", ")}`, "");
-      }
-      lines.push(String(msg?.content || "").trim(), "");
-      if (Array.isArray(msg?.images) && msg.images.length > 0) {
-        for (const img of msg.images) {
-          lines.push(`> [AI Generated Image: ${img?.prompt || "image"}] (${img?.url || ""})`, "");
-        }
-      }
-      if (Array.isArray(msg?.sources) && msg.sources.length > 0) {
-        lines.push("**Sources:**");
-        for (const src of msg.sources) {
-          if (src?.url) lines.push(`- [${src.title || src.url}](${src.url})`);
-        }
-        lines.push("");
-      }
-    }
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const slug = title
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "conversation";
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `chatdog-${slug}.md`;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(t("exportedToast"));
-  }
-
   async function shareActiveConversation() {
     if (!activeConversation || !Array.isArray(activeConversation.messages) || !activeConversation.messages.length) {
       showToast(t("exportEmpty"));
@@ -6330,7 +6257,7 @@ function createChatdogAdminConsole(opts) {
       await navigator.clipboard.writeText(lines.join("\n").trim());
       showToast(t("copiedShareToast"));
     } catch {
-      exportActiveConversation();
+      showToast(t("errGeneric"));
     }
   }
 
@@ -7793,10 +7720,6 @@ function createChatdogAdminConsole(opts) {
     if (shareBtn) {
       shareBtn.setAttribute("aria-label", t("shareConv"));
       shareBtn.title = t("shareConv");
-    }
-    if (exportBtn) {
-      exportBtn.setAttribute("aria-label", t("exportConv"));
-      exportBtn.title = t("exportConv");
     }
     if (settingsBtn) {
       settingsBtn.setAttribute("aria-label", t("settingsBtn"));
@@ -9427,7 +9350,6 @@ function createChatdogAdminConsole(opts) {
 
     const hasSavedMsgs = Boolean(activeConversation && savedMessages.length > 0);
     if (shareBtn) shareBtn.hidden = !hasSavedMsgs;
-    if (exportBtn) exportBtn.hidden = !hasSavedMsgs;
 
     // P0 FIX: explicitly toggle welcome home vs conversation thread!
     if (homeSection) homeSection.hidden = hasContent;
@@ -9887,18 +9809,6 @@ function createChatdogAdminConsole(opts) {
         run: () => openSettingsDialog()
       }
     );
-
-    if (activeConversation && Array.isArray(activeConversation.messages) && activeConversation.messages.length > 0) {
-      actions.push({
-        id: "act:export",
-        section: "actions",
-        icon: "↓",
-        title: t("exportConv"),
-        badge: ".md",
-        keywords: "export markdown download 匯出 导出 下載 下载",
-        run: () => exportActiveConversation()
-      });
-    }
 
     if (currentUser?.role === "admin") {
       const adminHref = location.pathname.startsWith("/api/app") ? "/api/admin" : "/admin";
@@ -14135,7 +14045,6 @@ void main() {
             reconcileStreamingReply(bodyWrap, cleanReply, sendJob.streamState);
           }
           if (shareBtn) shareBtn.hidden = false;
-          if (exportBtn) exportBtn.hidden = false;
           if (autoTtsEnabled && cleanReply) {
             const ttsBtn = q(".account-act-tts", liveBubble);
             if (ttsBtn) toggleMessageSpeech(cleanReply, ttsBtn);
@@ -14982,7 +14891,6 @@ void main() {
   });
 
   shareBtn?.addEventListener("click", shareActiveConversation);
-  exportBtn?.addEventListener("click", exportActiveConversation);
 
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", () => {

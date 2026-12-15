@@ -306,61 +306,6 @@
     }
   }
 
-  function exportActiveConversation() {
-    if (!activeConversation || !Array.isArray(activeConversation.messages) || !activeConversation.messages.length) {
-      showToast(t("exportEmpty"));
-      return;
-    }
-    const conv = activeConversation;
-    const title = conv.title || t("historyFallback");
-    const modeLabel = conv.mode === "task" ? t("taskModeName") : t("chatModeName");
-    const dateStr = new Date(conv.updatedAt || Date.now()).toLocaleString(currentLanguage);
-    const lines = [
-      `# ${title}`,
-      "",
-      `- **Mode**: ${modeLabel}`,
-      `- **Updated**: ${dateStr}`,
-      "",
-      "---",
-      ""
-    ];
-    for (const msg of conv.messages) {
-      const roleHeading = msg?.role === "user" ? "## User" : "## ChatDOG";
-      lines.push(roleHeading, "");
-      if (Array.isArray(msg?.attachments) && msg.attachments.length > 0) {
-        lines.push(`> Attachments: ${msg.attachments.map(a => a?.name || "file").join(", ")}`, "");
-      }
-      lines.push(String(msg?.content || "").trim(), "");
-      if (Array.isArray(msg?.images) && msg.images.length > 0) {
-        for (const img of msg.images) {
-          lines.push(`> [AI Generated Image: ${img?.prompt || "image"}] (${img?.url || ""})`, "");
-        }
-      }
-      if (Array.isArray(msg?.sources) && msg.sources.length > 0) {
-        lines.push("**Sources:**");
-        for (const src of msg.sources) {
-          if (src?.url) lines.push(`- [${src.title || src.url}](${src.url})`);
-        }
-        lines.push("");
-      }
-    }
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const slug = title
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "conversation";
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `chatdog-${slug}.md`;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    showToast(t("exportedToast"));
-  }
-
   async function shareActiveConversation() {
     if (!activeConversation || !Array.isArray(activeConversation.messages) || !activeConversation.messages.length) {
       showToast(t("exportEmpty"));
@@ -388,7 +333,7 @@
       await navigator.clipboard.writeText(lines.join("\n").trim());
       showToast(t("copiedShareToast"));
     } catch {
-      exportActiveConversation();
+      showToast(t("errGeneric"));
     }
   }
 

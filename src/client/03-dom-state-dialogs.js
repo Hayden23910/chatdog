@@ -456,7 +456,6 @@
   const voiceBtn = q("#account-voice-btn", workspace);
   const aiVoiceBtn = q("#account-ai-voice-btn", workspace);
   let shareBtn = q("#account-share-btn", workspace);
-  let exportBtn = q("#account-export-btn", workspace);
   let settingsBtn = q("#account-settings-btn", workspace);
   let webSearchBtn = q("#account-websearch-btn", workspace);
   let webSearchLabelEl = q("#account-websearch-label", workspace);
@@ -470,15 +469,6 @@
     settingsBtn.className = "account-top-action";
     settingsBtn.textContent = "⚙";
     topRightEl.prepend(settingsBtn);
-  }
-  if (topRightEl && !exportBtn) {
-    exportBtn = document.createElement("button");
-    exportBtn.type = "button";
-    exportBtn.id = "account-export-btn";
-    exportBtn.className = "account-top-action";
-    exportBtn.hidden = true;
-    exportBtn.textContent = "↓";
-    topRightEl.prepend(exportBtn);
   }
   let cmdTriggerBtn = q("#account-cmd-btn", workspace);
   if (topRightEl && !cmdTriggerBtn) {
