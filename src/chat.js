@@ -10,7 +10,7 @@ import {
   redactSecrets
 } from "./http.js";
 import { acquireConcurrencySlot, checkRateLimit, releaseConcurrencySlot } from "./rate-limit.js";
-import { getSessionUser, readSessionCookie, reserveDailyChatQuota, rollbackDailyChatQuota } from "./db.js";
+import { getSessionUser, readSessionCookie, recordUpstreamQuotaPressure, reserveDailyChatQuota, rollbackDailyChatQuota } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
   // 最快檔 (low / DOG Lite)：15-RPM 3.5-flash-lite (low) 打頭陣，把 5-RPM 模型留給 Pro/Ultra -> 3.8-flash (low) -> 4-hydrogen (low 兜底)
@@ -1076,7 +1076,7 @@ async function handleStreamingChat(
   fetchImpl,
   deadlineAt,
   hasAttachments = false,
-  { webSearch = false, customInstructions = "", replyLang = "zh-Hant", apiKey = null, onRelease = null, onRollbackQuota = null } = {}
+  { webSearch = false, customInstructions = "", replyLang = "zh-Hant", apiKey = null, onRelease = null, onRollbackQuota = null, onUpstreamPressure = null } = {}
 ) {
   const startedAt = Date.now();
   const encoder = new TextEncoder();
@@ -1239,7 +1239,10 @@ async function handleStreamingChat(
               }
               if (upstreamStatus === 429) {
                 sawRateLimit = true;
-                if (!useWebSearch) markModelRateLimited(model, useHealthTrack);
+                if (!useWebSearch) {
+                  markModelRateLimited(model, useHealthTrack);
+                  await Promise.resolve(onUpstreamPressure?.()).catch(() => {});
+                }
               }
               lastFailure = opened || { model };
               continue;
@@ -1443,7 +1446,10 @@ async function handleStreamingChat(
                 }
                 if (inlineStatus === 429) {
                   sawRateLimit = true;
-                  if (!useWebSearch) markModelRateLimited(model, useHealthTrack);
+                  if (!useWebSearch) {
+                    markModelRateLimited(model, useHealthTrack);
+                    await Promise.resolve(onUpstreamPressure?.()).catch(() => {});
+                  }
                 }
                 lastFailure = fakeFail;
               } else {
@@ -2020,6 +2026,12 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
     chatQuotaReservation = null;
     await rollbackDailyChatQuota(env.DB, resToRollback);
   };
+  let recordedUpstreamPressure = false;
+  const reportUpstreamPressure = async () => {
+    if (recordedUpstreamPressure || !env?.DB) return;
+    recordedUpstreamPressure = true;
+    await recordUpstreamQuotaPressure(env.DB, Date.now());
+  };
 
   const concShield = acquireAiConcurrencyShield(request, sessionUser);
   if (!concShield.ok) {
@@ -2041,7 +2053,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
         fetchImpl,
         deadlineAt,
         hasAttachments,
-        { webSearch, customInstructions, replyLang, apiKey, onRelease: concShield.release, onRollbackQuota: rollbackChatQuota }
+        { webSearch, customInstructions, replyLang, apiKey, onRelease: concShield.release, onRollbackQuota: rollbackChatQuota, onUpstreamPressure: reportUpstreamPressure }
       );
     } catch (streamInitError) {
       await rollbackChatQuota();
@@ -2137,7 +2149,10 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
       if (immediate) return immediate;
       if (upstreamStatus === 429) {
         sawRateLimit = true;
-        if (!useWebSearch) markModelRateLimited(model, useHealthTrack);
+        if (!useWebSearch) {
+          markModelRateLimited(model, useHealthTrack);
+          await reportUpstreamPressure();
+        }
       }
 
       lastFailure = result || { model };
@@ -2345,6 +2360,7 @@ export async function handleTranscribeRequest(request, env, fetchImpl = fetch) {
     if (upstreamStatus === 429) {
       sawRateLimit = true;
       markModelRateLimited(model, useHealthTrack);
+      await reportUpstreamPressure();
     }
     lastFailure = result || { model };
   }

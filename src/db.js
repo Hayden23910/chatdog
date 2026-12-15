@@ -21,6 +21,38 @@ export const CHAT_DAILY_LIMIT_MEMBER = 40;
 export const CHAT_DAILY_LIMIT_ADMIN = 120;
 export const IMAGE_DAILY_LIMIT_MEMBER = 8;
 export const IMAGE_DAILY_LIMIT_ADMIN = 15;
+export const GLOBAL_DAILY_CHAT_BUDGET = 400;
+export const GLOBAL_DAILY_IMAGE_BUDGET = 30;
+export const SMART_QUOTA_MODES = ["auto", "relaxed", "balanced", "guard"];
+const PRESSURE_WINDOW_MS = 15 * 60 * 1000;
+const PRESSURE_RECOVERY_MS = 20 * 60 * 1000;
+const PRESSURE_GUARD_THRESHOLD = 3;
+export const SMART_QUOTA_TIERS = {
+  relaxed: {
+    key: "relaxed",
+    label: "充裕模式",
+    memberChat: 80,
+    adminChat: 240,
+    memberImage: IMAGE_DAILY_LIMIT_MEMBER,
+    adminImage: IMAGE_DAILY_LIMIT_ADMIN
+  },
+  balanced: {
+    key: "balanced",
+    label: "平衡模式",
+    memberChat: CHAT_DAILY_LIMIT_MEMBER,
+    adminChat: CHAT_DAILY_LIMIT_ADMIN,
+    memberImage: IMAGE_DAILY_LIMIT_MEMBER,
+    adminImage: IMAGE_DAILY_LIMIT_ADMIN
+  },
+  guard: {
+    key: "guard",
+    label: "保護模式",
+    memberChat: 20,
+    adminChat: 60,
+    memberImage: 4,
+    adminImage: 8
+  }
+};
 const MAX_SAFE_MILLIS = 8.64e15;
 let usageQuotaSchemaEnsured = false;
 
@@ -32,11 +64,82 @@ export function getQuotaUtcDayKey(now = Date.now()) {
   return new Date(now).toISOString().slice(0, 10);
 }
 
-export function getDefaultDailyLimits(role) {
+export function getPressureBucketKeys(now = Date.now()) {
+  const idx = Math.floor(now / PRESSURE_WINDOW_MS);
+  return {
+    currentKey: `pressures:15m:${idx}`,
+    prevKey: `pressures:15m:${idx - 1}`
+  };
+}
+
+export function getDefaultDailyLimits(role, tier = "balanced") {
+  const cfg = SMART_QUOTA_TIERS[tier] || SMART_QUOTA_TIERS.balanced;
   const isAdmin = role === "admin";
   return {
-    chatLimit: isAdmin ? CHAT_DAILY_LIMIT_ADMIN : CHAT_DAILY_LIMIT_MEMBER,
-    imageLimit: isAdmin ? IMAGE_DAILY_LIMIT_ADMIN : IMAGE_DAILY_LIMIT_MEMBER
+    chatLimit: isAdmin ? cfg.adminChat : cfg.memberChat,
+    imageLimit: isAdmin ? cfg.adminImage : cfg.memberImage
+  };
+}
+
+export function computeSmartQuotaSnapshot(
+  {
+    dayKey,
+    policyRow = null,
+    globalChatUsed = 0,
+    globalImageUsed = 0,
+    curPressureCount = 0,
+    prevPressureCount = 0
+  } = {},
+  now = Date.now()
+) {
+  const rawMode = String(policyRow?.mode || "auto").trim().toLowerCase();
+  const mode = SMART_QUOTA_MODES.includes(rawMode) ? rawMode : "auto";
+  const lastPressureAt = Number(policyRow?.last_pressure_at || 0);
+  const ageSincePressure = lastPressureAt > 0 ? Math.max(0, now - lastPressureAt) : Infinity;
+  const recentPressures =
+    Number(curPressureCount || 0) + (ageSincePressure <= PRESSURE_WINDOW_MS ? Number(prevPressureCount || 0) : 0);
+
+  let effectiveTier = "balanced";
+  let reason = "normal_traffic";
+  if (mode !== "auto") {
+    effectiveTier = mode;
+    reason = "manual_override";
+  } else if (
+    globalChatUsed >= Math.round(GLOBAL_DAILY_CHAT_BUDGET * 0.8) ||
+    globalImageUsed >= Math.round(GLOBAL_DAILY_IMAGE_BUDGET * 0.8) ||
+    (recentPressures >= PRESSURE_GUARD_THRESHOLD && ageSincePressure < PRESSURE_RECOVERY_MS)
+  ) {
+    effectiveTier = "guard";
+    reason = recentPressures >= PRESSURE_GUARD_THRESHOLD ? "upstream_pressure" : "high_global_usage";
+  } else if (
+    recentPressures === 0 &&
+    globalChatUsed < Math.round(GLOBAL_DAILY_CHAT_BUDGET * 0.5) &&
+    globalImageUsed < Math.round(GLOBAL_DAILY_IMAGE_BUDGET * 0.5) &&
+    ageSincePressure >= PRESSURE_RECOVERY_MS
+  ) {
+    effectiveTier = "relaxed";
+    reason = "ample_capacity";
+  }
+
+  const tierCfg = SMART_QUOTA_TIERS[effectiveTier] || SMART_QUOTA_TIERS.balanced;
+  return {
+    dayKey: dayKey || getQuotaUtcDayKey(now),
+    mode,
+    effectiveTier: tierCfg.key,
+    tierLabel: tierCfg.label,
+    reason,
+    globalChatUsed: Number(globalChatUsed || 0),
+    globalChatBudget: GLOBAL_DAILY_CHAT_BUDGET,
+    globalImageUsed: Number(globalImageUsed || 0),
+    globalImageBudget: GLOBAL_DAILY_IMAGE_BUDGET,
+    recentPressures,
+    lastPressureAt,
+    memberChatLimit: tierCfg.memberChat,
+    adminChatLimit: tierCfg.adminChat,
+    memberImageLimit: tierCfg.memberImage,
+    adminImageLimit: tierCfg.adminImage,
+    updatedAt: Number(policyRow?.updated_at || 0),
+    updatedBy: policyRow?.updated_by || null
   };
 }
 
@@ -61,14 +164,111 @@ export async function ensureUsageQuotaSchema(db) {
         "chat_limit INTEGER, " +
         "image_limit INTEGER, " +
         "updated_at INTEGER NOT NULL)"
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS smart_quota_policy (" +
+        "id INTEGER PRIMARY KEY CHECK (id = 1), " +
+        "mode TEXT NOT NULL DEFAULT 'auto', " +
+        "last_pressure_at INTEGER NOT NULL DEFAULT 0, " +
+        "updated_at INTEGER NOT NULL, " +
+        "updated_by TEXT)"
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS smart_quota_pressure (" +
+        "bucket_key TEXT PRIMARY KEY, " +
+        "count INTEGER NOT NULL DEFAULT 0, " +
+        "updated_at INTEGER NOT NULL)"
     )
   ]);
   usageQuotaSchemaEnsured = true;
 }
 
-export async function getUserEffectiveQuotaLimits(db, user) {
-  const defaults = getDefaultDailyLimits(user?.role);
-  if (!db || !user?.id) return { ...defaults, custom: false };
+export async function getSmartQuotaState(db, now = Date.now()) {
+  const dayKey = getQuotaUtcDayKey(now);
+  if (!db) return computeSmartQuotaSnapshot({ dayKey }, now);
+  await ensureUsageQuotaSchema(db);
+  const globalKey = `global:${dayKey}`;
+  const { currentKey, prevKey } = getPressureBucketKeys(now);
+  const [policyRes, chatRes, imgRes, curPresRes, prevPresRes] = await db.batch([
+    db.prepare("SELECT mode, last_pressure_at, updated_at, updated_by FROM smart_quota_policy WHERE id = 1 LIMIT 1"),
+    db.prepare("SELECT count FROM chat_quota_daily WHERE scope_key = ? LIMIT 1").bind(globalKey),
+    db.prepare("SELECT count FROM image_quota_daily WHERE scope_key = ? LIMIT 1").bind(globalKey),
+    db.prepare("SELECT count FROM smart_quota_pressure WHERE bucket_key = ? LIMIT 1").bind(currentKey),
+    db.prepare("SELECT count FROM smart_quota_pressure WHERE bucket_key = ? LIMIT 1").bind(prevKey)
+  ]);
+  return computeSmartQuotaSnapshot(
+    {
+      dayKey,
+      policyRow: policyRes?.results?.[0] || null,
+      globalChatUsed: Number(chatRes?.results?.[0]?.count || 0),
+      globalImageUsed: Number(imgRes?.results?.[0]?.count || 0),
+      curPressureCount: Number(curPresRes?.results?.[0]?.count || 0),
+      prevPressureCount: Number(prevPresRes?.results?.[0]?.count || 0)
+    },
+    now
+  );
+}
+
+export async function recordUpstreamQuotaPressure(db, now = Date.now()) {
+  if (!db) return;
+  await ensureUsageQuotaSchema(db);
+  const { currentKey } = getPressureBucketKeys(now);
+  const staleBefore = now - 2 * 60 * 60 * 1000;
+  await db
+    .batch([
+      db
+        .prepare(
+          "INSERT INTO smart_quota_pressure (bucket_key, count, updated_at) VALUES (?, 1, ?) " +
+            "ON CONFLICT(bucket_key) DO UPDATE SET count = smart_quota_pressure.count + 1, updated_at = excluded.updated_at"
+        )
+        .bind(currentKey, now),
+      db
+        .prepare(
+          "INSERT INTO smart_quota_policy (id, mode, last_pressure_at, updated_at, updated_by) VALUES (1, 'auto', ?, ?, NULL) " +
+            "ON CONFLICT(id) DO UPDATE SET last_pressure_at = excluded.last_pressure_at"
+        )
+        .bind(now, now),
+      db.prepare("DELETE FROM smart_quota_pressure WHERE updated_at < ?").bind(staleBefore)
+    ])
+    .catch(() => {});
+}
+
+export async function updateSmartQuotaMode(db, mode, auditCtx = null, now = Date.now()) {
+  await ensureUsageQuotaSchema(db);
+  const cleanMode = String(mode || "").trim().toLowerCase();
+  if (!SMART_QUOTA_MODES.includes(cleanMode)) {
+    throw new AppError("invalid_smart_quota_mode", "智能配額模式必須為 auto、relaxed、balanced 或 guard。", 400);
+  }
+  const actorName = auditCtx?.actor?.username || null;
+  const statements = [
+    db
+      .prepare(
+        "INSERT INTO smart_quota_policy (id, mode, last_pressure_at, updated_at, updated_by) VALUES (1, ?, 0, ?, ?) " +
+          "ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+      )
+      .bind(cleanMode, now, actorName)
+  ];
+  if (auditCtx?.actor) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: auditCtx.actor,
+        action: "update_smart_quota",
+        detail: `切換全站智能配額模式為 ${cleanMode}`,
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  await db.batch(statements);
+  return getSmartQuotaState(db, now);
+}
+
+export async function getUserEffectiveQuotaLimits(db, user, now = Date.now(), smartState = null) {
+  const smart = smartState || (await getSmartQuotaState(db, now).catch(() => computeSmartQuotaSnapshot({}, now)));
+  const defaults = getDefaultDailyLimits(user?.role, smart.effectiveTier);
+  if (!db || !user?.id) {
+    return { ...defaults, custom: false, smartTier: smart.effectiveTier, smartMode: smart.mode };
+  }
   await ensureUsageQuotaSchema(db);
   const row = await db
     .prepare("SELECT chat_limit, image_limit FROM usage_limits WHERE user_id = ? LIMIT 1")
@@ -80,7 +280,9 @@ export async function getUserEffectiveQuotaLimits(db, user) {
   return {
     chatLimit: customChat ?? defaults.chatLimit,
     imageLimit: customImage ?? defaults.imageLimit,
-    custom: Boolean(customChat !== null || customImage !== null)
+    custom: Boolean(customChat !== null || customImage !== null),
+    smartTier: smart.effectiveTier,
+    smartMode: smart.mode
   };
 }
 
@@ -89,7 +291,8 @@ export async function reserveDailyChatQuota(db, user, now = Date.now()) {
   await ensureUsageQuotaSchema(db);
   const dayKey = getQuotaUtcDayKey(now);
   const scopeKey = `user:${user.id}:${dayKey}`;
-  const { chatLimit } = await getUserEffectiveQuotaLimits(db, user);
+  const globalKey = `global:${dayKey}`;
+  const { chatLimit } = await getUserEffectiveQuotaLimits(db, user, now);
 
   const res = await db
     .prepare(
@@ -107,20 +310,37 @@ export async function reserveDailyChatQuota(db, user, now = Date.now()) {
       429
     );
   }
-  return { scopeKey, chatLimit };
+  await db
+    .prepare(
+      "INSERT INTO chat_quota_daily (scope_key, count, updated_at) VALUES (?, 1, ?) " +
+        "ON CONFLICT(scope_key) DO UPDATE SET count = chat_quota_daily.count + 1, updated_at = excluded.updated_at"
+    )
+    .bind(globalKey, now)
+    .run()
+    .catch(() => {});
+  return { scopeKey, globalKey, chatLimit };
 }
 
 export async function rollbackDailyChatQuota(db, reservation, now = Date.now()) {
   if (!db || !reservation?.scopeKey) return;
-  await db
-    .prepare("UPDATE chat_quota_daily SET count = MAX(0, count - 1), updated_at = ? WHERE scope_key = ?")
-    .bind(now, reservation.scopeKey)
-    .run()
-    .catch(() => {});
+  const stmts = [
+    db
+      .prepare("UPDATE chat_quota_daily SET count = MAX(0, count - 1), updated_at = ? WHERE scope_key = ?")
+      .bind(now, reservation.scopeKey)
+  ];
+  if (reservation.globalKey) {
+    stmts.push(
+      db
+        .prepare("UPDATE chat_quota_daily SET count = MAX(0, count - 1), updated_at = ? WHERE scope_key = ?")
+        .bind(now, reservation.globalKey)
+    );
+  }
+  await db.batch(stmts).catch(() => {});
 }
 
-export async function getUserDailyUsageSummary(db, user, now = Date.now()) {
-  const defaults = getDefaultDailyLimits(user?.role);
+export async function getUserDailyUsageSummary(db, user, now = Date.now(), precomputedSmart = null) {
+  const smart = precomputedSmart || (await getSmartQuotaState(db, now).catch(() => computeSmartQuotaSnapshot({}, now)));
+  const defaults = getDefaultDailyLimits(user?.role, smart.effectiveTier);
   const dayKey = getQuotaUtcDayKey(now);
   if (!db || !user?.id) {
     return {
@@ -131,7 +351,9 @@ export async function getUserDailyUsageSummary(db, user, now = Date.now()) {
       imageUsed: 0,
       imageLimit: defaults.imageLimit,
       imageRemaining: defaults.imageLimit,
-      custom: false
+      custom: false,
+      smartTier: smart.effectiveTier,
+      smartMode: smart.mode
     };
   }
   await ensureUsageQuotaSchema(db);
@@ -156,7 +378,9 @@ export async function getUserDailyUsageSummary(db, user, now = Date.now()) {
     imageUsed,
     imageLimit,
     imageRemaining: Math.max(0, imageLimit - imageUsed),
-    custom: Boolean(customChat !== null || customImage !== null)
+    custom: Boolean(customChat !== null || customImage !== null),
+    smartTier: smart.effectiveTier,
+    smartMode: smart.mode
   };
 }
 
@@ -1068,7 +1292,7 @@ function extractUserDailyMap(res, dayKey) {
   return out;
 }
 
-function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now, chatDailyRes = null, imageDailyRes = null, limitsRes = null) {
+function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now, chatDailyRes = null, imageDailyRes = null, limitsRes = null, smartQuota = null) {
   const dayKey = getQuotaUtcDayKey(now);
   const chatDailyMap = extractUserDailyMap(chatDailyRes, dayKey);
   const imageDailyMap = extractUserDailyMap(imageDailyRes, dayKey);
@@ -1114,9 +1338,10 @@ function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now, chatDailyRes
   let activeSessions = 0;
   let totalStorageBytes = 0;
 
+  const smartTier = smartQuota?.effectiveTier || "balanced";
   const users = (usersRes?.results || []).map(row => {
     const pub = toPublicUser(row);
-    const defaults = getDefaultDailyLimits(pub.role);
+    const defaults = getDefaultDailyLimits(pub.role, smartTier);
     const customLim = customLimitsMap.get(row.id) || null;
     const chatLimit = customLim?.chatLimit ?? defaults.chatLimit;
     const imageLimit = customLim?.imageLimit ?? defaults.imageLimit;
@@ -1183,7 +1408,21 @@ export async function listAdminUsersWithStats(db, now = Date.now()) {
   await ensureUsageQuotaSchema(db);
   const dayKey = getQuotaUtcDayKey(now);
   const dayPattern = `user:%:${dayKey}`;
-  const [usersRes, convRes, sessRes, chatDailyRes, imageDailyRes, limitsRes] = await db.batch([
+  const globalKey = `global:${dayKey}`;
+  const { currentKey, prevKey } = getPressureBucketKeys(now);
+  const [
+    usersRes,
+    convRes,
+    sessRes,
+    chatDailyRes,
+    imageDailyRes,
+    limitsRes,
+    policyRes,
+    globalChatRes,
+    globalImgRes,
+    curPresRes,
+    prevPresRes
+  ] = await db.batch([
     db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
     db.prepare(
       "SELECT user_id, COUNT(*) AS total, " +
@@ -1201,16 +1440,37 @@ export async function listAdminUsersWithStats(db, now = Date.now()) {
       .bind(now),
     db.prepare("SELECT scope_key, count FROM chat_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
     db.prepare("SELECT scope_key, count FROM image_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
-    db.prepare("SELECT user_id, chat_limit, image_limit FROM usage_limits")
+    db.prepare("SELECT user_id, chat_limit, image_limit FROM usage_limits"),
+    db.prepare("SELECT mode, last_pressure_at, updated_at, updated_by FROM smart_quota_policy WHERE id = 1 LIMIT 1"),
+    db.prepare("SELECT count FROM chat_quota_daily WHERE scope_key = ? LIMIT 1").bind(globalKey),
+    db.prepare("SELECT count FROM image_quota_daily WHERE scope_key = ? LIMIT 1").bind(globalKey),
+    db.prepare("SELECT count FROM smart_quota_pressure WHERE bucket_key = ? LIMIT 1").bind(currentKey),
+    db.prepare("SELECT count FROM smart_quota_pressure WHERE bucket_key = ? LIMIT 1").bind(prevKey)
   ]);
 
-  return buildAdminUserStatsOutput(usersRes, convRes, sessRes, now, chatDailyRes, imageDailyRes, limitsRes);
+  const smartQuota = computeSmartQuotaSnapshot(
+    {
+      dayKey,
+      policyRow: policyRes?.results?.[0] || null,
+      globalChatUsed: Number(globalChatRes?.results?.[0]?.count || 0),
+      globalImageUsed: Number(globalImgRes?.results?.[0]?.count || 0),
+      curPressureCount: Number(curPresRes?.results?.[0]?.count || 0),
+      prevPressureCount: Number(prevPresRes?.results?.[0]?.count || 0)
+    },
+    now
+  );
+  return {
+    ...buildAdminUserStatsOutput(usersRes, convRes, sessRes, now, chatDailyRes, imageDailyRes, limitsRes, smartQuota),
+    smartQuota
+  };
 }
 
 export async function getAdminOverview(db, now = Date.now()) {
   await ensureUsageQuotaSchema(db);
   const dayKey = getQuotaUtcDayKey(now);
   const dayPattern = `user:%:${dayKey}`;
+  const globalKey = `global:${dayKey}`;
+  const { currentKey, prevKey } = getPressureBucketKeys(now);
   const cols =
     "id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at";
   const [
@@ -1227,7 +1487,12 @@ export async function getAdminOverview(db, now = Date.now()) {
     auditRes,
     chatDailyRes,
     imageDailyRes,
-    limitsRes
+    limitsRes,
+    policyRes,
+    globalChatRes,
+    globalImgRes,
+    curPresRes,
+    prevPresRes
   ] = await db.batch([
     buildExpireResetStmt(db, now),
     db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
@@ -1257,8 +1522,25 @@ export async function getAdminOverview(db, now = Date.now()) {
     ),
     db.prepare("SELECT scope_key, count FROM chat_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
     db.prepare("SELECT scope_key, count FROM image_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
-    db.prepare("SELECT user_id, chat_limit, image_limit FROM usage_limits")
+    db.prepare("SELECT user_id, chat_limit, image_limit FROM usage_limits"),
+    db.prepare("SELECT mode, last_pressure_at, updated_at, updated_by FROM smart_quota_policy WHERE id = 1 LIMIT 1"),
+    db.prepare("SELECT count FROM chat_quota_daily WHERE scope_key = ? LIMIT 1").bind(globalKey),
+    db.prepare("SELECT count FROM image_quota_daily WHERE scope_key = ? LIMIT 1").bind(globalKey),
+    db.prepare("SELECT count FROM smart_quota_pressure WHERE bucket_key = ? LIMIT 1").bind(currentKey),
+    db.prepare("SELECT count FROM smart_quota_pressure WHERE bucket_key = ? LIMIT 1").bind(prevKey)
   ]);
+
+  const smartQuota = computeSmartQuotaSnapshot(
+    {
+      dayKey,
+      policyRow: policyRes?.results?.[0] || null,
+      globalChatUsed: Number(globalChatRes?.results?.[0]?.count || 0),
+      globalImageUsed: Number(globalImgRes?.results?.[0]?.count || 0),
+      curPressureCount: Number(curPresRes?.results?.[0]?.count || 0),
+      prevPressureCount: Number(prevPresRes?.results?.[0]?.count || 0)
+    },
+    now
+  );
 
   const { users, summary } = buildAdminUserStatsOutput(
     usersRes,
@@ -1267,7 +1549,8 @@ export async function getAdminOverview(db, now = Date.now()) {
     now,
     chatDailyRes,
     imageDailyRes,
-    limitsRes
+    limitsRes,
+    smartQuota
   );
   const requests = combineResetRequestResults(pendingRes, approvedRes, completedRes, rejectedRes, expiredRes);
   const auditLogs = (auditRes?.results || []).map(row => ({
@@ -1282,7 +1565,7 @@ export async function getAdminOverview(db, now = Date.now()) {
   }));
   const expiredSessions = Number(expiredSessRes?.results?.[0]?.n || 0);
 
-  return { users, summary, requests, auditLogs, expiredSessions };
+  return { users, summary, requests, auditLogs, expiredSessions, smartQuota };
 }
 
 export async function revokeMemberSessions(db, userId, auditCtx = null) {

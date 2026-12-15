@@ -898,6 +898,7 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     }
     .search-input{width:min(260px, 100%)}
     .sort-select{cursor:pointer}
+    .sort-select-compact{padding:6px 10px;font-size:12px;border-radius:10px}
     .search-input::placeholder{color:var(--dim)}
     .search-input:focus,.sort-select:focus{
       border-color:var(--cyan);
@@ -1615,6 +1616,13 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
       </div>
       <div id="health-pools" class="health-pools" aria-label="DOG AI 模型池狀態"></div>
       <div class="health-right">
+        <span id="smart-quota-badge" class="health-chip" title="ChatDOG 全站智能動態配額系統（依全站今日總用量與上游限流自動調節）">智能配額 <b id="smart-quota-tier">—</b></span>
+        <select id="smart-quota-mode" class="sort-select sort-select-compact" aria-label="全站智能配額模式">
+          <option value="auto">自動智能</option>
+          <option value="relaxed">強制充裕 (80/240)</option>
+          <option value="balanced">強制平衡 (40/120)</option>
+          <option value="guard">強制保護 (20/60)</option>
+        </select>
         <button id="housekeeping-btn" class="btn-secondary btn-compact" type="button" title="清理過期登入工作階段與 7 日前已失效重設紀錄">清理過期階段</button>
       </div>
     </section>

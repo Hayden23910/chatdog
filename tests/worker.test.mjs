@@ -4756,13 +4756,14 @@ test("v2.11.0 Admin DOG Bark health pool, per-account daily chat/image quotas, r
     const memberId = regData.user.id;
     const memberCookie = extractCookie(regRes);
 
-    // Check default /api/auth/me quota payload
+    // Check default /api/auth/me quota payload (auto relaxed tier on empty DB -> 80 member / 240 admin)
     const memberMeRes = await handleFetch(makeReq("/api/auth/me", { cookie: memberCookie }), env);
     assert.equal(memberMeRes.status, 200);
     const memberMeData = await memberMeRes.json();
-    assert.equal(memberMeData.quota.chatLimit, 40);
+    assert.equal(memberMeData.quota.smartTier, "relaxed");
+    assert.equal(memberMeData.quota.chatLimit, 80);
     assert.equal(memberMeData.quota.chatUsed, 0);
-    assert.equal(memberMeData.quota.chatRemaining, 40);
+    assert.equal(memberMeData.quota.chatRemaining, 80);
     assert.equal(memberMeData.quota.imageLimit, 8);
     assert.equal(memberMeData.quota.imageRemaining, 8);
 
@@ -4783,7 +4784,7 @@ test("v2.11.0 Admin DOG Bark health pool, per-account daily chat/image quotas, r
     const adminMeRes = await handleFetch(makeReq("/api/auth/me", { cookie: adminCookie }), env);
     assert.equal(adminMeRes.status, 200);
     const adminMeData = await adminMeRes.json();
-    assert.equal(adminMeData.quota.chatLimit, 120);
+    assert.equal(adminMeData.quota.chatLimit, 240);
     assert.equal(adminMeData.quota.imageLimit, 15);
 
     // 2. Admin sets custom daily quota limits for member (chatLimit = 2, imageLimit = 3)
@@ -4958,6 +4959,153 @@ test("v2.11.0 Admin DOG Bark health pool, per-account daily chat/image quotas, r
       assert.ok(PUBLIC_APP_JS.includes(marker), `Expected PUBLIC_APP_JS marker: ${marker}`);
     }
     assert.equal(/flash/i.test(PUBLIC_APP_JS), false, "No flash substring in frontend");
+    assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("v2.12.0 Smart Dynamic Quota Engine: auto relaxed/balanced/guard tiers, 429 pressure protection, custom override & admin controls", async () => {
+  resetRateLimitsForTests();
+  const originalFetch = globalThis.fetch;
+  const env = makeEnv();
+
+  try {
+    const adminRes = await handleFetch(
+      makeReq("/api/auth/register", {
+        method: "POST",
+        ip: "203.0.113.60",
+        body: { username: "Hayden", password: "AdminPassword123!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+      }),
+      env
+    );
+    assert.equal(adminRes.status, 201);
+    const adminCookie = extractCookie(adminRes);
+
+    const memRes = await handleFetch(
+      makeReq("/api/auth/register", {
+        method: "POST",
+        ip: "203.0.113.61",
+        body: { username: "SmartMember", password: "Password123!" }
+      }),
+      env
+    );
+    assert.equal(memRes.status, 201);
+    const memId = (await memRes.json()).user.id;
+    const memCookie = extractCookie(memRes);
+
+    const customRes = await handleFetch(
+      makeReq("/api/auth/register", {
+        method: "POST",
+        ip: "203.0.113.62",
+        body: { username: "CustomMember", password: "Password123!" }
+      }),
+      env
+    );
+    assert.equal(customRes.status, 201);
+    const customId = (await customRes.json()).user.id;
+    const customCookie = extractCookie(customRes);
+
+    // Custom per-account override (55/day) must NOT be overwritten by smart tier shifts
+    const lockCustomRes = await handleFetch(
+      makeReq(`/api/admin/users/${customId}/quota`, {
+        method: "POST",
+        cookie: adminCookie,
+        ip: "203.0.113.60",
+        body: { chatLimit: 55, imageLimit: null }
+      }),
+      env
+    );
+    assert.equal(lockCustomRes.status, 200);
+
+    // 1. Fresh D1 in auto mode -> relaxed tier (80 member / 240 admin)
+    const sq1Res = await handleFetch(makeReq("/api/admin/smart-quota", { cookie: adminCookie }), env);
+    assert.equal(sq1Res.status, 200);
+    const sq1 = (await sq1Res.json()).smartQuota;
+    assert.equal(sq1.mode, "auto");
+    assert.equal(sq1.effectiveTier, "relaxed");
+    assert.equal(sq1.memberChatLimit, 80);
+
+    // 2. Three upstream 429 responses trigger Guard mode (20 member / 4 DOG Bark) while keeping failure rollback
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "quota exceeded" } }), { status: 429 });
+    for (let i = 0; i < 3; i += 1) {
+      resetRateLimitsForTests();
+      const r = await handleFetch(
+        makeReq("/api/chat", {
+          method: "POST",
+          cookie: memCookie,
+          ip: "203.0.113.61",
+          body: { mode: "chat", modelTier: "fast", stream: false, messages: [{ role: "user", content: `burst ${i}` }] }
+        }),
+        env
+      );
+      assert.equal(r.status, 429);
+    }
+
+    const sqGuardRes = await handleFetch(makeReq("/api/admin/smart-quota", { cookie: adminCookie }), env);
+    const sqGuard = (await sqGuardRes.json()).smartQuota;
+    assert.equal(sqGuard.effectiveTier, "guard");
+    assert.equal(sqGuard.reason, "upstream_pressure");
+    assert.equal(sqGuard.memberChatLimit, 20);
+    assert.equal(sqGuard.memberImageLimit, 4);
+    assert.ok(sqGuard.recentPressures >= 3);
+
+    // Verify SmartMember shows 20/4 while CustomMember keeps 55 chat (and 4 image since image isn't custom)
+    const memMeGuard = await (await handleFetch(makeReq("/api/auth/me", { cookie: memCookie }), env)).json();
+    assert.equal(memMeGuard.quota.smartTier, "guard");
+    assert.equal(memMeGuard.quota.chatUsed, 0);
+    assert.equal(memMeGuard.quota.chatLimit, 20);
+    assert.equal(memMeGuard.quota.imageLimit, 4);
+
+    const customMeGuard = await (await handleFetch(makeReq("/api/auth/me", { cookie: customCookie }), env)).json();
+    assert.equal(customMeGuard.quota.chatLimit, 55);
+    assert.equal(customMeGuard.quota.imageLimit, 4);
+    assert.equal(customMeGuard.quota.custom, true);
+
+    // 3. Invalid mode rejected + Admin manual mode switch overrides to balanced (40/120) and overview reports it
+    const badModeRes = await handleFetch(
+      makeReq("/api/admin/smart-quota", {
+        method: "POST",
+        cookie: adminCookie,
+        ip: "203.0.113.60",
+        body: { mode: "turbo" }
+      }),
+      env
+    );
+    assert.equal(badModeRes.status, 400);
+    assert.equal((await badModeRes.json()).error.code, "invalid_smart_quota_mode");
+
+    const setBalRes = await handleFetch(
+      makeReq("/api/admin/smart-quota", {
+        method: "POST",
+        cookie: adminCookie,
+        ip: "203.0.113.60",
+        body: { mode: "balanced" }
+      }),
+      env
+    );
+    assert.equal(setBalRes.status, 200);
+    const sqBal = (await setBalRes.json()).smartQuota;
+    assert.equal(sqBal.mode, "balanced");
+    assert.equal(sqBal.effectiveTier, "balanced");
+    assert.equal(sqBal.reason, "manual_override");
+    assert.equal(sqBal.memberChatLimit, 40);
+
+    const ovData = await (await handleFetch(makeReq("/api/admin/overview", { cookie: adminCookie }), env)).json();
+    assert.equal(ovData.health.smartQuota.effectiveTier, "balanced");
+    assert.equal(ovData.users.find(u => u.id === memId).quota.chatLimit, 40);
+    assert.equal(ovData.users.find(u => u.id === customId).quota.chatLimit, 55);
+    assert.ok((ovData.auditLogs || []).some(log => log.action === "update_smart_quota"));
+
+    // 4. Admin HTML + built frontend bundle include Smart Quota controls cleanly
+    const adminHtml = await (await handleFetch(makeReq("/admin", { cookie: adminCookie }), env)).text();
+    for (const marker of ["smart-quota-badge", "smart-quota-tier", "smart-quota-mode", "自動智能", "強制保護"]) {
+      assert.ok(adminHtml.includes(marker), `Expected /admin smart-quota marker: ${marker}`);
+    }
+    for (const marker of ["smart-quota-tier", "smart-quota-mode", "update_smart_quota", "/api/admin/smart-quota"]) {
+      assert.ok(PUBLIC_APP_JS.includes(marker), `Expected PUBLIC_APP_JS smart-quota marker: ${marker}`);
+    }
+    assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
     assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
   } finally {
     globalThis.fetch = originalFetch;

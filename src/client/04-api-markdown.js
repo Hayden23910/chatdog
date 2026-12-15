@@ -141,7 +141,8 @@
       image_generation_failed: t("errImageFailed"),
       invalid_image_prompt: t("errInvalidImagePrompt"),
       daily_chat_quota_exceeded: t("errChatQuotaExceeded"),
-      invalid_quota_limit: t("errBadRequest")
+      invalid_quota_limit: t("errBadRequest"),
+      invalid_smart_quota_mode: t("errBadRequest")
     };
     if (map[code]) return map[code];
     // Never leak untranslated backend Cantonese/Traditional Chinese error messages into non-zh-Hant UIs
