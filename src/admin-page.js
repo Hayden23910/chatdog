@@ -1092,6 +1092,23 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     .detail-stat small{font-size:11px;color:var(--muted)}
     .detail-meta-grid{display:grid;gap:6px;font-size:12.5px;color:var(--muted)}
     .detail-meta-grid strong{color:var(--text);font-family:var(--font-mono);font-size:12px}
+    .quota-cell{display:grid;gap:4px;min-width:136px}
+    .quota-line{display:flex;align-items:center;justify-content:space-between;gap:8px;font:600 12px/1.25 var(--font-mono);font-variant-numeric:tabular-nums}
+    .quota-tag{color:var(--muted);font:500 11.5px/1.2 var(--font-sans)}
+    .quota-val[data-level="ok"]{color:var(--emerald)}
+    .quota-val[data-level="warn"]{color:var(--amber)}
+    .quota-val[data-level="empty"]{color:var(--rose)}
+    .detail-quota-box{
+      display:grid;gap:8px;padding:10px 12px;border-radius:12px;
+      background:rgba(15,23,42,.42);border:1px solid var(--border);
+    }
+    .detail-quota-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+    .detail-quota-field{display:grid;gap:4px;flex:1 1 130px}
+    .detail-quota-field label{font-size:11px;color:var(--muted)}
+    .detail-quota-input{
+      width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--border-strong);
+      background:rgba(7,10,18,.78);color:var(--text);font:600 12.5px/1.2 var(--font-mono);
+    }
     .detail-section-label{font:700 11px/1 var(--font-mono);letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
     .detail-reset-list{display:grid;gap:8px;max-height:180px;overflow-y:auto}
     .detail-reset-row{
@@ -1677,6 +1694,7 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
             <option value="created">排序：最新建立</option>
             <option value="active">排序：最近活躍</option>
             <option value="conversations">排序：對話數最多</option>
+            <option value="quota">排序：剩餘用量最少</option>
             <option value="storage">排序：儲存空間最大</option>
             <option value="name">排序：名稱 A → Z</option>
           </select>
@@ -1699,7 +1717,7 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
           <thead>
             <tr>
               <th class="col-check"><input id="select-all-users" class="user-select-cb" type="checkbox" aria-label="全選目前篩選會員"></th>
-              <th>用戶名</th><th>角色與狀態</th><th>雲端活動</th><th>活躍與建立時間</th><th>操作</th>
+              <th>用戶名</th><th>角色與狀態</th><th>雲端活動</th><th>今日剩餘用量</th><th>活躍與建立時間</th><th>操作</th>
             </tr>
           </thead>
           <tbody id="users"></tbody>
@@ -1756,6 +1774,25 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
         <div>建立時間：<strong id="detail-created">—</strong></div>
         <div>最後活躍：<strong id="detail-last-active">—</strong></div>
         <div>雲端對話空間：<strong id="detail-storage">0 B</strong></div>
+        <div>今日剩餘額度：<strong id="detail-quota-summary">—</strong></div>
+      </div>
+
+      <div class="detail-section-label">每日用量限制管理（UTC 00:00 重置）</div>
+      <div class="detail-quota-box">
+        <div class="detail-quota-row">
+          <div class="detail-quota-field">
+            <label for="detail-quota-chat-input">每日對話上限（留空＝系統預設）</label>
+            <input id="detail-quota-chat-input" class="detail-quota-input" type="number" min="1" max="5000" placeholder="40 / 120">
+          </div>
+          <div class="detail-quota-field">
+            <label for="detail-quota-image-input">每日 DOG Bark 上限（留空＝預設）</label>
+            <input id="detail-quota-image-input" class="detail-quota-input" type="number" min="1" max="200" placeholder="8 / 15">
+          </div>
+        </div>
+        <div class="detail-quota-row">
+          <button id="detail-quota-save-btn" class="btn-primary btn-compact" type="button">儲存每日限額</button>
+          <button id="detail-quota-reset-btn" class="btn-secondary btn-compact" type="button">重設今日已用量</button>
+        </div>
       </div>
 
       <div class="detail-section-label">近期密碼重設紀錄</div>

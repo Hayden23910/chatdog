@@ -1,6 +1,6 @@
 import { AppError, SECURITY_HEADERS, failResponse, isSameOriginRequest, jsonResponse, readJsonBody, redactSecrets } from "./http.js";
 import { acquireConcurrencySlot, checkRateLimit, releaseConcurrencySlot } from "./rate-limit.js";
-import { getSessionUser, requireDb } from "./db.js";
+import { getSessionUser, getUserEffectiveQuotaLimits, requireDb } from "./db.js";
 
 export const IMAGE_MODEL_ID = "@cf/black-forest-labs/flux-1-schnell";
 export const IMAGE_GEN_STEPS = 4;
@@ -253,7 +253,8 @@ async function reserveDailyImageQuota(db, user, now) {
   const dayKey = getUtcDayKey(now);
   const globalKey = `global:${dayKey}`;
   const userKey = `user:${user.id}:${dayKey}`;
-  const userLimit = getUserDailyImageLimit(user);
+  const { imageLimit } = await getUserEffectiveQuotaLimits(db, user);
+  const userLimit = imageLimit || getUserDailyImageLimit(user);
 
   const userRes = await db
     .prepare(
@@ -341,7 +342,8 @@ export async function getUserImageQuota(db, user, now = Date.now()) {
   const dayKey = getUtcDayKey(now);
   const userKey = `user:${user.id}:${dayKey}`;
   const globalKey = `global:${dayKey}`;
-  const userLimit = getUserDailyImageLimit(user);
+  const { imageLimit } = await getUserEffectiveQuotaLimits(db, user);
+  const userLimit = imageLimit || getUserDailyImageLimit(user);
   const [userRow, globalRow] = await db.batch([
     db.prepare("SELECT count FROM image_quota_daily WHERE scope_key = ? LIMIT 1").bind(userKey),
     db.prepare("SELECT count FROM image_quota_daily WHERE scope_key = ? LIMIT 1").bind(globalKey)

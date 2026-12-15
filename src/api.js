@@ -33,6 +33,7 @@ import {
   deleteSessionByRequest,
   getAdminOverview,
   getSessionUser,
+  getUserDailyUsageSummary,
   importLegacyHistoryForUser,
   issueDirectResetCodeForMember,
   listAdminUsersWithStats,
@@ -40,13 +41,15 @@ import {
   rejectPasswordResetRequest,
   requireAdminUser,
   requireDb,
+  resetUserDailyUsage,
   revokeMemberSessions,
   rotatePasswordAndRevokeState,
   runAdminHousekeeping,
   submitPasswordResetRequest,
   toPublicUser,
   toSafeMillis,
-  updateMemberStatus
+  updateMemberStatus,
+  updateUserDailyLimits
 } from "./db.js";
 import { getModelPoolHealth } from "./chat.js";
 import { getImageStudioStats } from "./image.js";
@@ -175,9 +178,9 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
     // --- Auth: Me ---
     if (path === "/api/auth/me" && request.method === "GET") {
       const user = await getSessionUser(request, env);
-      return user
-        ? jsonResponse({ ok: true, user: toPublicUser(user) })
-        : failResponse("not_signed_in", "請先登入。", 401);
+      if (!user) return failResponse("not_signed_in", "請先登入。", 401);
+      const quota = await getUserDailyUsageSummary(db, user).catch(() => null);
+      return jsonResponse({ ok: true, user: toPublicUser(user), ...(quota ? { quota } : {}) });
     }
 
     // --- Auth: Register ---
@@ -868,6 +871,40 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
       }
       const revoked = await revokeMemberSessions(db, userId, { actor: admin, ip });
       return jsonResponse({ ok: true, ...revoked });
+    }
+
+    // --- Admin: Reset Today's Daily Usage Quota For Any Account ---
+    if (path.startsWith("/api/admin/users/") && path.endsWith("/reset-quota") && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 60, 60 * 1000);
+      const userId = decodePathSegment(
+        path.slice("/api/admin/users/".length, -"/reset-quota".length)
+      );
+      if (!userId || userId.includes("/")) {
+        return failResponse("invalid_target", "無法重設呢個帳戶嘅用量。", 400);
+      }
+      const quota = await resetUserDailyUsage(db, userId, { actor: admin, ip });
+      return jsonResponse({ ok: true, quota });
+    }
+
+    // --- Admin: Configure Daily Chat / DOG Bark Limits For Any Account ---
+    if (path.startsWith("/api/admin/users/") && path.endsWith("/quota") && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 60, 60 * 1000);
+      const userId = decodePathSegment(
+        path.slice("/api/admin/users/".length, -"/quota".length)
+      );
+      if (!userId || userId.includes("/")) {
+        return failResponse("invalid_target", "無法設定呢個帳戶嘅限額。", 400);
+      }
+      const body = await readJsonBody(request, 8 * 1024);
+      const quota = await updateUserDailyLimits(
+        db,
+        userId,
+        { chatLimit: body.chatLimit, imageLimit: body.imageLimit },
+        { actor: admin, ip }
+      );
+      return jsonResponse({ ok: true, quota });
     }
 
     // --- Admin: Permanently Delete Non-Admin Member Account ---

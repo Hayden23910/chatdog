@@ -17,7 +17,148 @@ import {
 export const SESSION_COOKIE_NAME = "chatdog_session";
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+export const CHAT_DAILY_LIMIT_MEMBER = 40;
+export const CHAT_DAILY_LIMIT_ADMIN = 120;
+export const IMAGE_DAILY_LIMIT_MEMBER = 8;
+export const IMAGE_DAILY_LIMIT_ADMIN = 15;
 const MAX_SAFE_MILLIS = 8.64e15;
+let usageQuotaSchemaEnsured = false;
+
+export function resetUsageQuotaSchemaCacheForTests() {
+  usageQuotaSchemaEnsured = false;
+}
+
+export function getQuotaUtcDayKey(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+export function getDefaultDailyLimits(role) {
+  const isAdmin = role === "admin";
+  return {
+    chatLimit: isAdmin ? CHAT_DAILY_LIMIT_ADMIN : CHAT_DAILY_LIMIT_MEMBER,
+    imageLimit: isAdmin ? IMAGE_DAILY_LIMIT_ADMIN : IMAGE_DAILY_LIMIT_MEMBER
+  };
+}
+
+export async function ensureUsageQuotaSchema(db) {
+  if (usageQuotaSchemaEnsured || !db) return;
+  await db.batch([
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS chat_quota_daily (" +
+        "scope_key TEXT PRIMARY KEY, " +
+        "count INTEGER NOT NULL DEFAULT 0, " +
+        "updated_at INTEGER NOT NULL)"
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS image_quota_daily (" +
+        "scope_key TEXT PRIMARY KEY, " +
+        "count INTEGER NOT NULL DEFAULT 0, " +
+        "updated_at INTEGER NOT NULL)"
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS usage_limits (" +
+        "user_id TEXT PRIMARY KEY, " +
+        "chat_limit INTEGER, " +
+        "image_limit INTEGER, " +
+        "updated_at INTEGER NOT NULL)"
+    )
+  ]);
+  usageQuotaSchemaEnsured = true;
+}
+
+export async function getUserEffectiveQuotaLimits(db, user) {
+  const defaults = getDefaultDailyLimits(user?.role);
+  if (!db || !user?.id) return { ...defaults, custom: false };
+  await ensureUsageQuotaSchema(db);
+  const row = await db
+    .prepare("SELECT chat_limit, image_limit FROM usage_limits WHERE user_id = ? LIMIT 1")
+    .bind(user.id)
+    .first()
+    .catch(() => null);
+  const customChat = Number.isInteger(row?.chat_limit) && row.chat_limit > 0 ? row.chat_limit : null;
+  const customImage = Number.isInteger(row?.image_limit) && row.image_limit > 0 ? row.image_limit : null;
+  return {
+    chatLimit: customChat ?? defaults.chatLimit,
+    imageLimit: customImage ?? defaults.imageLimit,
+    custom: Boolean(customChat !== null || customImage !== null)
+  };
+}
+
+export async function reserveDailyChatQuota(db, user, now = Date.now()) {
+  if (!db || !user?.id) return null;
+  await ensureUsageQuotaSchema(db);
+  const dayKey = getQuotaUtcDayKey(now);
+  const scopeKey = `user:${user.id}:${dayKey}`;
+  const { chatLimit } = await getUserEffectiveQuotaLimits(db, user);
+
+  const res = await db
+    .prepare(
+      "INSERT INTO chat_quota_daily (scope_key, count, updated_at) VALUES (?, 1, ?) " +
+        "ON CONFLICT(scope_key) DO UPDATE SET count = chat_quota_daily.count + 1, updated_at = excluded.updated_at " +
+        "WHERE chat_quota_daily.count < ?"
+    )
+    .bind(scopeKey, now, chatLimit)
+    .run();
+
+  if (!res?.meta?.changes) {
+    throw new AppError(
+      "daily_chat_quota_exceeded",
+      `今日帳戶 AI 對話免費額度已用完（每日上限 ${chatLimit} 次），聽日 00:00 UTC 自動重置。`,
+      429
+    );
+  }
+  return { scopeKey, chatLimit };
+}
+
+export async function rollbackDailyChatQuota(db, reservation, now = Date.now()) {
+  if (!db || !reservation?.scopeKey) return;
+  await db
+    .prepare("UPDATE chat_quota_daily SET count = MAX(0, count - 1), updated_at = ? WHERE scope_key = ?")
+    .bind(now, reservation.scopeKey)
+    .run()
+    .catch(() => {});
+}
+
+export async function getUserDailyUsageSummary(db, user, now = Date.now()) {
+  const defaults = getDefaultDailyLimits(user?.role);
+  const dayKey = getQuotaUtcDayKey(now);
+  if (!db || !user?.id) {
+    return {
+      dayKey,
+      chatUsed: 0,
+      chatLimit: defaults.chatLimit,
+      chatRemaining: defaults.chatLimit,
+      imageUsed: 0,
+      imageLimit: defaults.imageLimit,
+      imageRemaining: defaults.imageLimit,
+      custom: false
+    };
+  }
+  await ensureUsageQuotaSchema(db);
+  const scopeKey = `user:${user.id}:${dayKey}`;
+  const [limitsRow, chatRow, imageRow] = await db.batch([
+    db.prepare("SELECT chat_limit, image_limit FROM usage_limits WHERE user_id = ? LIMIT 1").bind(user.id),
+    db.prepare("SELECT count FROM chat_quota_daily WHERE scope_key = ? LIMIT 1").bind(scopeKey),
+    db.prepare("SELECT count FROM image_quota_daily WHERE scope_key = ? LIMIT 1").bind(scopeKey)
+  ]);
+  const lim = limitsRow?.results?.[0];
+  const customChat = Number.isInteger(lim?.chat_limit) && lim.chat_limit > 0 ? lim.chat_limit : null;
+  const customImage = Number.isInteger(lim?.image_limit) && lim.image_limit > 0 ? lim.image_limit : null;
+  const chatLimit = customChat ?? defaults.chatLimit;
+  const imageLimit = customImage ?? defaults.imageLimit;
+  const chatUsed = Number(chatRow?.results?.[0]?.count || 0);
+  const imageUsed = Number(imageRow?.results?.[0]?.count || 0);
+  return {
+    dayKey,
+    chatUsed,
+    chatLimit,
+    chatRemaining: Math.max(0, chatLimit - chatUsed),
+    imageUsed,
+    imageLimit,
+    imageRemaining: Math.max(0, imageLimit - imageUsed),
+    custom: Boolean(customChat !== null || customImage !== null)
+  };
+}
 
 export function toSafeMillis(value, fallback = Date.now()) {
   if (typeof value === "number") {
@@ -915,7 +1056,32 @@ export async function updateMemberStatus(db, userId, nextStatus, now = Date.now(
   }
 }
 
-function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now) {
+function extractUserDailyMap(res, dayKey) {
+  const out = new Map();
+  const suffix = `:${dayKey}`;
+  for (const row of res?.results || []) {
+    const key = String(row.scope_key || "");
+    if (!key.startsWith("user:") || !key.endsWith(suffix)) continue;
+    const uid = key.slice(5, key.length - suffix.length);
+    if (uid) out.set(uid, Number(row.count || 0));
+  }
+  return out;
+}
+
+function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now, chatDailyRes = null, imageDailyRes = null, limitsRes = null) {
+  const dayKey = getQuotaUtcDayKey(now);
+  const chatDailyMap = extractUserDailyMap(chatDailyRes, dayKey);
+  const imageDailyMap = extractUserDailyMap(imageDailyRes, dayKey);
+  const customLimitsMap = new Map();
+  for (const row of limitsRes?.results || []) {
+    if (row?.user_id) {
+      customLimitsMap.set(row.user_id, {
+        chatLimit: Number.isInteger(row.chat_limit) && row.chat_limit > 0 ? row.chat_limit : null,
+        imageLimit: Number.isInteger(row.image_limit) && row.image_limit > 0 ? row.image_limit : null
+      });
+    }
+  }
+
   const convMap = new Map();
   for (const row of convRes?.results || []) {
     convMap.set(row.user_id, {
@@ -950,6 +1116,12 @@ function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now) {
 
   const users = (usersRes?.results || []).map(row => {
     const pub = toPublicUser(row);
+    const defaults = getDefaultDailyLimits(pub.role);
+    const customLim = customLimitsMap.get(row.id) || null;
+    const chatLimit = customLim?.chatLimit ?? defaults.chatLimit;
+    const imageLimit = customLim?.imageLimit ?? defaults.imageLimit;
+    const chatUsed = chatDailyMap.get(row.id) || 0;
+    const imageUsed = imageDailyMap.get(row.id) || 0;
     const conv = convMap.get(row.id) || { total: 0, chats: 0, tasks: 0, storageBytes: 0, lastConvAt: 0 };
     const sess = sessMap.get(row.id) || { activeSessions: 0, lastLoginAt: 0 };
     const createdAt = Number(row.created_at || 0);
@@ -975,7 +1147,17 @@ function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now) {
       taskCount: conv.tasks,
       storageBytes: conv.storageBytes,
       activeSessions: sess.activeSessions,
-      lastActiveAt
+      lastActiveAt,
+      quota: {
+        dayKey,
+        chatUsed,
+        chatLimit,
+        chatRemaining: Math.max(0, chatLimit - chatUsed),
+        imageUsed,
+        imageLimit,
+        imageRemaining: Math.max(0, imageLimit - imageUsed),
+        custom: Boolean(customLim && (customLim.chatLimit !== null || customLim.imageLimit !== null))
+      }
     };
   });
 
@@ -998,7 +1180,10 @@ function buildAdminUserStatsOutput(usersRes, convRes, sessRes, now) {
 }
 
 export async function listAdminUsersWithStats(db, now = Date.now()) {
-  const [usersRes, convRes, sessRes] = await db.batch([
+  await ensureUsageQuotaSchema(db);
+  const dayKey = getQuotaUtcDayKey(now);
+  const dayPattern = `user:%:${dayKey}`;
+  const [usersRes, convRes, sessRes, chatDailyRes, imageDailyRes, limitsRes] = await db.batch([
     db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
     db.prepare(
       "SELECT user_id, COUNT(*) AS total, " +
@@ -1013,13 +1198,19 @@ export async function listAdminUsersWithStats(db, now = Date.now()) {
         "SELECT user_id, COUNT(*) AS active_sessions, MAX(created_at) AS last_login_at " +
           "FROM sessions WHERE expires_at > ? GROUP BY user_id"
       )
-      .bind(now)
+      .bind(now),
+    db.prepare("SELECT scope_key, count FROM chat_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
+    db.prepare("SELECT scope_key, count FROM image_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
+    db.prepare("SELECT user_id, chat_limit, image_limit FROM usage_limits")
   ]);
 
-  return buildAdminUserStatsOutput(usersRes, convRes, sessRes, now);
+  return buildAdminUserStatsOutput(usersRes, convRes, sessRes, now, chatDailyRes, imageDailyRes, limitsRes);
 }
 
 export async function getAdminOverview(db, now = Date.now()) {
+  await ensureUsageQuotaSchema(db);
+  const dayKey = getQuotaUtcDayKey(now);
+  const dayPattern = `user:%:${dayKey}`;
   const cols =
     "id, user_id, username, note, status, code_expires_at, attempts, created_at, updated_at, resolved_by, used_at";
   const [
@@ -1033,7 +1224,10 @@ export async function getAdminOverview(db, now = Date.now()) {
     completedRes,
     rejectedRes,
     expiredRes,
-    auditRes
+    auditRes,
+    chatDailyRes,
+    imageDailyRes,
+    limitsRes
   ] = await db.batch([
     buildExpireResetStmt(db, now),
     db.prepare("SELECT id, username, role, status, created_at, updated_at FROM users ORDER BY created_at DESC"),
@@ -1060,10 +1254,21 @@ export async function getAdminOverview(db, now = Date.now()) {
     db.prepare(
       "SELECT id, actor_id, actor_username, action, target_user_id, target_username, detail, created_at " +
         "FROM admin_audit_logs ORDER BY created_at DESC LIMIT 40"
-    )
+    ),
+    db.prepare("SELECT scope_key, count FROM chat_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
+    db.prepare("SELECT scope_key, count FROM image_quota_daily WHERE scope_key LIKE ?").bind(dayPattern),
+    db.prepare("SELECT user_id, chat_limit, image_limit FROM usage_limits")
   ]);
 
-  const { users, summary } = buildAdminUserStatsOutput(usersRes, convRes, sessRes, now);
+  const { users, summary } = buildAdminUserStatsOutput(
+    usersRes,
+    convRes,
+    sessRes,
+    now,
+    chatDailyRes,
+    imageDailyRes,
+    limitsRes
+  );
   const requests = combineResetRequestResults(pendingRes, approvedRes, completedRes, rejectedRes, expiredRes);
   const auditLogs = (auditRes?.results || []).map(row => ({
     id: row.id,
@@ -1144,6 +1349,7 @@ export async function deleteMemberAccount(db, userId, auditCtx = null) {
     throw new AppError("not_found", "搵唔到可以刪除嘅會員帳戶。", 404);
   }
   await db.prepare("DELETE FROM generated_images WHERE user_id = ?").bind(userId).run().catch(() => {});
+  await db.prepare("DELETE FROM usage_limits WHERE user_id = ?").bind(userId).run().catch(() => {});
   return {
     id: target.id,
     username: target.username
@@ -1257,5 +1463,84 @@ export async function runAdminHousekeeping(db, adminUser, { ip = "", now = Date.
     expiredCodes: Number(results?.[1]?.meta?.changes || 0),
     prunedResetRecords: Number(results?.[2]?.meta?.changes || 0)
   };
+}
+
+export async function resetUserDailyUsage(db, userId, auditCtx = null, now = Date.now()) {
+  await ensureUsageQuotaSchema(db);
+  const target = await db
+    .prepare("SELECT id, username, role FROM users WHERE id = ? LIMIT 1")
+    .bind(userId)
+    .first();
+  if (!target) {
+    throw new AppError("not_found", "搵唔到呢個帳戶。", 404);
+  }
+  const dayKey = getQuotaUtcDayKey(now);
+  const scopeKey = `user:${target.id}:${dayKey}`;
+  const statements = [
+    db.prepare("DELETE FROM chat_quota_daily WHERE scope_key = ?").bind(scopeKey),
+    db.prepare("DELETE FROM image_quota_daily WHERE scope_key = ?").bind(scopeKey)
+  ];
+  if (auditCtx?.actor) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: auditCtx.actor,
+        action: "reset_user_quota",
+        targetUserId: target.id,
+        targetUsername: target.username,
+        detail: "重設帳戶今日對話與 DOG Bark 已用量",
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  await db.batch(statements);
+  return getUserDailyUsageSummary(db, target, now);
+}
+
+export async function updateUserDailyLimits(db, userId, { chatLimit = null, imageLimit = null } = {}, auditCtx = null, now = Date.now()) {
+  await ensureUsageQuotaSchema(db);
+  const target = await db
+    .prepare("SELECT id, username, role FROM users WHERE id = ? LIMIT 1")
+    .bind(userId)
+    .first();
+  if (!target) {
+    throw new AppError("not_found", "搵唔到呢個帳戶。", 404);
+  }
+  const cleanChat = chatLimit === null || chatLimit === undefined || chatLimit === "" ? null : Number(chatLimit);
+  const cleanImage = imageLimit === null || imageLimit === undefined || imageLimit === "" ? null : Number(imageLimit);
+  if (cleanChat !== null && (!Number.isInteger(cleanChat) || cleanChat < 1 || cleanChat > 5000)) {
+    throw new AppError("invalid_quota_limit", "每日對話上限必須係 1 至 5000 之間嘅整數。", 400);
+  }
+  if (cleanImage !== null && (!Number.isInteger(cleanImage) || cleanImage < 1 || cleanImage > 200)) {
+    throw new AppError("invalid_quota_limit", "每日 DOG Bark 上限必須係 1 至 200 之間嘅整數。", 400);
+  }
+  const statements = [];
+  if (cleanChat === null && cleanImage === null) {
+    statements.push(db.prepare("DELETE FROM usage_limits WHERE user_id = ?").bind(target.id));
+  } else {
+    statements.push(
+      db
+        .prepare(
+          "INSERT INTO usage_limits (user_id, chat_limit, image_limit, updated_at) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT(user_id) DO UPDATE SET chat_limit = excluded.chat_limit, image_limit = excluded.image_limit, updated_at = excluded.updated_at"
+        )
+        .bind(target.id, cleanChat, cleanImage, now)
+    );
+  }
+  if (auditCtx?.actor) {
+    statements.push(
+      buildAuditLogStatement(db, {
+        actor: auditCtx.actor,
+        action: "update_user_quota",
+        targetUserId: target.id,
+        targetUsername: target.username,
+        detail: `設定每日上限（對話：${cleanChat ?? "預設"}，DOG Bark：${cleanImage ?? "預設"}）`,
+        ip: auditCtx.ip,
+        now
+      })
+    );
+  }
+  await db.batch(statements);
+  return getUserDailyUsageSummary(db, target, now);
 }
 
