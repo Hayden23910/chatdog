@@ -3070,13 +3070,13 @@ test("v2.1.0 Architecture & Frontend: PWA manifest/SW, single-source CSS parity,
   assert.ok(PUBLIC_INDEX_HTML.includes('rel="manifest" href="/manifest.webmanifest"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-websearch-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-settings-btn"'));
-  assert.ok(PUBLIC_INDEX_HTML.includes('id="account-export-btn"'));
+  assert.equal(PUBLIC_INDEX_HTML.includes('id="account-export-btn"'), false);
   assert.ok(PUBLIC_APP_JS.includes("renderHighlightedCode"));
   assert.ok(PUBLIC_APP_JS.includes("renderMathNode"));
   assert.ok(PUBLIC_APP_JS.includes("enhanceTaskChecklistBoard"));
   assert.ok(PUBLIC_APP_JS.includes("renderSourcesBar"));
   assert.ok(PUBLIC_APP_JS.includes("toggleTtsSpeak"));
-  assert.ok(PUBLIC_APP_JS.includes("exportActiveConversation"));
+  assert.equal(PUBLIC_APP_JS.includes("exportActiveConversation"), false);
   assert.ok(PUBLIC_APP_JS.includes("restoreDeletedConversation"));
   assert.ok(PUBLIC_APP_JS.includes("saveRenamedConversation"));
   assert.ok(PUBLIC_APP_JS.includes("togglePinConversation"));

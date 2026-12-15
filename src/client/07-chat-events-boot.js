@@ -590,7 +590,6 @@
             reconcileStreamingReply(bodyWrap, cleanReply, sendJob.streamState);
           }
           if (shareBtn) shareBtn.hidden = false;
-          if (exportBtn) exportBtn.hidden = false;
           if (autoTtsEnabled && cleanReply) {
             const ttsBtn = q(".account-act-tts", liveBubble);
             if (ttsBtn) toggleMessageSpeech(cleanReply, ttsBtn);
@@ -1437,7 +1436,6 @@
   });
 
   shareBtn?.addEventListener("click", shareActiveConversation);
-  exportBtn?.addEventListener("click", exportActiveConversation);
 
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", () => {
