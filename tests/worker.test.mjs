@@ -4712,6 +4712,8 @@ test("v2.10.0 AI Image Studio: Gemini prompt optimizer + Workers AI FLUX.1, D1 q
   for (const marker of [
     "DOG Bark",
     "account-imggen-btn",
+    "account-wait-artframe",
+    "account-wait-scan",
     "account-lightbox-dialog",
     "extractAutoImagePrompt",
     "renderGeneratedImagesGrid",
@@ -4719,6 +4721,7 @@ test("v2.10.0 AI Image Studio: Gemini prompt optimizer + Workers AI FLUX.1, D1 q
   ]) {
     assert.ok(PUBLIC_APP_JS.includes(marker), `Expected DOG Bark UI marker: ${marker}`);
   }
+  assert.ok(WORKSPACE_CSS.includes("chatdog-bark-scan"));
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Bark"));
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false, "No flash substring in frontend");
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
