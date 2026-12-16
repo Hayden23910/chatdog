@@ -1,74 +1,61 @@
-# ChatDOG v2.0（乾淨重構版）
+# ChatDOG
 
-乾淨、模組化、即插即用嘅 **Cloudflare Workers + Static Assets + D1** 專案，完全相容線上現有 D1 資料表（`users`、`sessions`、`conversations`、`chatdog_local_archive`）及現有 Cloudflare Secrets（`GEMINI_API_KEY`、`CHATDOG_ADMIN_PASSWORD`）。
+一個運行於 **Cloudflare Workers + Static Assets + D1 + Workers AI** 嘅全端 AI 工作區專案，嚴格維持 **\$0 Free-Tier** 成本設計（Google AI Studio Free-Tier 對話與任務拆解 + Cloudflare Workers AI `FLUX.1` 生圖）。
+
+## 核心功能
+
+- **多層次 AI 對話與任務模式**：支援 **DOG Lite / DOG Pro / DOG Ultra** 切換，涵蓋即時串流對話、任務清單拆解、程式碼語法高亮、LaTeX 數學公式、語音輸入與朗讀（TTS）、圖片／PDF／純文字附件及四語介面（繁體中文、簡體中文、English、日本語）。
+- **DOG Bark AI 繪圖**：整合 Gemini 提示詞優化與 Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell`，配備專屬全息擴散等待動畫、雲端圖庫存取與每日免費額度保護。
+- **智能動態配額系統（Smart Dynamic Quota）**：根據全站今日總用量及近期上游 `429` 限流壓力自動於 **充裕（80/240） / 平衡（40/120） / 保護（20/60）** 三檔切換；失敗或 0 輸出自動退回額度，並尊重管理員為個別帳戶設定的自訂限額。
+- **管理後台（`/admin`）**：單頁無刷新 Shadow DOM 控制台，支援會員總覽、剩餘用量監察與重設、自訂個別帳戶每日上限、全站智能配額手動接管、DOG Bark 與模型池健康狀態、密碼重設批核、批次管理與稽核日誌。
+- **多層安全防護**：PBKDF2 2x100k 密碼雜湊、HttpOnly Session、Cloudflare Turnstile 防機械人驗證、Google AI API Key 防洩漏與並發護盾、CSP / Same-Origin / Rate Limiting 防護。
 
 ## 專案結構
 
 ```text
 .
-├── wrangler.jsonc              # Cloudflare Workers + Static Assets 設定
-├── package.json                # 內建 npm run build / npm test / deploy 指令
-├── migrations/
-│   └── 0001_schema.sql         # 完整 D1 資料庫結構與索引
+├── wrangler.jsonc              # Cloudflare Workers、D1、Workers AI 與 Static Assets 設定
+├── package.json                # npm run build / npm test / deploy 指令
+├── migrations/                 # D1 資料庫結構遷移（0001 至 0007_smart_quota_engine.sql）
 ├── src/
 │   ├── worker.js               # 主路由器、安全標頭（CSP/X-Frame-Options）與 Quick Edit 相容層
-│   ├── api.js                  # 帳戶、對話 CRUD（含刪除）與管理後台 API
-│   ├── chat.js                 # Gemini AI 對話端點（需登入驗證 + 速率限制 + 長上下文修復）
-│   ├── db.js                   # D1 查詢、過期 Session 清理、舊對話匯入
-│   ├── crypto.js               # PBKDF2 2x100k、SHA-256、HMAC 防枚舉挑戰、常數時間比對
-│   ├── rate-limit.js           # 記憶體有界滑動視窗限流
+│   ├── api.js                  # 帳戶、對話 CRUD、配額與管理後台 API
+│   ├── chat.js                 # Gemini AI 對話端點（串流、重試容錯、壓力追蹤與配額回滾）
+│   ├── image.js                # DOG Bark（Workers AI FLUX.1）生圖與每日配額控制
+│   ├── db.js                   # D1 查詢、智能動態配額引擎、會員統計與稽核日誌
+│   ├── admin-page.js           # 管理後台（/admin）HTML 與樣式
+│   ├── admin-runtime.js        # 管理後台前端控制器
+│   ├── crypto.js               # PBKDF2、SHA-256、HMAC 挑戰與常數時間比對
+│   ├── rate-limit.js           # 滑動視窗限流
 │   ├── http.js                 # JSON/HTML 回應、Same-Origin 檢查與輸入驗證
-│   └── pages.js                # 管理後台（/admin）與舊密碼升級頁（/api/auth/upgrade）
+│   └── client/                 # 模組化前端（i18n、DOM/對話框、Markdown/公式、WebGL 背景等）
 ├── public/
-│   ├── index.html              # 統一乾淨前端（已移除本機示範衝突與 CSS Bug）
-│   ├── app.js                  # 完整雲端工作區、Markdown 渲染、4 語切換與 IME 支援
-│   ├── avatar.jpg
-│   ├── chatdog-mark.png
-│   └── hero-vincent-photo.jpg
+│   ├── index.html              # 主應用程式入口 HTML
+│   ├── app.js                  # 由 scripts/build.mjs 編譯產生嘅前端 bundle
+│   └── sw.js                   # Service Worker
 ├── scripts/
-│   └── build.mjs               # 零依賴腳本：打包單檔 dist/quick-edit-worker.js 並檢查語法
+│   ├── build.mjs               # 編譯 public/app.js 及 dist/quick-edit-worker.js 並進行語法／安全檢查
+│   └── dev.mjs                 # 本機 SQLite 預覽伺服器（http://127.0.0.1:8787/）
 ├── dist/
-│   └── quick-edit-worker.js    # 可直接貼入 Cloudflare Quick Edit 嘅單檔版 Worker
+│   └── quick-edit-worker.js    # Cloudflare Quick Edit 單檔版 Worker
 └── tests/
-    └── worker.test.mjs         # 全自動整合與安全測試套件（Node 內建 node:test）
+    └── worker.test.mjs         # Node 內建 node:test 自動化整合與安全測試套件（47 項測試）
 ```
 
-## 兩種即插即用部署方式
-
-### 方式 A：Cloudflare Dashboard Quick Edit（最快捷，唔洗裝 CLI）
-如果你暫時想直接喺瀏覽器更新現有線上 Worker（保留線上既有的 `DB`、`ASSETS` 同 Secrets）：
-1. 打開 `dist/quick-edit-worker.js`（每次改完 `src/` 或 `public/app.js` 只要行 `npm run build` 就會自動重新產生）。
-2. 全選複製貼上到 Cloudflare Dashboard → Workers & Pages → `chatdog` → **Edit code** → 取代 `worker.js` 並按 **Deploy**。
-3. 打開 `https://chatdog.bigvincent.workers.dev/api/app/` 即可即時生效（Worker 會自動剝離舊靜態檔嘅衝突本機腳本，並注入全新無 Bug 嘅 `app.js`）。
-
-### 方式 B：Wrangler CLI 完整部署（推薦，統一 `/`、`/api/app/` 及 `/admin`）
-1. 確認 `wrangler.jsonc` 入面嘅 D1 `database_id` 同 Cloudflare Dashboard → Workers & Pages → `chatdog` → Settings → Bindings 相符。
-2. 喺終端機執行：
-   ```bash
-   npm test
-   npm run build
-   npx wrangler login
-   npx wrangler deploy
-   ```
-   > 若係全新或需套用資料表遷移嘅 D1 資料庫，請執行：`npx wrangler d1 migrations apply chatdog-users --remote`。
-   > Cloudflare Secrets（`GEMINI_API_KEY`、`CHATDOG_ADMIN_PASSWORD`）唔需要寫入程式碼，部署時會保留原設定。
-
-## 本機驗證指令
+## 本機開發與驗證
 
 ```bash
-npm run build   # 打包 Quick Edit 單檔並檢查所有檔案語法
-npm test        # 執行完整自動化測試（涵蓋認證、保安、管理員權限、長回覆對話等）
+node scripts/dev.mjs            # 啟動本機預覽伺服器 http://127.0.0.1:8787/
+npm run build                   # 編譯前端與單檔 Worker 並檢查語法／安全規則
+npm test                        # 執行完整自動化測試（47 項）
+npx wrangler deploy --dry-run   # 驗證 Cloudflare Workers 打包與綁定設定
 ```
 
-## 已修復嘅核心問題清單
+## 部署流程
 
-- **P0 對話區隱藏 Bug**：`renderThread()` 正確切換 `#account-home` 同 `#account-thread`，登入後發訊息與檢視舊對話完全正常顯示。
-- **P0 AI 回覆超過 800 字後對話死鎖**：`MAX_USER_MESSAGE_CHARS = 800` 只限制用戶提問，`assistant` 歷史回覆放寬至 32,000 字並配合 64KB payload 打包，長對話可一直延續。
-- **P0 `/api/chat` 無驗證與無限流**：強制要求有效 `chatdog_session` 登入狀態及每分鐘 20 次限流，防止 API Key 額度被刷爆。
-- **P1 管理員停用權限漏洞**：`PATCH /api/admin/users/:id` 補回 SQL 選取 `role` 欄位，確保唔會誤傷管理員帳戶。
-- **P1 密碼升級保安加強**：`/api/auth/upgrade/challenge` 改用 HMAC 假鹽值防止枚舉舊帳戶；`/api/auth/upgrade` 驗證簽名 challengeToken、由伺服器生成全新 32-byte salt，並於全站補齊密碼 1024 字元上限。
-- **P1 批次匯入修復**：修復所有 2 參數 `chatdogFail` 呼叫、補齊管理員 Session 驗證、改用 `DB.batch()` 原子寫入並保留停用狀態。
-- **前端體驗全面修正**：移除鎖死未登入首頁捲動嘅 `chatdog-ui-open`、補回安全 DOM Markdown 渲染與錯誤「再試一次」按鈕、修復中文/日文輸入法 Enter 誤送、修復「任務」模式切換文案、改為本機即時全文搜尋（唔再每打一個字打 API）、新增刪除對話功能、移除會改壞聊天文字與錯誤訊息嘅 `MutationObserver`、修復淺色模式語言選單樣式及 CSS `--green`／`.account-account-note` 錯字。
+1. 所有更新經由 Feature Branch 建立 Pull Request 至 `main`，並通過 GitHub Actions（`.github/workflows/ci-verify.yml`）自動建置與測試檢查後合併。
+2. 合併至 `main` 後建立對應版本 GitHub Release（`vX.Y.Z`），Cloudflare Workers Builds 會自動部署至正式環境，並觸發 GitHub Actions 發佈後線上冒煙檢查。
+3. 如有新增 D1 資料表遷移，部署前需先對遠端 `chatdog-users` 套用對應 `migrations/*.sql`。
 
 ## License
 
