@@ -106,19 +106,35 @@ const MAX_OUTPUT_TOKENS_BY_LEVEL = {
 };
 const MAX_CONTINUATIONS = 3;
 const ANNOUNCEMENT_EASTER_EGG_REPLY = "喂!我聽唔到announcement 啊!";
-const NICK_WU_EASTER_EGG_REPLY =
-  "Nick Wu? He is my good friend! He works at Tak Sun Secondary School and he is the Physical Education Head. Last time I went to Hangzhou, I gave him an Alibaba cap, and he said thank you to me on Facebook!";
-const NICK_WU_NAME_RE = /(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡)/i;
+const NICK_WU_EASTER_EGG_REPLIES = {
+  en: "Nick Wu? He is my good friend! He works at Tak Sun Secondary School and he is the Physical Education Head. Last time I went to Hangzhou, I gave him an Alibaba cap, and he said thank you to me on Facebook!",
+  "zh-Hant":
+    "Nick Wu（胡鐿衡）？佢係我好朋友嚟㗎！佢喺德信中學（Tak Sun Secondary School）做嘢，係體育科主任。上次我去杭州，我送咗頂阿里巴巴（Alibaba）帽畀佢，佢仲喺 Facebook 多謝我添！",
+  "zh-Hans":
+    "Nick Wu（胡镱衡）？他是我的好朋友！他在德信中学（Tak Sun Secondary School）工作，是体育科主任。上次我去杭州，我送了他一顶阿里巴巴（Alibaba）帽子，他还在 Facebook 上向我道谢呢！",
+  ja: "ニック・ウー（Nick Wu／胡鐿衡）？彼は僕の親友だよ！徳信中学（Tak Sun Secondary School）で働いていて、体育科の主任なんだ。この前杭州に行ったとき、アリババ（Alibaba）のキャップをプレゼントしたら、Facebook でわざわざお礼を言ってくれたんだよ！"
+};
+const NICK_WU_NAME_RE = /(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡|ニック・?ウー)/i;
 const NICK_WU_QUERY_RE =
-  /(?:who(?:'s|’s|\s+is|\s+are)?|tell\s+me\s+about|do\s+you\s+know|know\s+about|about|係邊個|邊個係|邊個|是誰|誰是|是谁|谁是|認識|认识|介紹|介绍|誰ですか|だれ|について|^\s*(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡)[\s?!？！。.,]*$)/i;
+  /(?:who(?:'s|’s|\s+is|\s+are)?|tell\s+me\s+about|do\s+you\s+know|know\s+about|about|係邊個|邊個係|邊個|乜水|是誰|誰是|是谁|谁是|哪位|認識|认识|介紹|介绍|誰ですか|だれ|って誰|とは|知ってる|ご存知|について|^\s*(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡|ニック・?ウー)[\s?!？！。.,]*$)/i;
 
-function matchEasterEggReply(text) {
+function resolveNickWuMemeLang(text, replyLang = "zh-Hant") {
+  if (/[\u3040-\u30ff]/.test(text)) return "ja";
+  if (!/[\u3400-\u9fff]/.test(text)) return "en";
+  if (/[镱谁认识介绍哪么这吗呢]/.test(text)) return "zh-Hans";
+  if (/[鐿係邊個誰認識介紹乜水嘅喺畀]/.test(text)) return "zh-Hant";
+  if (replyLang === "zh-Hans" || replyLang === "ja" || replyLang === "en") return replyLang;
+  return "zh-Hant";
+}
+
+function matchEasterEggReply(text, replyLang = "zh-Hant") {
   if (typeof text !== "string" || !text.trim()) return null;
   if (/聽唔聽到\s*(?:個|呢個)?\s*announcement/i.test(text)) {
     return ANNOUNCEMENT_EASTER_EGG_REPLY;
   }
   if (NICK_WU_NAME_RE.test(text) && NICK_WU_QUERY_RE.test(text)) {
-    return NICK_WU_EASTER_EGG_REPLY;
+    const lang = resolveNickWuMemeLang(text, replyLang);
+    return NICK_WU_EASTER_EGG_REPLIES[lang] || NICK_WU_EASTER_EGG_REPLIES.en;
   }
   return null;
 }
@@ -2005,7 +2021,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
 
   const latestUserMessage =
     geminiMessages[geminiMessages.length - 1].parts.find(part => typeof part?.text === "string")?.text || "";
-  const easterEggReply = !hasAttachments ? matchEasterEggReply(latestUserMessage) : null;
+  const easterEggReply = !hasAttachments ? matchEasterEggReply(latestUserMessage, replyLang) : null;
   if (easterEggReply) {
     if (wantsStream) {
       const encoder = new TextEncoder();

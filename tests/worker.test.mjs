@@ -5112,7 +5112,7 @@ test("v2.12.0 Smart Dynamic Quota Engine: auto relaxed/balanced/guard tiers, 429
   }
 });
 
-test("v2.12.3 Nick Wu / Wu Yi Hang / 胡鐿衡 meme Easter egg responds cleanly in JSON & SSE without consuming quota", async () => {
+test("v2.12.4 Nick Wu / Wu Yi Hang / 胡鐿衡 meme Easter egg supports EN / zh-Hant / zh-Hans / JA in JSON & SSE without burning quota", async () => {
   resetRateLimitsForTests();
   const env = makeEnv();
   const regRes = await handleFetch(
@@ -5126,25 +5126,37 @@ test("v2.12.3 Nick Wu / Wu Yi Hang / 胡鐿衡 meme Easter egg responds cleanly 
   assert.equal(regRes.status, 201);
   const cookie = extractCookie(regRes);
 
-  const expected =
+  const expectedEn =
     "Nick Wu? He is my good friend! He works at Tak Sun Secondary School and he is the Physical Education Head. Last time I went to Hangzhou, I gave him an Alibaba cap, and he said thank you to me on Facebook!";
+  const expectedZhHant =
+    "Nick Wu（胡鐿衡）？佢係我好朋友嚟㗎！佢喺德信中學（Tak Sun Secondary School）做嘢，係體育科主任。上次我去杭州，我送咗頂阿里巴巴（Alibaba）帽畀佢，佢仲喺 Facebook 多謝我添！";
+  const expectedZhHans =
+    "Nick Wu（胡镱衡）？他是我的好朋友！他在德信中学（Tak Sun Secondary School）工作，是体育科主任。上次我去杭州，我送了他一顶阿里巴巴（Alibaba）帽子，他还在 Facebook 上向我道谢呢！";
+  const expectedJa =
+    "ニック・ウー（Nick Wu／胡鐿衡）？彼は僕の親友だよ！徳信中学（Tak Sun Secondary School）で働いていて、体育科の主任なんだ。この前杭州に行ったとき、アリババ（Alibaba）のキャップをプレゼントしたら、Facebook でわざわざお礼を言ってくれたんだよ！";
 
-  for (const prompt of [
-    "Who is Nick Wu?",
-    "who is Wu Yi Hang",
-    "Who is Mr.Wu Yi Hang?",
-    "Who is Mr Nick Wu",
-    "胡鐿衡係邊個？",
-    "誰是胡鐿衡",
-    "胡鐿衡"
-  ]) {
+  const cases = [
+    { prompt: "Who is Nick Wu?", replyLang: "zh-Hant", expected: expectedEn },
+    { prompt: "who is Wu Yi Hang", replyLang: "en", expected: expectedEn },
+    { prompt: "Who is Mr.Wu Yi Hang?", replyLang: "zh-Hant", expected: expectedEn },
+    { prompt: "Who is Mr Nick Wu", replyLang: "zh-Hant", expected: expectedEn },
+    { prompt: "胡鐿衡係邊個？", replyLang: "zh-Hant", expected: expectedZhHant },
+    { prompt: "誰是胡鐿衡", replyLang: "zh-Hant", expected: expectedZhHant },
+    { prompt: "胡鐿衡", replyLang: "zh-Hant", expected: expectedZhHant },
+    { prompt: "胡镱衡是谁？", replyLang: "zh-Hans", expected: expectedZhHans },
+    { prompt: "Nick Wu是谁？", replyLang: "zh-Hant", expected: expectedZhHans },
+    { prompt: "胡鐿衡は誰ですか？", replyLang: "ja", expected: expectedJa },
+    { prompt: "Nick Wuって誰？", replyLang: "zh-Hant", expected: expectedJa }
+  ];
+
+  for (const { prompt, replyLang, expected } of cases) {
     resetRateLimitsForTests();
     const res = await handleFetch(
       makeReq("/api/chat", {
         method: "POST",
         cookie,
         ip: "203.0.113.71",
-        body: { mode: "chat", stream: false, messages: [{ role: "user", content: prompt }] }
+        body: { mode: "chat", stream: false, replyLang, messages: [{ role: "user", content: prompt }] }
       }),
       env
     );
@@ -5153,21 +5165,21 @@ test("v2.12.3 Nick Wu / Wu Yi Hang / 胡鐿衡 meme Easter egg responds cleanly 
     assert.equal(data.reply, expected, `Unexpected reply for prompt: ${prompt}`);
   }
 
-  // Streaming SSE path also returns the exact meme reply
+  // Streaming SSE path also returns localized meme reply
   resetRateLimitsForTests();
   const sseRes = await handleFetch(
     makeReq("/api/chat", {
       method: "POST",
       cookie,
       ip: "203.0.113.71",
-      body: { mode: "chat", stream: true, messages: [{ role: "user", content: "Who is Mr. Wu Yi Hang?" }] }
+      body: { mode: "chat", stream: true, replyLang: "ja", messages: [{ role: "user", content: "ニック・ウーって誰ですか？" }] }
     }),
     env
   );
   assert.equal(sseRes.status, 200);
   const sseText = await sseRes.text();
-  assert.ok(sseText.includes("Tak Sun Secondary School"));
-  assert.ok(sseText.includes("Alibaba cap"));
+  assert.ok(sseText.includes("徳信中学"));
+  assert.ok(sseText.includes("アリババ"));
   assert.ok(sseText.includes("Facebook"));
 
   // Easter egg does not burn daily chat quota
