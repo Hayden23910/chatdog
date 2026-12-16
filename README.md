@@ -1,14 +1,14 @@
 # ChatDOG
 
-一個運行於 **Cloudflare Workers + Static Assets + D1 + Workers AI** 嘅全端 AI 工作區專案，嚴格維持 **\$0 Free-Tier** 成本設計（Google AI Studio Free-Tier 對話與任務拆解 + Cloudflare Workers AI `FLUX.1` 生圖）。
+一個運行於 **Cloudflare Workers + Static Assets + D1 + Workers AI** 嘅全端 AI 工作區專案，提供流暢嘅對話、任務拆解、AI 繪圖與管理後台體驗。
 
 ## 核心功能
 
 - **多層次 AI 對話與任務模式**：支援 **DOG Lite / DOG Pro / DOG Ultra** 切換，涵蓋即時串流對話、任務清單拆解、程式碼語法高亮、LaTeX 數學公式、語音輸入與朗讀（TTS）、圖片／PDF／純文字附件及四語介面（繁體中文、簡體中文、English、日本語）。
-- **DOG Bark AI 繪圖**：整合 Gemini 提示詞優化與 Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell`，配備專屬全息擴散等待動畫、雲端圖庫存取與每日免費額度保護。
-- **智能動態配額系統（Smart Dynamic Quota）**：根據全站今日總用量及近期上游 `429` 限流壓力自動於 **充裕（80/240） / 平衡（40/120） / 保護（20/60）** 三檔切換；失敗或 0 輸出自動退回額度，並尊重管理員為個別帳戶設定的自訂限額。
+- **DOG Bark AI 繪圖**：內置 AI 繪圖工作坊，配備專屬全息擴散等待動畫、雲端圖庫存取與每日額度保護。
+- **智能動態配額系統（Smart Dynamic Quota）**：根據全站今日總用量及系統負載自動於 **充裕（80/240） / 平衡（40/120） / 保護（20/60）** 三檔切換；失敗或 0 輸出自動退回額度，並尊重管理員為個別帳戶設定的自訂限額。
 - **管理後台（`/admin`）**：單頁無刷新 Shadow DOM 控制台，支援會員總覽、剩餘用量監察與重設、自訂個別帳戶每日上限、全站智能配額手動接管、DOG Bark 與模型池健康狀態、密碼重設批核、批次管理與稽核日誌。
-- **多層安全防護**：PBKDF2 2x100k 密碼雜湊、HttpOnly Session、Cloudflare Turnstile 防機械人驗證、Google AI API Key 防洩漏與並發護盾、CSP / Same-Origin / Rate Limiting 防護。
+- **多層安全防護**：PBKDF2 2x100k 密碼雜湊、HttpOnly Session、Cloudflare Turnstile 防機械人驗證、CSP / Same-Origin / Rate Limiting 與並發保護。
 
 ## 專案結構
 
@@ -20,8 +20,8 @@
 ├── src/
 │   ├── worker.js               # 主路由器、安全標頭（CSP/X-Frame-Options）與 Quick Edit 相容層
 │   ├── api.js                  # 帳戶、對話 CRUD、配額與管理後台 API
-│   ├── chat.js                 # Gemini AI 對話端點（串流、重試容錯、壓力追蹤與配額回滾）
-│   ├── image.js                # DOG Bark（Workers AI FLUX.1）生圖與每日配額控制
+│   ├── chat.js                 # AI 對話端點（串流、重試容錯、壓力追蹤與配額回滾）
+│   ├── image.js                # DOG Bark 生圖與每日配額控制
 │   ├── db.js                   # D1 查詢、智能動態配額引擎、會員統計與稽核日誌
 │   ├── admin-page.js           # 管理後台（/admin）HTML 與樣式
 │   ├── admin-runtime.js        # 管理後台前端控制器
