@@ -106,6 +106,22 @@ const MAX_OUTPUT_TOKENS_BY_LEVEL = {
 };
 const MAX_CONTINUATIONS = 3;
 const ANNOUNCEMENT_EASTER_EGG_REPLY = "喂!我聽唔到announcement 啊!";
+const NICK_WU_EASTER_EGG_REPLY =
+  "Nick Wu? He is my good friend! He works at Tak Sun Secondary School and he is the Physical Education Head. Last time I went to Hangzhou, I gave him an Alibaba cap, and he said thank you to me on Facebook!";
+const NICK_WU_NAME_RE = /(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡)/i;
+const NICK_WU_QUERY_RE =
+  /(?:who(?:'s|’s|\s+is|\s+are)?|tell\s+me\s+about|do\s+you\s+know|know\s+about|about|係邊個|邊個係|邊個|是誰|誰是|是谁|谁是|認識|认识|介紹|介绍|誰ですか|だれ|について|^\s*(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡)[\s?!？！。.,]*$)/i;
+
+function matchEasterEggReply(text) {
+  if (typeof text !== "string" || !text.trim()) return null;
+  if (/聽唔聽到\s*(?:個|呢個)?\s*announcement/i.test(text)) {
+    return ANNOUNCEMENT_EASTER_EGG_REPLY;
+  }
+  if (NICK_WU_NAME_RE.test(text) && NICK_WU_QUERY_RE.test(text)) {
+    return NICK_WU_EASTER_EGG_REPLY;
+  }
+  return null;
+}
 const MULTIMODAL_TIMEOUT_BONUS_MS = 6000;
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
@@ -1989,19 +2005,20 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
 
   const latestUserMessage =
     geminiMessages[geminiMessages.length - 1].parts.find(part => typeof part?.text === "string")?.text || "";
-  if (!hasAttachments && /聽唔聽到\s*(?:個|呢個)?\s*announcement/i.test(latestUserMessage)) {
+  const easterEggReply = !hasAttachments ? matchEasterEggReply(latestUserMessage) : null;
+  if (easterEggReply) {
     if (wantsStream) {
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
         start(ctrl) {
-          ctrl.enqueue(encodeSseEvent(encoder, { type: "delta", text: ANNOUNCEMENT_EASTER_EGG_REPLY }));
+          ctrl.enqueue(encodeSseEvent(encoder, { type: "delta", text: easterEggReply }));
           ctrl.enqueue(encodeSseEvent(encoder, { type: "done", model: "easter-egg", thinkingEffort, truncated: false }));
           ctrl.close();
         }
       });
       return new Response(stream, { status: 200, headers: createSseHeaders() });
     }
-    return jsonResponse({ ok: true, reply: ANNOUNCEMENT_EASTER_EGG_REPLY, thinkingEffort });
+    return jsonResponse({ ok: true, reply: easterEggReply, thinkingEffort });
   }
 
   const apiKey = validateGeminiApiKey(env?.GEMINI_API_KEY);
