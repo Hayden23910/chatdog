@@ -114,27 +114,47 @@ const NICK_WU_EASTER_EGG_REPLIES = {
     "Nick Wu（胡镱衡）？他是我的好朋友！他在德信中学（Tak Sun Secondary School）工作，是体育科主任。上次我去杭州，我送了他一顶阿里巴巴（Alibaba）帽子，他还在 Facebook 上向我道谢呢！",
   ja: "ニック・ウー（Nick Wu／胡鐿衡）？彼は僕の親友だよ！徳信中学（Tak Sun Secondary School）で働いていて、体育科の主任なんだ。この前杭州に行ったとき、アリババ（Alibaba）のキャップをプレゼントしたら、Facebook でわざわざお礼を言ってくれたんだよ！"
 };
+const NICK_WU_EASTER_EGG_VALUE_SET = new Set(Object.values(NICK_WU_EASTER_EGG_REPLIES));
 const NICK_WU_NAME_RE = /(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡|ニック・?ウー)/i;
 const NICK_WU_QUERY_RE =
   /(?:who(?:'s|’s|\s+is|\s+are)?|tell\s+me\s+about|do\s+you\s+know|know\s+about|about|係邊個|邊個係|邊個|乜水|是誰|誰是|是谁|谁是|哪位|認識|认识|介紹|介绍|誰ですか|だれ|って誰|とは|知ってる|ご存知|について|^\s*(?:(?:mr\.?\s*)?nick\s+wu|(?:mr\.?\s*)?wu\s+yi\s*hang|胡[鐿镱]衡|ニック・?ウー)[\s?!？！。.,]*$)/i;
 
-function resolveNickWuMemeLang(text, replyLang = "zh-Hant") {
-  if (/[\u3040-\u30ff]/.test(text)) return "ja";
-  if (!/[\u3400-\u9fff]/.test(text)) return "en";
-  if (/[镱谁认识介绍哪么这吗呢]/.test(text)) return "zh-Hans";
-  if (/[鐿係邊個誰認識介紹乜水嘅喺畀]/.test(text)) return "zh-Hant";
-  if (replyLang === "zh-Hans" || replyLang === "ja" || replyLang === "en") return replyLang;
-  return "zh-Hant";
+function detectExplicitRequestedLang(text) {
+  if (typeof text !== "string" || !text.trim()) return null;
+  if (/(?:(?:in|with|using|use|to)\s+)?(?:traditional\s*chinese|cantonese)|繁體|繁体|廣東話|广东话|粵語|粤语|正體/i.test(text)) {
+    return "zh-Hant";
+  }
+  if (/(?:(?:in|with|using|use|to)\s+)?simplified\s*chinese|簡體|简体|普通話|普通话|簡体/i.test(text)) {
+    return "zh-Hans";
+  }
+  if (/(?:(?:in|with|using|use|to)\s+)?japanese|日文|日語|日语|日本語/i.test(text)) {
+    return "ja";
+  }
+  if (/(?:(?:in|with|using|use|to)\s+)?english|英文|英語|英语/i.test(text)) {
+    return "en";
+  }
+  return null;
 }
 
-function matchEasterEggReply(text, replyLang = "zh-Hant") {
+function matchEasterEggReply(text, historyMessages = []) {
   if (typeof text !== "string" || !text.trim()) return null;
   if (/聽唔聽到\s*(?:個|呢個)?\s*announcement/i.test(text)) {
     return ANNOUNCEMENT_EASTER_EGG_REPLY;
   }
+  const requestedLang = detectExplicitRequestedLang(text);
   if (NICK_WU_NAME_RE.test(text) && NICK_WU_QUERY_RE.test(text)) {
-    const lang = resolveNickWuMemeLang(text, replyLang);
-    return NICK_WU_EASTER_EGG_REPLIES[lang] || NICK_WU_EASTER_EGG_REPLIES.en;
+    return NICK_WU_EASTER_EGG_REPLIES[requestedLang || "zh-Hant"];
+  }
+  // Follow-up language switch right after the Nick Wu meme (e.g. "please answer me again with English")
+  if (requestedLang && text.trim().length <= 120 && Array.isArray(historyMessages) && historyMessages.length >= 2) {
+    const prevMsg = historyMessages[historyMessages.length - 2];
+    const prevText =
+      prevMsg?.role === "model"
+        ? (prevMsg.parts || []).find(part => typeof part?.text === "string")?.text?.trim() || ""
+        : "";
+    if (NICK_WU_EASTER_EGG_VALUE_SET.has(prevText)) {
+      return NICK_WU_EASTER_EGG_REPLIES[requestedLang];
+    }
   }
   return null;
 }
@@ -346,11 +366,9 @@ const SYSTEM_INSTRUCTIONS = {
 
 function buildEffectiveSystemInstruction(mode, customInstructions = "", replyLang = "zh-Hant") {
   const base = SYSTEM_INSTRUCTIONS[mode] || SYSTEM_INSTRUCTIONS.chat;
-  let langHint = "";
-  if (replyLang === "en") langHint = "Please reply in English.";
-  else if (replyLang === "zh-Hans") langHint = "请用简体中文回答。";
-  else if (replyLang === "ja") langHint = "日本語で回答してください。";
-  else langHint = "請用繁體中文（廣東話書面語）回答。";
+  void replyLang;
+  const langHint =
+    "語言規則：預設一律以繁體中文（廣東話書面語）回覆（即使用戶使用英文、日文、簡體中文或其他語言提問，亦請先以繁體中文回答）；除非用戶明確要求你改用指定語言（例如「please answer me again with English / Japanese / Simplified Chinese」、「用英文答我」、「日本語で答えて」等），才切換並以該指定語言回覆。";
   const withLang = `${base} ${langHint}`;
   const cleaned = typeof customInstructions === "string" ? customInstructions.trim() : "";
   if (!cleaned) return withLang;
@@ -2021,7 +2039,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
 
   const latestUserMessage =
     geminiMessages[geminiMessages.length - 1].parts.find(part => typeof part?.text === "string")?.text || "";
-  const easterEggReply = !hasAttachments ? matchEasterEggReply(latestUserMessage, replyLang) : null;
+  const easterEggReply = !hasAttachments ? matchEasterEggReply(latestUserMessage, geminiMessages) : null;
   if (easterEggReply) {
     if (wantsStream) {
       const encoder = new TextEncoder();

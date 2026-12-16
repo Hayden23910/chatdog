@@ -5112,79 +5112,156 @@ test("v2.12.0 Smart Dynamic Quota Engine: auto relaxed/balanced/guard tiers, 429
   }
 });
 
-test("v2.12.4 Nick Wu / Wu Yi Hang / 胡鐿衡 meme Easter egg supports EN / zh-Hant / zh-Hans / JA in JSON & SSE without burning quota", async () => {
+test("v2.12.5 Traditional Chinese default reply language & explicit language switch for Nick Wu meme and general AI chat", async () => {
   resetRateLimitsForTests();
+  const originalFetch = globalThis.fetch;
   const env = makeEnv();
-  const regRes = await handleFetch(
-    makeReq("/api/auth/register", {
-      method: "POST",
-      ip: "203.0.113.71",
-      body: { username: "NickWuMemeQA", password: "Password123!" }
-    }),
-    env
-  );
-  assert.equal(regRes.status, 201);
-  const cookie = extractCookie(regRes);
+  try {
+    const regRes = await handleFetch(
+      makeReq("/api/auth/register", {
+        method: "POST",
+        ip: "203.0.113.71",
+        body: { username: "NickWuMemeQA", password: "Password123!" }
+      }),
+      env
+    );
+    assert.equal(regRes.status, 201);
+    const cookie = extractCookie(regRes);
 
-  const expectedEn =
-    "Nick Wu? He is my good friend! He works at Tak Sun Secondary School and he is the Physical Education Head. Last time I went to Hangzhou, I gave him an Alibaba cap, and he said thank you to me on Facebook!";
-  const expectedZhHant =
-    "Nick Wu（胡鐿衡）？佢係我好朋友嚟㗎！佢喺德信中學（Tak Sun Secondary School）做嘢，係體育科主任。上次我去杭州，我送咗頂阿里巴巴（Alibaba）帽畀佢，佢仲喺 Facebook 多謝我添！";
-  const expectedZhHans =
-    "Nick Wu（胡镱衡）？他是我的好朋友！他在德信中学（Tak Sun Secondary School）工作，是体育科主任。上次我去杭州，我送了他一顶阿里巴巴（Alibaba）帽子，他还在 Facebook 上向我道谢呢！";
-  const expectedJa =
-    "ニック・ウー（Nick Wu／胡鐿衡）？彼は僕の親友だよ！徳信中学（Tak Sun Secondary School）で働いていて、体育科の主任なんだ。この前杭州に行ったとき、アリババ（Alibaba）のキャップをプレゼントしたら、Facebook でわざわざお礼を言ってくれたんだよ！";
+    const expectedEn =
+      "Nick Wu? He is my good friend! He works at Tak Sun Secondary School and he is the Physical Education Head. Last time I went to Hangzhou, I gave him an Alibaba cap, and he said thank you to me on Facebook!";
+    const expectedZhHant =
+      "Nick Wu（胡鐿衡）？佢係我好朋友嚟㗎！佢喺德信中學（Tak Sun Secondary School）做嘢，係體育科主任。上次我去杭州，我送咗頂阿里巴巴（Alibaba）帽畀佢，佢仲喺 Facebook 多謝我添！";
+    const expectedZhHans =
+      "Nick Wu（胡镱衡）？他是我的好朋友！他在德信中学（Tak Sun Secondary School）工作，是体育科主任。上次我去杭州，我送了他一顶阿里巴巴（Alibaba）帽子，他还在 Facebook 上向我道谢呢！";
+    const expectedJa =
+      "ニック・ウー（Nick Wu／胡鐿衡）？彼は僕の親友だよ！徳信中学（Tak Sun Secondary School）で働いていて、体育科の主任なんだ。この前杭州に行ったとき、アリババ（Alibaba）のキャップをプレゼントしたら、Facebook でわざわざお礼を言ってくれたんだよ！";
 
-  const cases = [
-    { prompt: "Who is Nick Wu?", replyLang: "zh-Hant", expected: expectedEn },
-    { prompt: "who is Wu Yi Hang", replyLang: "en", expected: expectedEn },
-    { prompt: "Who is Mr.Wu Yi Hang?", replyLang: "zh-Hant", expected: expectedEn },
-    { prompt: "Who is Mr Nick Wu", replyLang: "zh-Hant", expected: expectedEn },
-    { prompt: "胡鐿衡係邊個？", replyLang: "zh-Hant", expected: expectedZhHant },
-    { prompt: "誰是胡鐿衡", replyLang: "zh-Hant", expected: expectedZhHant },
-    { prompt: "胡鐿衡", replyLang: "zh-Hant", expected: expectedZhHant },
-    { prompt: "胡镱衡是谁？", replyLang: "zh-Hans", expected: expectedZhHans },
-    { prompt: "Nick Wu是谁？", replyLang: "zh-Hant", expected: expectedZhHans },
-    { prompt: "胡鐿衡は誰ですか？", replyLang: "ja", expected: expectedJa },
-    { prompt: "Nick Wuって誰？", replyLang: "zh-Hant", expected: expectedJa }
-  ];
+    // Default to Traditional Chinese even when asked in English/Japanese/Simplified without explicit language override
+    const defaultCases = [
+      "Who is Nick Wu?",
+      "who is Wu Yi Hang",
+      "Who is Mr.Wu Yi Hang?",
+      "Who is Mr Nick Wu",
+      "胡鐿衡係邊個？",
+      "胡镱衡是谁？",
+      "胡鐿衡は誰ですか？",
+      "胡鐿衡"
+    ];
+    for (const prompt of defaultCases) {
+      resetRateLimitsForTests();
+      const res = await handleFetch(
+        makeReq("/api/chat", {
+          method: "POST",
+          cookie,
+          ip: "203.0.113.71",
+          body: { mode: "chat", stream: false, replyLang: "en", messages: [{ role: "user", content: prompt }] }
+        }),
+        env
+      );
+      assert.equal(res.status, 200, `Expected 200 for prompt: ${prompt}`);
+      assert.equal((await res.json()).reply, expectedZhHant, `Expected Traditional Chinese default for: ${prompt}`);
+    }
 
-  for (const { prompt, replyLang, expected } of cases) {
+    // Explicit language request in the same prompt or follow-up turn switches cleanly
+    const explicitCases = [
+      { messages: [{ role: "user", content: "Who is Nick Wu? Please answer in English" }], expected: expectedEn },
+      { messages: [{ role: "user", content: "胡鐿衡係邊個？請用日文答" }], expected: expectedJa },
+      { messages: [{ role: "user", content: "胡镱衡是谁？请用简体中文回答" }], expected: expectedZhHans },
+      {
+        messages: [
+          { role: "user", content: "Who is Nick Wu?" },
+          { role: "assistant", content: expectedZhHant },
+          { role: "user", content: "please answer me again with English" }
+        ],
+        expected: expectedEn
+      },
+      {
+        messages: [
+          { role: "user", content: "Who is Nick Wu?" },
+          { role: "assistant", content: expectedZhHant },
+          { role: "user", content: "please answer me again with Japanese" }
+        ],
+        expected: expectedJa
+      },
+      {
+        messages: [
+          { role: "user", content: "Who is Nick Wu?" },
+          { role: "assistant", content: expectedZhHant },
+          { role: "user", content: "用简体中文再答一次" }
+        ],
+        expected: expectedZhHans
+      }
+    ];
+    for (const { messages, expected } of explicitCases) {
+      resetRateLimitsForTests();
+      const res = await handleFetch(
+        makeReq("/api/chat", {
+          method: "POST",
+          cookie,
+          ip: "203.0.113.71",
+          body: { mode: "chat", stream: false, messages }
+        }),
+        env
+      );
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).reply, expected);
+    }
+
+    // Streaming SSE path also returns localized meme reply on explicit follow-up
     resetRateLimitsForTests();
-    const res = await handleFetch(
+    const sseRes = await handleFetch(
       makeReq("/api/chat", {
         method: "POST",
         cookie,
         ip: "203.0.113.71",
-        body: { mode: "chat", stream: false, replyLang, messages: [{ role: "user", content: prompt }] }
+        body: {
+          mode: "chat",
+          stream: true,
+          messages: [
+            { role: "user", content: "Who is Nick Wu?" },
+            { role: "assistant", content: expectedZhHant },
+            { role: "user", content: "please answer me again with Japanese" }
+          ]
+        }
       }),
       env
     );
-    assert.equal(res.status, 200, `Expected 200 for prompt: ${prompt}`);
-    const data = await res.json();
-    assert.equal(data.reply, expected, `Unexpected reply for prompt: ${prompt}`);
+    assert.equal(sseRes.status, 200);
+    const sseText = await sseRes.text();
+    assert.ok(sseText.includes("徳信中学"));
+    assert.ok(sseText.includes("アリババ"));
+
+    // Easter egg does not burn daily chat quota
+    const meData = await (await handleFetch(makeReq("/api/auth/me", { cookie }), env)).json();
+    assert.equal(meData.quota.chatUsed, 0);
+
+    // General AI system instruction enforces Traditional Chinese default unless explicitly requested otherwise
+    let capturedSystemPrompt = "";
+    globalThis.fetch = async (_url, init) => {
+      const parsed = JSON.parse(String(init?.body || "{}"));
+      capturedSystemPrompt = parsed?.systemInstruction?.parts?.[0]?.text || "";
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: "你好！" }] }, finishReason: "STOP" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    resetRateLimitsForTests();
+    const chatRes = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie,
+        ip: "203.0.113.71",
+        body: { mode: "chat", stream: false, replyLang: "en", messages: [{ role: "user", content: "Hello" }] }
+      }),
+      env
+    );
+    assert.equal(chatRes.status, 200);
+    assert.ok(capturedSystemPrompt.includes("預設一律以繁體中文"));
+    assert.ok(capturedSystemPrompt.includes("除非用戶明確要求你改用指定語言"));
+  } finally {
+    globalThis.fetch = originalFetch;
   }
-
-  // Streaming SSE path also returns localized meme reply
-  resetRateLimitsForTests();
-  const sseRes = await handleFetch(
-    makeReq("/api/chat", {
-      method: "POST",
-      cookie,
-      ip: "203.0.113.71",
-      body: { mode: "chat", stream: true, replyLang: "ja", messages: [{ role: "user", content: "ニック・ウーって誰ですか？" }] }
-    }),
-    env
-  );
-  assert.equal(sseRes.status, 200);
-  const sseText = await sseRes.text();
-  assert.ok(sseText.includes("徳信中学"));
-  assert.ok(sseText.includes("アリババ"));
-  assert.ok(sseText.includes("Facebook"));
-
-  // Easter egg does not burn daily chat quota
-  const meData = await (await handleFetch(makeReq("/api/auth/me", { cookie }), env)).json();
-  assert.equal(meData.quota.chatUsed, 0);
 });
 
 
