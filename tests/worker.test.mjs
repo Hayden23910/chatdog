@@ -5112,6 +5112,69 @@ test("v2.12.0 Smart Dynamic Quota Engine: auto relaxed/balanced/guard tiers, 429
   }
 });
 
+test("v2.12.3 Nick Wu / Wu Yi Hang / 胡鐿衡 meme Easter egg responds cleanly in JSON & SSE without consuming quota", async () => {
+  resetRateLimitsForTests();
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      ip: "203.0.113.71",
+      body: { username: "NickWuMemeQA", password: "Password123!" }
+    }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+
+  const expected =
+    "Nick Wu? He is my good friend! He works at Tak Sun Secondary School and he is the Physical Education Head. Last time I went to Hangzhou, I gave him an Alibaba cap, and he said thank you to me on Facebook!";
+
+  for (const prompt of [
+    "Who is Nick Wu?",
+    "who is Wu Yi Hang",
+    "Who is Mr.Wu Yi Hang?",
+    "Who is Mr Nick Wu",
+    "胡鐿衡係邊個？",
+    "誰是胡鐿衡",
+    "胡鐿衡"
+  ]) {
+    resetRateLimitsForTests();
+    const res = await handleFetch(
+      makeReq("/api/chat", {
+        method: "POST",
+        cookie,
+        ip: "203.0.113.71",
+        body: { mode: "chat", stream: false, messages: [{ role: "user", content: prompt }] }
+      }),
+      env
+    );
+    assert.equal(res.status, 200, `Expected 200 for prompt: ${prompt}`);
+    const data = await res.json();
+    assert.equal(data.reply, expected, `Unexpected reply for prompt: ${prompt}`);
+  }
+
+  // Streaming SSE path also returns the exact meme reply
+  resetRateLimitsForTests();
+  const sseRes = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie,
+      ip: "203.0.113.71",
+      body: { mode: "chat", stream: true, messages: [{ role: "user", content: "Who is Mr. Wu Yi Hang?" }] }
+    }),
+    env
+  );
+  assert.equal(sseRes.status, 200);
+  const sseText = await sseRes.text();
+  assert.ok(sseText.includes("Tak Sun Secondary School"));
+  assert.ok(sseText.includes("Alibaba cap"));
+  assert.ok(sseText.includes("Facebook"));
+
+  // Easter egg does not burn daily chat quota
+  const meData = await (await handleFetch(makeReq("/api/auth/me", { cookie }), env)).json();
+  assert.equal(meData.quota.chatUsed, 0);
+});
+
 
 
 
