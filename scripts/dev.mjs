@@ -238,9 +238,16 @@ function createLocalMockGeminiFetch() {
       ? `\n\n### 排版與公式示範\n\n| 模型分級 | 速度 | 適用場景 |\n| --- | --- | --- |\n| DOG Lite | 極速 | 日常問答與摘要 |\n| DOG Pro | 均衡 | 撰寫與程式碼分析 |\n| DOG Ultra | 深度 | 複雜任務拆解 |\n\n行內公式：$E = mc^2$，區塊公式：\n\n$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\n\`\`\`javascript\n// ChatDOG v2.1 Syntax Highlight Demo\nexport function greet(name = "ChatDOG") {\n  const count = 2026;\n  return \`Hello \${name} #\${count}\`;\n}\n\`\`\``
       : "";
 
-    const reply = isTask
-      ? `### 任務拆解（本機預覽模擬回覆 · ${dogModelLabel}）\n\n收到你嘅目標：**${lastUser}**${attachmentSummary}${customNote}${webNote}\n\n- [ ] **確認核心目標**：先寫清楚今次最想完成嘅成果與驗收條件。\n- [ ] **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n- [ ] **驗證與收尾**：完成每一步後勾選進度並檢查細節。\n\n\`\`\`bash\n# 本機測試模式提示\necho "ChatDOG v2.1 Task Checklist Ready"\n\`\`\``
-      : `你好！收到你問：**${lastUser}**${attachmentSummary}${customNote}${webNote}\n\n呢個係 **ChatDOG v2.1 本機預覽模式** 嘅即時串流模擬回覆（\`${dogModelLabel}\` · effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- 支援表格、語法高亮、數學公式與聯網來源引用\n- 本機 SQLite 雲端同步模擬儲存${richSection}\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 AI！`;
+    const isIdentityAsk =
+      /(?:你是誰|你是谁|你係邊個|你邊位|你叫(?:什麼|甚麼|什么|咩)名|who(?:'s|’s|\s+are|\s+r|\s+is)\s+(?:you|u|this)|what(?:'s|’s|\s+is)\s+your\s+name|introduce\s+yourself|あなたは誰)/i.test(
+        lastUser
+      );
+
+    const reply = isIdentityAsk
+      ? `我是 Vincent Leung，你好！好高興認識你！我係你嘅 AI 夥伴，無論想傾偈、問任何問題、整理任務清單定係搵創作靈感，我都可以幫你手。今日有咩想一齊傾或者處理？`
+      : isTask
+        ? `### 任務拆解（本機預覽模擬回覆 · ${dogModelLabel}）\n\n收到你嘅目標：**${lastUser}**${attachmentSummary}${customNote}${webNote}\n\n- [ ] **確認核心目標**：先寫清楚今次最想完成嘅成果與驗收條件。\n- [ ] **拆細執行步驟**：將任務分成 2 至 3 個可以即時開始嘅小步。\n- [ ] **驗證與收尾**：完成每一步後勾選進度並檢查細節。\n\n\`\`\`bash\n# 本機測試模式提示\necho "ChatDOG v2.1 Task Checklist Ready"\n\`\`\``
+        : `你好！收到你問：**${lastUser}**${attachmentSummary}${customNote}${webNote}\n\n呢個係 **ChatDOG v2.1 本機預覽模式** 嘅即時串流模擬回覆（\`${dogModelLabel}\` · effort: \`${effortLevel}\`）：\n- 逐段串流顯示回覆，大幅縮短等待時間\n- 支援表格、語法高亮、數學公式與聯網來源引用\n- 本機 SQLite 雲端同步模擬儲存${richSection}\n\n想試彩蛋可以問：「你聽唔聽到個 announcement」；或者喺 \`.dev.vars\` 加入 \`GEMINI_API_KEY\` 即可喺本機直連真 AI！`;
     void modelName;
 
     const waitWithSignal = (ms, signal) =>

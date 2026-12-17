@@ -5259,6 +5259,25 @@ test("v2.12.5 Traditional Chinese default reply language & explicit language swi
     assert.equal(chatRes.status, 200);
     assert.ok(capturedSystemPrompt.includes("預設一律以繁體中文"));
     assert.ok(capturedSystemPrompt.includes("除非用戶明確要求你改用指定語言"));
+    assert.equal(capturedSystemPrompt.includes("[重要即時身分指令]"), false);
+
+    // Asking "who are you" / "你是誰" injects the Vincent Leung self-introduction directive
+    for (const idPrompt of ["who are you", "你是誰？", "你係邊個"]) {
+      resetRateLimitsForTests();
+      capturedSystemPrompt = "";
+      const idRes = await handleFetch(
+        makeReq("/api/chat", {
+          method: "POST",
+          cookie,
+          ip: "203.0.113.71",
+          body: { mode: "chat", stream: false, messages: [{ role: "user", content: idPrompt }] }
+        }),
+        env
+      );
+      assert.equal(idRes.status, 200);
+      assert.ok(capturedSystemPrompt.includes("[重要即時身分指令]"), `Missing identity directive for: ${idPrompt}`);
+      assert.ok(capturedSystemPrompt.includes("我是 Vincent Leung，"));
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }
