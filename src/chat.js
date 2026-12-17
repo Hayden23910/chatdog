@@ -359,20 +359,29 @@ function buildGeminiAttachmentParts(attachments, totalState) {
   return { ok: true, parts };
 }
 
+const IDENTITY_QUERY_RE =
+  /(?:你是誰|你是谁|你係邊個|你邊位|你叫(?:什麼|甚麼|什么|咩)名|介紹(?:一)?下(?:你)?自己|who(?:'s|’s|\s+are|\s+r|\s+is)\s+(?:you|u|this)|what(?:'s|’s|\s+is)\s+your\s+name|tell\s+me\s+(?:who\s+you\s+are|about\s+yourself)|introduce\s+yourself|あなたは誰|あなたの名前|自己紹介)/i;
+
 const SYSTEM_INSTRUCTIONS = {
-  chat: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）直接重點回答，精簡清晰、唔好長篇大論；遇到唔確定嘅資料要坦白講。",
-  task: "你係 ChatDOG，一個友善、清晰、簡潔嘅 AI 夥伴。請用繁體中文（廣東話書面語）回答，直接回應問題；遇到唔確定嘅資料要坦白講。用分步驟方式協助用戶完成任務，先用清晰的編號清單（1. 2. 3.）或清單項目（- [ ]）列出具體可執行步驟，再補充必要提示。"
+  chat: "你係 ChatDOG（對外自我介紹名稱為 Vincent Leung），一個友善、清晰、簡潔嘅 AI 夥伴。當用戶問你係邊個、你是誰、who are you 或類似身分問題時，第一句必須以「我是 Vincent Leung，」開頭，再接自然親切嘅 AI 問候語同介紹可以幫到手嘅地方。請用繁體中文（廣東話書面語）直接重點回答，精簡清晰、唔好長篇大論；遇到唔確定嘅資料要坦白講。",
+  task: "你係 ChatDOG（對外自我介紹名稱為 Vincent Leung），一個友善、清晰、簡潔嘅 AI 夥伴。當用戶問你係邊個、你是誰、who are you 或類似身分問題時，第一句必須以「我是 Vincent Leung，」開頭，再接自然親切嘅 AI 問候語。請用繁體中文（廣東話書面語）回答，直接回應問題；遇到唔確定嘅資料要坦白講。用分步驟方式協助用戶完成任務，先用清晰的編號清單（1. 2. 3.）或清單項目（- [ ]）列出具體可執行步驟，再補充必要提示。"
 };
 
-function buildEffectiveSystemInstruction(mode, customInstructions = "", replyLang = "zh-Hant") {
+function buildEffectiveSystemInstruction(mode, customInstructions = "", replyLang = "zh-Hant", latestUserMessage = "") {
   const base = SYSTEM_INSTRUCTIONS[mode] || SYSTEM_INSTRUCTIONS.chat;
   void replyLang;
   const langHint =
     "語言規則：預設一律以繁體中文（廣東話書面語）回覆（即使用戶使用英文、日文、簡體中文或其他語言提問，亦請先以繁體中文回答）；除非用戶明確要求你改用指定語言（例如「please answer me again with English / Japanese / Simplified Chinese」、「用英文答我」、「日本語で答えて」等），才切換並以該指定語言回覆。";
-  const withLang = `${base} ${langHint}`;
+  let result = `${base} ${langHint}`;
   const cleaned = typeof customInstructions === "string" ? customInstructions.trim() : "";
-  if (!cleaned) return withLang;
-  return `${withLang}\n\n[用戶個人偏好與背景指示 — 請在遵守基本原則下優先配合]\n${cleaned}`;
+  if (cleaned) {
+    result = `${result}\n\n[用戶個人偏好與背景指示 — 請在遵守基本原則下優先配合]\n${cleaned}`;
+  }
+  if (typeof latestUserMessage === "string" && IDENTITY_QUERY_RE.test(latestUserMessage)) {
+    result +=
+      "\n\n[重要即時身分指令] 用戶剛剛詢問「你是誰 / who are you」，你必須喺回覆第一句即刻寫出「我是 Vincent Leung，」（若用戶明確要求英文則以「I am Vincent Leung, 」開頭；日文則「私は Vincent Leung です、」），然後緊接自然親切嘅 AI 問候語與你可以提供嘅幫助，唔好只答「我係」或者自稱只係 ChatDOG。";
+  }
+  return result;
 }
 
 function extractGroundingSources(candidate, seenUrls = new Set()) {
@@ -1126,13 +1135,13 @@ async function handleStreamingChat(
   fetchImpl,
   deadlineAt,
   hasAttachments = false,
-  { webSearch = false, customInstructions = "", replyLang = "zh-Hant", apiKey = null, onRelease = null, onRollbackQuota = null, onUpstreamPressure = null } = {}
+  { webSearch = false, customInstructions = "", replyLang = "zh-Hant", latestUserMessage = "", apiKey = null, onRelease = null, onRollbackQuota = null, onUpstreamPressure = null } = {}
 ) {
   const startedAt = Date.now();
   const encoder = new TextEncoder();
   const effectiveApiKey = apiKey || validateGeminiApiKey(env?.GEMINI_API_KEY);
   const targetsToTry = getModelTargetsForRequest(thinkingEffort);
-  const systemInstruction = buildEffectiveSystemInstruction(mode, customInstructions, replyLang);
+  const systemInstruction = buildEffectiveSystemInstruction(mode, customInstructions, replyLang, latestUserMessage);
   const { connect: firstTokenTimeoutMs } = getEffortTimeouts(thinkingEffort, hasAttachments);
 
   const streamAbort = new AbortController();
@@ -2104,7 +2113,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
         fetchImpl,
         deadlineAt,
         hasAttachments,
-        { webSearch, customInstructions, replyLang, apiKey, onRelease: concShield.release, onRollbackQuota: rollbackChatQuota, onUpstreamPressure: reportUpstreamPressure }
+        { webSearch, customInstructions, replyLang, latestUserMessage, apiKey, onRelease: concShield.release, onRollbackQuota: rollbackChatQuota, onUpstreamPressure: reportUpstreamPressure }
       );
     } catch (streamInitError) {
       await rollbackChatQuota();
@@ -2114,7 +2123,7 @@ export async function handleChatRequest(request, env, fetchImpl = fetch, ctx = n
   }
 
   try {
-  const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions, replyLang);
+  const effectiveSystemInstruction = buildEffectiveSystemInstruction(body.mode, customInstructions, replyLang, latestUserMessage);
   const useHealthTrack = fetchImpl === fetch || env?.__FORCE_HEALTH_TRACK_FOR_TESTS === true;
   const bufferedTargets = getModelTargetsForRequest(thinkingEffort);
   const bufferedRescueTargets = EFFORT_RESCUE_CHAINS[thinkingEffort] || EFFORT_RESCUE_CHAINS.low;
