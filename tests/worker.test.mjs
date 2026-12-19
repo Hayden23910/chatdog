@@ -5908,6 +5908,29 @@ test("v2.15.0 DOG Bark web-grounded image generation: manual toggle, natural-lan
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });
 
+test("v2.16.0 Polar Borealis dual entry transitions: cohesive glacier-cyan/indigo/mint HUD & VFX with zero legacy green/lime clash", () => {
+  // 1) Task & Chat mode-entry HUD & lock badge use unified polar cyan/mint/frost/indigo palette
+  const taskHudRule = WORKSPACE_CSS.match(/\.scifi-mode-hud\[data-dir="task"\]\{[^}]*\}/)?.[0] || "";
+  const taskBarRule = WORKSPACE_CSS.match(/\.scifi-mode-hud\[data-dir="task"\] \.scifi-hud-bar i\{[^}]*\}/)?.[0] || "";
+  const taskLockRule = WORKSPACE_CSS.match(/\.account-effort-trigger\.is-locked,\.account-workspace\[data-mode="task"\] \.account-effort-trigger\{[^}]*\}/)?.[0] || "";
+  assert.ok(taskHudRule.includes("56,189,248"), "Task HUD must use glacier cyan border/glow");
+  assert.ok(!/34d399|52,211,153|d9f16c|217,241,108/.test(taskHudRule), "Task HUD must not use legacy green/lime");
+  assert.ok(taskBarRule.includes("#38bdf8") && taskBarRule.includes("#2dd4bf"), "Task progress bar must match Polar Meridian");
+  assert.ok(!/#d9f16c|#34d399/.test(taskBarRule));
+  assert.ok(taskLockRule.includes("56,189,248"), "Task DOG Ultra lock badge must match glacier palette");
+  assert.ok(!/52,211,153|16,185,129/.test(taskLockRule));
+
+  // 2) Both Canvas transition FX animations are redesigned for Polar Borealis (no honeycomb hex shutter or neon lime embers)
+  const fxStart = PUBLIC_APP_JS.indexOf("function drawTransitionFx(");
+  const fxEnd = PUBLIC_APP_JS.indexOf("function drawFrame(", fxStart);
+  assert.ok(fxStart !== -1 && fxEnd > fxStart);
+  const fxSrc = PUBLIC_APP_JS.slice(fxStart, fxEnd);
+  assert.ok(fxSrc.includes("Polar Meridian Lock"));
+  assert.ok(fxSrc.includes("Aurora Silk Drift"));
+  assert.equal(/217,241,108|appendHexSubpath|drawHexCell/.test(fxSrc), false, "Legacy lime/honeycomb shutter must be removed from drawTransitionFx");
+  assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
+});
+
 
 
 
