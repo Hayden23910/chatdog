@@ -5908,27 +5908,34 @@ test("v2.15.0 DOG Bark web-grounded image generation: manual toggle, natural-lan
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });
 
-test("v2.16.0 Polar Borealis dual entry transitions: cohesive glacier-cyan/indigo/mint HUD & VFX with zero legacy green/lime clash", () => {
-  // 1) Task & Chat mode-entry HUD & lock badge use unified polar cyan/mint/frost/indigo palette
+test("v2.17.0 Astral Violet Meadow Task world & dual entry transitions: deep purple starry sky, walking 3D grass, cohesive lavender/champagne HUD & VFX", () => {
+  // 1) Task mode-entry HUD, progress bar & lock badge use unified amethyst/lavender/champagne palette
   const taskHudRule = WORKSPACE_CSS.match(/\.scifi-mode-hud\[data-dir="task"\]\{[^}]*\}/)?.[0] || "";
   const taskBarRule = WORKSPACE_CSS.match(/\.scifi-mode-hud\[data-dir="task"\] \.scifi-hud-bar i\{[^}]*\}/)?.[0] || "";
   const taskLockRule = WORKSPACE_CSS.match(/\.account-effort-trigger\.is-locked,\.account-workspace\[data-mode="task"\] \.account-effort-trigger\{[^}]*\}/)?.[0] || "";
-  assert.ok(taskHudRule.includes("56,189,248"), "Task HUD must use glacier cyan border/glow");
+  assert.ok(taskHudRule.includes("196,181,253"), "Task HUD must use lavender border/glow");
   assert.ok(!/34d399|52,211,153|d9f16c|217,241,108/.test(taskHudRule), "Task HUD must not use legacy green/lime");
-  assert.ok(taskBarRule.includes("#38bdf8") && taskBarRule.includes("#2dd4bf"), "Task progress bar must match Polar Meridian");
+  assert.ok(taskBarRule.includes("#a78bfa") && taskBarRule.includes("#fde68a"), "Task progress bar must match Astral Violet Meadow");
   assert.ok(!/#d9f16c|#34d399/.test(taskBarRule));
-  assert.ok(taskLockRule.includes("56,189,248"), "Task DOG Ultra lock badge must match glacier palette");
+  assert.ok(taskLockRule.includes("167,139,250"), "Task DOG Ultra lock badge must match amethyst palette");
   assert.ok(!/52,211,153|16,185,129/.test(taskLockRule));
 
-  // 2) Both Canvas transition FX animations are redesigned for Polar Borealis (no honeycomb hex shutter or neon lime embers)
+  // 2) WebGL2 Task world renders Astral Violet Meadow (deep purple starry sky, crescent moon, rolling hills, scrolling 3D grass blades)
+  for (const marker of ["meadowPathCenter", "meadowHillLine", "crescent", "ff-gold-d", "ff-lav-d", "MEADOW // 02 · ASTRAL NIGHT", "ASTRAL VIOLET MEADOW · DOG ULTRA LOCKED"]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker) || PUBLIC_HTML.includes(marker), `Expected v2.17.0 marker: ${marker}`);
+  }
+  assert.match(PUBLIC_APP_JS, /for\s*\(\s*int si = 16;\s*si >= 1;\s*si--\s*\)/, "Expected 16 world-anchored depth-sliced 3D grass blade rows");
+
+  // 3) Both Canvas transition FX animations are harmonized (Astral Violet Meadow for Task, Aurora Silk Drift for Chat)
   const fxStart = PUBLIC_APP_JS.indexOf("function drawTransitionFx(");
   const fxEnd = PUBLIC_APP_JS.indexOf("function drawFrame(", fxStart);
   assert.ok(fxStart !== -1 && fxEnd > fxStart);
   const fxSrc = PUBLIC_APP_JS.slice(fxStart, fxEnd);
-  assert.ok(fxSrc.includes("Polar Meridian Lock"));
+  assert.ok(fxSrc.includes("Astral Violet Meadow"));
   assert.ok(fxSrc.includes("Aurora Silk Drift"));
   assert.equal(/217,241,108|appendHexSubpath|drawHexCell/.test(fxSrc), false, "Legacy lime/honeycomb shutter must be removed from drawTransitionFx");
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
+  assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });
 
 
