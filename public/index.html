@@ -736,7 +736,7 @@
   @media(max-width:720px){.scifi-mode-hud{top:56px;padding:6px 12px;column-gap:10px}}
   .scifi-mode-hud[data-dir="task"]{background:linear-gradient(135deg,rgba(26,12,50,.88),rgba(40,18,72,.84));border:1px solid rgba(196,181,253,.48);box-shadow:0 12px 38px rgba(8,3,22,.60),0 0 34px rgba(167,139,250,.26),inset 0 1px 0 rgba(245,243,255,.32)}
   .scifi-mode-hud[data-dir="chat"]{background:linear-gradient(135deg,rgba(10,18,44,.86),rgba(16,28,60,.82));border:1px solid rgba(125,211,252,.42);box-shadow:0 12px 38px rgba(2,8,22,.56),0 0 34px rgba(99,102,241,.22),inset 0 1px 0 rgba(224,242,254,.30)}
-  .scifi-mode-hud.is-playing{visibility:visible;animation:chatdog-aaa-hud 1.14s cubic-bezier(.16,1,.3,1) forwards}
+  .scifi-mode-hud.is-playing{visibility:visible;animation:chatdog-aaa-hud .76s cubic-bezier(.16,1,.3,1) forwards}
   @keyframes chatdog-aaa-hud{0%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.94)}16%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-6px) scale(1.02)}}
   .scifi-hud-bracket{width:8px;align-self:stretch;min-height:32px;margin-block:1px;border-style:solid;border-width:0;opacity:.92}
   .scifi-mode-hud[data-dir="task"] .scifi-hud-bracket{border-color:#c4b5fd;filter:drop-shadow(0 0 7px rgba(167,139,250,.78))}
@@ -760,13 +760,13 @@
   .scifi-hud-bar i{display:block;height:100%;width:100%;transform-origin:center center;transform:scaleX(0)}
   .scifi-mode-hud[data-dir="task"] .scifi-hud-bar i{background:linear-gradient(90deg,#a78bfa,#e9d5ff,#fde68a)}
   .scifi-mode-hud[data-dir="chat"] .scifi-hud-bar i{background:linear-gradient(90deg,#818cf8,#38bdf8,#5eead4)}
-  .scifi-mode-hud.is-playing .scifi-hud-bar i{animation:chatdog-hud-charge .66s cubic-bezier(.22,1,.36,1) .04s forwards}
+  .scifi-mode-hud.is-playing .scifi-hud-bar i{animation:chatdog-hud-charge .42s cubic-bezier(.22,1,.36,1) .04s forwards}
   @keyframes chatdog-hud-charge{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}
-  .account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread{animation:chatdog-stage-in-task .56s cubic-bezier(.16,1,.3,1)}
-  .account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread{animation:chatdog-stage-in-chat .52s cubic-bezier(.16,1,.3,1)}
-  .account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-composer-shell{animation:chatdog-composer-snap .50s cubic-bezier(.16,1,.3,1)}
-  @keyframes chatdog-stage-in-task{0%{opacity:.28;transform:scale(.975) translateY(10px);filter:brightness(1.18)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}
-  @keyframes chatdog-stage-in-chat{0%{opacity:.32;transform:scale(1.02) translateY(-8px);filter:brightness(1.14)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}
+  .account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread{animation:chatdog-stage-in-task .32s cubic-bezier(.16,1,.3,1)}
+  .account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread{animation:chatdog-stage-in-chat .32s cubic-bezier(.16,1,.3,1)}
+  .account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-composer-shell{animation:chatdog-composer-snap .32s cubic-bezier(.16,1,.3,1)}
+  @keyframes chatdog-stage-in-task{from{opacity:.7;transform:translate3d(18px,0,0)}to{opacity:1;transform:none}}
+  @keyframes chatdog-stage-in-chat{from{opacity:.7;transform:translate3d(-18px,0,0)}to{opacity:1;transform:none}}
   @keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}
   .account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode="task"] .account-effort-trigger .account-chevron-icon{display:none}
   .account-workspace[data-mode="task"] #account-effort-bar{display:none!important}
@@ -2745,6 +2745,6 @@ html[data-theme="light"] .account-gen-act {
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.19.0" defer></script>
+  <script src="/app.js?v=2.19.1" defer></script>
 </body>
 </html>

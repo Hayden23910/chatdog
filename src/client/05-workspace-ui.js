@@ -3539,13 +3539,15 @@
 
   const historyCacheByMode = { chat: null, task: null };
 
+  let modeHistoryTimer;
   async function refreshHistory() {
+    clearTimeout(modeHistoryTimer);
     if (!currentUser) return;
     const reqSeq = ++historyRequestSeq;
     const requestedMode = chatMode;
     try {
       const data = await apiRequest("/api/conversations?mode=" + encodeURIComponent(requestedMode));
-      if (!currentUser) return;
+      if (!currentUser || reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
       const fetched = Array.isArray(data.conversations) ? data.conversations : [];
       const fetchedIds = new Set(fetched.map(c => String(c.id)));
       const prevModeList = Array.isArray(historyCacheByMode[requestedMode]) ? historyCacheByMode[requestedMode] : cachedConversations;
@@ -3554,7 +3556,6 @@
       );
       const merged = [...localNewer, ...fetched];
       historyCacheByMode[requestedMode] = merged;
-      if (reqSeq !== historyRequestSeq || requestedMode !== chatMode) return;
       cachedConversations = merged;
       renderHistoryList();
     } catch (error) {
@@ -3613,20 +3614,26 @@
     activeConversation = null;
     pendingTurn = failedTurns.get(getPendingKey(chatMode, null, true)) || null;
     cachedConversations = Array.isArray(historyCacheByMode[chatMode]) ? historyCacheByMode[chatMode].slice() : [];
-    renderHistoryList();
     if (searchInput) searchInput.value = "";
+    renderHistoryList();
     if (promptInput) {
       promptInput.value = modeDrafts[chatMode] || "";
       resizePrompt();
     }
     updateWorkspaceCopy();
-    syncSciFiBackdrop({ sweep: true });
     renderThread({ loading: isViewingActiveSend() });
     closeDrawer(false);
-    refreshHistory();
+    syncSciFiBackdrop({ sweep: true });
+    // Invalidate immediately, even while a cached switch is waiting to refresh.
+    ++historyRequestSeq;
+    clearTimeout(modeHistoryTimer);
+    if (historyCacheByMode[chatMode] == null) refreshHistory();
+    else modeHistoryTimer = setTimeout(refreshHistory, 160);
   }
 
   function resetSessionWorkspaceState() {
+    ++historyRequestSeq;
+    clearTimeout(modeHistoryTimer);
     stopWaitingTimer();
     stopAllVoice({ cancel: true });
     stopActiveTts();
