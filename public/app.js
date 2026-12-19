@@ -1726,8 +1726,8 @@ function createChatdogAdminConsole(opts) {
           method: "POST",
           body: JSON.stringify({ defenseLevel: nextLevel })
         });
-        setStatus("企業安全防禦等級已切換為：" + nextLevel, "ok");
-        showToast("已更新企業安全防禦模式", "ok");
+        setStatus("梁狗安全防禦等級已切換為：" + nextLevel, "ok");
+        showToast("已更新梁狗安全防禦模式", "ok");
         await loadAll({ silent: true });
       } catch (error) {
         handleApiError(error);

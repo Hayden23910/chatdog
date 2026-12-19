@@ -5548,6 +5548,7 @@ test("v2.13.0 Enterprise Zero-Trust Security Shield: HSTS/CORP/CSP, Edge WAF aut
   for (const marker of [
     "security-shield-badge",
     'VC防禦 <b id="security-shield-level">',
+    "<h2>梁狗安全防禦中心（LDSC）</h2>",
     "security-defense-mode",
     "security-section",
     "security-block-ip-input",
