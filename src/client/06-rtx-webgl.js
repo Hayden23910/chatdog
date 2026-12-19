@@ -2117,103 +2117,101 @@ void main() {
       if (!isLight) ctx.globalCompositeOperation = "lighter";
 
       if (isToTask) {
-        // 1. Twin Vertical Laser Split-Scan + Materializing Hexagonal Honeycomb Forcefield
-        if (p < 0.78) {
-          const scanP = easeOut3(p / 0.72);
-          const fade = Math.sin(Math.min(1, p / 0.78) * Math.PI);
-          const yUp = cy - scanP * (cy + 90);
-          const yDown = cy + scanP * (height - cy + 90);
-          const bandH = Math.max(70, height * 0.14);
+        // ===================================================================
+        // TASK ENTRY: "Polar Meridian Lock" (Glacier Cyan · Frost · Teal-Mint)
+        // Zero Matrix green / neon lime — 100% cohesive with Polar Crystal Meridian!
+        // ===================================================================
+        const horizY = cy + height * 0.135;
 
-          // Illuminating hex lattice along the twin scan wavefronts (batched into 2 strokes + 1 fill!)
-          const hexR = Math.max(24, Math.min(38, width * 0.032));
-          const stepX = hexR * Math.sqrt(3);
-          const stepY = hexR * 1.5;
-          ctx.lineWidth = 1.05;
-          const cellR = hexR - 1.5;
-          const isLightHex = isLight ? `rgba(14,165,233,${0.18 * fade})` : `rgba(56,189,248,${0.30 * fade})`;
-          ctx.strokeStyle = isLightHex;
+        // 1. Luminous Polar Horizon Ribbon Ignition + Perspective Meridian Fan Sweep
+        if (p < 0.84) {
+          const hp = easeOut3(Math.min(1, p / 0.56));
+          const fade = Math.sin(Math.min(1, p / 0.84) * Math.PI);
+          const halfSpan = width * 0.54 * hp;
+
+          // Seamless elliptical aurora lift above the horizon (zero hard vertical box edges!)
+          const liftR = Math.max(halfSpan, height * 0.28);
+          ctx.save();
+          ctx.translate(cx, horizY);
+          ctx.scale(1.35, 0.42 + hp * 0.14);
+          const auroraUp = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, liftR));
+          auroraUp.addColorStop(0, isLight ? `rgba(14,165,233,${0.22 * fade})` : `rgba(56,189,248,${0.28 * fade})`);
+          auroraUp.addColorStop(0.45, isLight ? `rgba(45,212,191,${0.10 * fade})` : `rgba(45,212,191,${0.14 * fade})`);
+          auroraUp.addColorStop(1, "rgba(99,102,241,0)");
+          ctx.fillStyle = auroraUp;
           ctx.beginPath();
-          for (let row = -1; row * stepY <= height + hexR; row += 1) {
-            const hy = row * stepY;
-            const dist = Math.min(Math.abs(hy - yUp), Math.abs(hy - yDown));
-            if (dist > bandH) continue;
-            const offsetX = row % 2 === 0 ? 0 : stepX * 0.5;
-            for (let col = -1; col * stepX <= width + hexR; col += 1) {
-              appendHexSubpath(col * stepX + offsetX, hy, cellR);
-            }
+          ctx.arc(0, 0, Math.max(1, liftR), Math.PI, Math.PI * 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          // Perspective glacial meridian fan lines sweeping out across the lower plane
+          const fanBottom = height + 40;
+          const fanLines = 12;
+          ctx.lineWidth = 1.0;
+          ctx.strokeStyle = isLight ? `rgba(2,132,199,${0.24 * fade})` : `rgba(125,211,252,${0.34 * fade})`;
+          ctx.beginPath();
+          for (let i = -fanLines; i <= fanLines; i += 1) {
+            const frac = i / fanLines;
+            if (Math.abs(frac) > hp * 1.15) continue;
+            const topX = cx + frac * width * 0.42;
+            const botX = cx + frac * width * 1.12;
+            ctx.moveTo(topX, horizY);
+            ctx.lineTo(botX, fanBottom);
+          }
+          // 4 horizontal receding latitude scan bars gliding forward toward the viewer
+          for (let r = 0; r < 4; r += 1) {
+            const rp = ((p * 1.35 + r * 0.24) % 1);
+            const ry = horizY + rp * rp * (fanBottom - horizY);
+            ctx.moveTo(0, ry);
+            ctx.lineTo(width, ry);
           }
           ctx.stroke();
 
-          ctx.fillStyle = isLight ? `rgba(13,148,136,${0.06 * fade})` : `rgba(52,211,153,${0.08 * fade})`;
+          // Razor-fine frost-white horizon bloom line
+          const hg = ctx.createLinearGradient(cx - halfSpan, horizY, cx + halfSpan, horizY);
+          hg.addColorStop(0, "rgba(56,189,248,0)");
+          hg.addColorStop(0.28, isLight ? `rgba(14,165,233,${0.48 * fade})` : `rgba(56,189,248,${0.76 * fade})`);
+          hg.addColorStop(0.5, isLight ? `rgba(13,148,136,${0.66 * fade})` : `rgba(224,242,254,${0.95 * fade})`);
+          hg.addColorStop(0.72, isLight ? `rgba(45,212,191,${0.48 * fade})` : `rgba(45,212,191,${0.76 * fade})`);
+          hg.addColorStop(1, "rgba(56,189,248,0)");
+          ctx.strokeStyle = hg;
+          ctx.lineWidth = 2.0;
           ctx.beginPath();
-          for (let row = -1; row * stepY <= height + hexR; row += 1) {
-            const hy = row * stepY;
-            const dist = Math.min(Math.abs(hy - yUp), Math.abs(hy - yDown));
-            if (dist > bandH * 0.6) continue;
-            const offsetX = row % 2 === 0 ? 0 : stepX * 0.5;
-            for (let col = -1; col * stepX <= width + hexR; col += 1) {
-              if (((row * 7 + col * 13) & 3) === 0) {
-                appendHexSubpath(col * stepX + offsetX, hy, cellR);
-              }
-            }
-          }
-          ctx.fill();
-
-          // Twin razor-sharp laser curtains (upper & lower)
-          for (const [beamY, dirSign] of [
-            [yUp, 1],
-            [yDown, -1]
-          ]) {
-            if (beamY < -100 || beamY > height + 100) continue;
-            const grad = ctx.createLinearGradient(0, beamY, 0, beamY + dirSign * 64);
-            grad.addColorStop(0, isLight ? `rgba(13,148,136,${0.62 * fade})` : `rgba(167,243,208,${0.92 * fade})`);
-            grad.addColorStop(0.16, isLight ? `rgba(8,145,178,${0.28 * fade})` : `rgba(34,211,238,${0.42 * fade})`);
-            grad.addColorStop(1, "rgba(16,185,129,0)");
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, dirSign > 0 ? beamY : beamY - 64, width, 64);
-
-            ctx.strokeStyle = isLight ? `rgba(13,148,136,${0.8 * fade})` : `rgba(236,253,245,${0.96 * fade})`;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(0, beamY);
-            ctx.lineTo(width, beamY);
-            ctx.stroke();
-          }
+          ctx.moveTo(cx - halfSpan, horizY);
+          ctx.lineTo(cx + halfSpan, horizY);
+          ctx.stroke();
         }
 
-        // 2. Double Chromatic Quantum Shockwave Rings
-        if (p < 0.7) {
-          const sp1 = easeOut4(p / 0.62);
-          const a1 = (1 - sp1) * (isLight ? 0.55 : 0.85);
+        // 2. Soft Dual Glacial Frost Shockwave Rings + Ice-Crystal Core Bloom
+        if (p < 0.72) {
+          const sp1 = easeOut4(p / 0.64);
+          const a1 = (1 - sp1) * (isLight ? 0.42 : 0.68);
           if (a1 > 0.01) {
-            const r1 = 18 + sp1 * maxR * 1.12;
-            ctx.strokeStyle = isLight ? `rgba(8,145,178,${a1})` : `rgba(34,211,238,${a1})`;
-            ctx.lineWidth = 1 + (1 - sp1) * 4.2;
+            ctx.strokeStyle = isLight ? `rgba(2,132,199,${a1})` : `rgba(56,189,248,${a1})`;
+            ctx.lineWidth = 0.9 + (1 - sp1) * 2.8;
             ctx.beginPath();
-            ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+            ctx.arc(cx, cy, 18 + sp1 * maxR * 1.05, 0, Math.PI * 2);
             ctx.stroke();
           }
-          if (p > 0.04) {
-            const sp2 = easeOut4((p - 0.04) / 0.64);
-            const a2 = (1 - sp2) * (isLight ? 0.45 : 0.72);
+          if (p > 0.06) {
+            const sp2 = easeOut4((p - 0.06) / 0.66);
+            const a2 = (1 - sp2) * (isLight ? 0.34 : 0.56);
             if (a2 > 0.01) {
-              const r2 = 10 + sp2 * maxR * 0.96;
-              ctx.strokeStyle = isLight ? `rgba(13,148,136,${a2})` : `rgba(52,211,153,${a2})`;
-              ctx.lineWidth = 0.8 + (1 - sp2) * 3.0;
+              ctx.strokeStyle = isLight ? `rgba(13,148,136,${a2})` : `rgba(94,234,212,${a2})`;
+              ctx.lineWidth = 0.7 + (1 - sp2) * 2.2;
               ctx.beginPath();
-              ctx.arc(cx, cy, r2, 0, Math.PI * 2);
+              ctx.arc(cx, cy, 12 + sp2 * maxR * 0.88, 0, Math.PI * 2);
               ctx.stroke();
             }
           }
-          // Core ignition bloom
-          if (p < 0.34) {
-            const flare = Math.sin((p / 0.34) * Math.PI);
-            const bloomR = Math.min(width, height) * (0.28 + easeOut3(p / 0.34) * 0.35);
+          if (p < 0.38) {
+            const flare = Math.sin((p / 0.38) * Math.PI);
+            const bloomR = Math.min(width, height) * (0.24 + easeOut3(p / 0.38) * 0.28);
             const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
-            bg.addColorStop(0, isLight ? `rgba(13,148,136,${0.22 * flare})` : `rgba(125,211,252,${0.38 * flare})`);
-            bg.addColorStop(0.38, isLight ? `rgba(8,145,178,${0.12 * flare})` : `rgba(45,212,191,${0.22 * flare})`);
-            bg.addColorStop(1, "rgba(14,165,233,0)");
+            bg.addColorStop(0, isLight ? `rgba(14,165,233,${0.20 * flare})` : `rgba(224,242,254,${0.34 * flare})`);
+            bg.addColorStop(0.42, isLight ? `rgba(45,212,191,${0.10 * flare})` : `rgba(56,189,248,${0.22 * flare})`);
+            bg.addColorStop(1, "rgba(99,102,241,0)");
             ctx.fillStyle = bg;
             ctx.beginPath();
             ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
@@ -2221,19 +2219,86 @@ void main() {
           }
         }
 
-        // 3. 64 Radial Hyperspace Warp-Speed Light Streaks (3 batched strokes — ZERO per-ray gradient allocations!)
+        // 3. Delicate Counter-Rotating Polar Astrolabe Compass Rings + Diamond Cardinal Glints
+        if (p < 0.92) {
+          const ap = p / 0.92;
+          const coreR = Math.min(width, height) * 0.29;
+          let scale = 1;
+          let alpha = 0;
+          if (ap < 0.34) {
+            const k = easeOut4(ap / 0.34);
+            scale = 1.48 - k * 0.50;
+            alpha = k;
+          } else if (ap < 0.64) {
+            scale = 0.98 + ((ap - 0.34) / 0.30) * 0.04;
+            alpha = 1;
+          } else {
+            const k = (ap - 0.64) / 0.36;
+            scale = 1.02 + k * 0.18;
+            alpha = 1 - k;
+          }
+          const glint = ap > 0.26 && ap < 0.48 ? Math.sin(((ap - 0.26) / 0.22) * Math.PI) : 0;
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(scale, scale);
+
+          // Outer hairline frost-cyan meridian arcs (4 clean sweeping quadrants)
+          ctx.save();
+          ctx.rotate(-ap * 1.15);
+          ctx.lineWidth = 1.55 + glint * 1.15;
+          ctx.strokeStyle = isLight ? `rgba(2,132,199,${alpha * 0.58})` : `rgba(125,211,252,${alpha * 0.78})`;
+          for (let b = 0; b < 4; b += 1) {
+            const a0 = (b * Math.PI) / 2 + 0.16;
+            const a1 = a0 + Math.PI / 2 - 0.32;
+            ctx.beginPath();
+            ctx.arc(0, 0, coreR * 0.88, a0, a1);
+            ctx.stroke();
+          }
+          // 4 subtle frost-white diamond cardinal markers
+          ctx.fillStyle = isLight ? `rgba(14,165,233,${alpha * (0.62 + glint * 0.3)})` : `rgba(224,242,254,${alpha * (0.72 + glint * 0.26)})`;
+          ctx.beginPath();
+          for (let v = 0; v < 4; v += 1) {
+            const ang = (v * Math.PI) / 2;
+            const mx = Math.cos(ang) * coreR * 0.88;
+            const my = Math.sin(ang) * coreR * 0.88;
+            const dm = 3.2 + glint * 2.0;
+            ctx.moveTo(mx, my - dm);
+            ctx.lineTo(mx + dm, my);
+            ctx.lineTo(mx, my + dm);
+            ctx.lineTo(mx - dm, my);
+            ctx.closePath();
+          }
+          ctx.fill();
+          ctx.restore();
+
+          // Inner fine dashed polar-mint ring
+          ctx.save();
+          ctx.rotate(ap * 1.45);
+          ctx.setLineDash([6, 10]);
+          ctx.strokeStyle = isLight ? `rgba(13,148,136,${alpha * 0.44})` : `rgba(94,234,212,${alpha * 0.62})`;
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          ctx.arc(0, 0, coreR * 0.66, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.restore();
+        }
+
+        // 4. Crisp Glacial Light-Ray Filaments (batched 3 passes, frost-white / cyan / mint)
         if (p < 0.62) {
           const wp = p / 0.62;
           const wFade = Math.sin(wp * Math.PI);
           ctx.lineCap = "round";
           for (let pass = 0; pass < 3; pass += 1) {
-            ctx.lineWidth = pass === 2 ? 1.15 : 1.85;
+            ctx.lineWidth = pass === 2 ? 1.0 : 1.5;
             ctx.strokeStyle =
               pass === 0
-                ? isLight ? `rgba(8,145,178,${0.44 * wFade})` : `rgba(56,189,248,${0.62 * wFade})`
+                ? isLight ? `rgba(2,132,199,${0.36 * wFade})` : `rgba(56,189,248,${0.56 * wFade})`
                 : pass === 1
-                  ? isLight ? `rgba(13,148,136,${0.42 * wFade})` : `rgba(45,212,191,${0.62 * wFade})`
-                  : isLight ? `rgba(14,165,233,${0.68 * wFade})` : `rgba(224,242,254,${0.92 * wFade})`;
+                  ? isLight ? `rgba(13,148,136,${0.32 * wFade})` : `rgba(45,212,191,${0.50 * wFade})`
+                  : isLight ? `rgba(14,165,233,${0.54 * wFade})` : `rgba(224,242,254,${0.86 * wFade})`;
             ctx.beginPath();
             for (let i = 0; i < transitionFx.rays.length; i += 1) {
               const ray = transitionFx.rays[i];
@@ -2242,126 +2307,122 @@ void main() {
               const prog = easeOut3(Math.min(1, wp * ray.speed));
               const rHead = 28 + prog * maxR * ray.reach;
               const rTail = pass === 2
-                ? Math.max(18, rHead - ray.len * 0.34 * (1 - prog * 0.45))
-                : Math.max(12, rHead - ray.len * (1 - prog * 0.45));
+                ? Math.max(20, rHead - ray.len * 0.30 * (1 - prog * 0.45))
+                : Math.max(12, rHead - ray.len * 0.85 * (1 - prog * 0.45));
               ctx.moveTo(cx + ray.cos * rTail, cy + ray.sin * rTail);
               ctx.lineTo(cx + ray.cos * rHead, cy + ray.sin * rHead);
             }
             ctx.stroke();
           }
         }
-
-        // 4. Dual Counter-Rotating Hexagonal Tactical Aperture Iris (Snaps & Locks!)
-        if (p < 0.9) {
-          const ap = p / 0.9;
-          const coreR = Math.min(width, height) * 0.33;
-          let scale = 1;
-          let alpha = 0;
-          if (ap < 0.34) {
-            const k = easeOut4(ap / 0.34);
-            scale = 1.68 - k * 0.72; // Snaps sharply from 1.68 -> 0.96
-            alpha = k;
-          } else if (ap < 0.62) {
-            scale = 0.96 + ((ap - 0.34) / 0.28) * 0.05; // Brief tactical lock hold
-            alpha = 1;
-          } else {
-            const k = (ap - 0.62) / 0.38;
-            scale = 1.01 + k * 0.22; // Expands smoothly into HUD
-            alpha = 1 - k;
-          }
-          const lockFlare = ap > 0.28 && ap < 0.48 ? Math.sin(((ap - 0.28) / 0.2) * Math.PI) : 0;
-
-          ctx.save();
-          ctx.translate(cx, cy);
-          ctx.scale(scale, scale);
-
-          // Outer 6 segmented bevelled shutter arcs
-          ctx.save();
-          ctx.rotate(-ap * 1.45);
-          ctx.lineWidth = 2.6 + lockFlare * 2.2;
-          for (let b = 0; b < 6; b += 1) {
-            const a0 = (b * Math.PI) / 3 + 0.09;
-            const a1 = a0 + Math.PI / 3 - 0.18;
-            ctx.strokeStyle =
-              lockFlare > 0.25
-                ? isLight
-                  ? `rgba(13,148,136,${alpha * 0.8})`
-                  : `rgba(217,241,108,${alpha * 0.92})`
-                : isLight
-                  ? `rgba(8,145,178,${alpha * 0.56})`
-                  : `rgba(34,211,238,${alpha * 0.78})`;
-            ctx.beginPath();
-            ctx.arc(0, 0, coreR * 0.88, a0, a1);
-            ctx.stroke();
-          }
-          ctx.restore();
-
-          // Inner counter-rotating sharp hexagon + 6 lock-on ticks
-          ctx.save();
-          ctx.rotate(ap * 1.9);
-          ctx.strokeStyle = isLight ? `rgba(13,148,136,${alpha * 0.62})` : `rgba(52,211,153,${alpha * 0.85})`;
-          ctx.lineWidth = 1.7 + lockFlare * 1.4;
-          drawHexCell(0, 0, coreR * 0.62);
-          ctx.stroke();
-          for (let v = 0; v < 6; v += 1) {
-            const ang = (v * Math.PI) / 3 + Math.PI / 6;
-            const rIn = coreR * 0.64;
-            const rOut = coreR * (0.74 + lockFlare * 0.14);
-            ctx.beginPath();
-            ctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
-            ctx.lineTo(Math.cos(ang) * rOut, Math.sin(ang) * rOut);
-            ctx.stroke();
-          }
-          ctx.restore();
-          ctx.restore();
-        }
       } else {
-        // REVERSE TRANSITION (Task -> Chat: "Neural Cosmos Re-Entry")
-        if (p < 0.72) {
-          const sp = easeOut4(p / 0.72);
-          const a = (1 - sp) * (isLight ? 0.52 : 0.82);
-          const r1 = 16 + sp * maxR * 1.05;
-          ctx.strokeStyle = isLight ? `rgba(79,70,229,${a})` : `rgba(129,140,248,${a})`;
-          ctx.lineWidth = 1 + (1 - sp) * 3.8;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r1, 0, Math.PI * 2);
-          ctx.stroke();
+        // ===================================================================
+        // CHAT ENTRY: "Aurora Silk Drift" (Glacier Sky · Periwinkle · Mint)
+        // Serene sweeping northern-lights silk ribbons — cohesive with Chat A!
+        // ===================================================================
+        // 1. Triple Velvety Zero-Edge Aurora Silk Washes + Feathered Luminous Crest Curves
+        if (p < 0.90) {
+          const rp = easeOut3(Math.min(1, p / 0.84));
+          const fade = Math.sin(Math.min(1, p / 0.90) * Math.PI);
+          const ribbons = [
+            { yFrac: 0.28, amp: 26, freq: 3.8, phase: 0.4, shift: -1, col: isLight ? "rgba(99,102,241," : "rgba(129,140,248,", sprKey: "ar-ind" },
+            { yFrac: 0.44, amp: 32, freq: 3.1, phase: 2.1, shift: 1, col: isLight ? "rgba(14,165,233," : "rgba(56,189,248,", sprKey: "ar-cyn" },
+            { yFrac: 0.60, amp: 22, freq: 4.3, phase: 3.7, shift: -1, col: isLight ? "rgba(13,148,136," : "rgba(94,234,212,", sprKey: "ar-mnt" }
+          ];
+          for (let rIdx = 0; rIdx < ribbons.length; rIdx += 1) {
+            const rb = ribbons[rIdx];
+            const baseY = height * rb.yFrac + (rp - 0.5) * rb.shift * -34;
+            const sprite = getGlowSprite(
+              `${rb.sprKey}-${isLight ? "l" : "d"}`,
+              `${rb.col}${isLight ? 0.34 : 0.46})`,
+              `${rb.col}${isLight ? 0.14 : 0.20})`,
+              `${rb.col}0)`
+            );
+            // Smooth overlapping elliptical aurora clouds (ZERO hard polygon or edge-cap seams!)
+            ctx.save();
+            ctx.globalAlpha = fade * (isLight ? 0.72 : 0.86);
+            const stamps = 6;
+            const stampW = width * 0.44;
+            const stampH = height * (0.24 + rIdx * 0.03);
+            for (let s = 0; s < stamps; s += 1) {
+              const nx = (s + 0.5) / stamps;
+              const wx = nx * width;
+              const wave =
+                Math.sin(nx * rb.freq + rp * 2.2 * rb.shift + rb.phase) * rb.amp +
+                Math.cos(nx * rb.freq * 1.7 - rp * 1.5) * (rb.amp * 0.32);
+              const wy = baseY + wave;
+              ctx.drawImage(sprite, wx - stampW * 0.5, wy - stampH * 0.5, stampW, stampH);
+            }
+            ctx.restore();
 
-          if (p > 0.05) {
-            const sp2 = easeOut4((p - 0.05) / 0.67);
-            const a2 = (1 - sp2) * (isLight ? 0.42 : 0.68);
-            ctx.strokeStyle = isLight ? `rgba(147,51,234,${a2})` : `rgba(192,132,252,${a2})`;
-            ctx.lineWidth = 0.8 + (1 - sp2) * 2.6;
+            // Delicate feathered crest shimmer tracing the silky wave center
+            const cg = ctx.createLinearGradient(0, 0, width, 0);
+            cg.addColorStop(0, `${rb.col}0)`);
+            cg.addColorStop(0.24, `${rb.col}${(isLight ? 0.22 : 0.38) * fade})`);
+            cg.addColorStop(0.5, isLight ? `rgba(186,230,253,${0.24 * fade})` : `rgba(224,242,254,${0.42 * fade})`);
+            cg.addColorStop(0.76, `${rb.col}${(isLight ? 0.22 : 0.38) * fade})`);
+            cg.addColorStop(1, `${rb.col}0)`);
+            ctx.strokeStyle = cg;
+            ctx.lineWidth = 1.4;
             ctx.beginPath();
-            ctx.arc(cx, cy, 10 + sp2 * maxR * 0.88, 0, Math.PI * 2);
+            for (let x = 0; x <= width; x += 32) {
+              const nx = x / Math.max(1, width);
+              const wave =
+                Math.sin(nx * rb.freq + rp * 2.2 * rb.shift + rb.phase) * rb.amp +
+                Math.cos(nx * rb.freq * 1.7 - rp * 1.5) * (rb.amp * 0.32);
+              if (x === 0) ctx.moveTo(x, baseY + wave);
+              else ctx.lineTo(x, baseY + wave);
+            }
             ctx.stroke();
           }
-          if (p < 0.36) {
-            const flare = Math.sin((p / 0.36) * Math.PI);
-            const bloomR = Math.min(width, height) * (0.28 + easeOut3(p / 0.36) * 0.32);
+        }
+
+        // 2. Soft Dual Skylight Halo Ripples
+        if (p < 0.76) {
+          const sp = easeOut4(p / 0.76);
+          const a = (1 - sp) * (isLight ? 0.38 : 0.62);
+          ctx.strokeStyle = isLight ? `rgba(14,165,233,${a})` : `rgba(125,211,252,${a})`;
+          ctx.lineWidth = 0.9 + (1 - sp) * 2.6;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 18 + sp * maxR * 1.02, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (p > 0.06) {
+            const sp2 = easeOut4((p - 0.06) / 0.70);
+            const a2 = (1 - sp2) * (isLight ? 0.30 : 0.48);
+            ctx.strokeStyle = isLight ? `rgba(79,70,229,${a2})` : `rgba(165,180,252,${a2})`;
+            ctx.lineWidth = 0.75 + (1 - sp2) * 2.0;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 10 + sp2 * maxR * 0.86, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          if (p < 0.40) {
+            const flare = Math.sin((p / 0.40) * Math.PI);
+            const bloomR = Math.min(width, height) * (0.26 + easeOut3(p / 0.40) * 0.30);
             const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
-            bg.addColorStop(0, isLight ? `rgba(99,102,241,${0.24 * flare})` : `rgba(192,132,252,${0.4 * flare})`);
-            bg.addColorStop(0.45, isLight ? `rgba(14,165,233,${0.14 * flare})` : `rgba(56,189,248,${0.24 * flare})`);
-            bg.addColorStop(1, "rgba(79,70,229,0)");
+            bg.addColorStop(0, isLight ? `rgba(56,189,248,${0.18 * flare})` : `rgba(224,242,254,${0.32 * flare})`);
+            bg.addColorStop(0.42, isLight ? `rgba(99,102,241,${0.12 * flare})` : `rgba(129,140,248,${0.22 * flare})`);
+            bg.addColorStop(1, "rgba(45,212,191,0)");
             ctx.fillStyle = bg;
             ctx.beginPath();
             ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
             ctx.fill();
           }
         }
-        // Starlight warp burst (3 batched strokes — ZERO per-ray gradient allocations!)
+
+        // 3. Soft Polar Starlight Drift Streaks
         if (p < 0.64) {
           const wp = p / 0.64;
           const wFade = Math.sin(wp * Math.PI);
           ctx.lineCap = "round";
           for (let pass = 0; pass < 3; pass += 1) {
-            ctx.lineWidth = pass === 2 ? 1.15 : 1.8;
+            ctx.lineWidth = pass === 2 ? 1.0 : 1.45;
             ctx.strokeStyle =
               pass === 0
-                ? `rgba(96,165,250,${0.60 * wFade})`
+                ? isLight ? `rgba(14,165,233,${0.34 * wFade})` : `rgba(56,189,248,${0.52 * wFade})`
                 : pass === 1
-                  ? `rgba(192,132,252,${0.62 * wFade})`
-                  : isLight ? `rgba(79,70,229,${0.65 * wFade})` : `rgba(238,242,255,${0.90 * wFade})`;
+                  ? isLight ? `rgba(79,70,229,${0.30 * wFade})` : `rgba(165,180,252,${0.50 * wFade})`
+                  : isLight ? `rgba(14,165,233,${0.50 * wFade})` : `rgba(224,242,254,${0.82 * wFade})`;
             ctx.beginPath();
             for (let i = 0; i < transitionFx.rays.length; i += 1) {
               const ray = transitionFx.rays[i];
@@ -2370,8 +2431,8 @@ void main() {
               const prog = easeOut3(Math.min(1, wp * ray.speed));
               const rHead = 24 + prog * maxR * ray.reach;
               const rTail = pass === 2
-                ? Math.max(16, rHead - ray.len * 0.34 * (1 - prog * 0.4))
-                : Math.max(10, rHead - ray.len * (1 - prog * 0.4));
+                ? Math.max(16, rHead - ray.len * 0.28 * (1 - prog * 0.4))
+                : Math.max(10, rHead - ray.len * 0.72 * (1 - prog * 0.4));
               ctx.moveTo(cx + ray.cos * rTail, cy + ray.sin * rTail);
               ctx.lineTo(cx + ray.cos * rHead, cy + ray.sin * rHead);
             }
@@ -2380,20 +2441,20 @@ void main() {
         }
       }
 
-      // 5. Kinetic Energy Ember Sparks (batched diamond paths — ZERO save/translate/rotate/restore per ember!)
+      // 5. Frost Prism & Polar Stardust Motes (batched diamonds — ZERO Matrix lime!)
       const drag = dt > 0 ? Math.exp(-2.8 * dt) : 1;
       const ea = Math.max(0, (1 - p) * 0.85);
       if (ea > 0.02) {
-        const sizeScale = (0.45 + 0.55 * (1 - p)) * 1.414;
+        const sizeScale = (0.45 + 0.55 * (1 - p)) * 1.38;
         for (let pass = 0; pass < 2; pass += 1) {
           const wantAccent = pass === 1;
           ctx.fillStyle = isToTask
             ? wantAccent
-              ? isLight ? `rgba(101,163,13,${ea * 0.85})` : `rgba(217,241,108,${ea})`
-              : isLight ? `rgba(13,148,136,${ea * 0.8})` : `rgba(103,232,249,${ea})`
+              ? isLight ? `rgba(13,148,136,${ea * 0.78})` : `rgba(94,234,212,${ea * 0.94})`
+              : isLight ? `rgba(2,132,199,${ea * 0.76})` : `rgba(224,242,254,${ea * 0.92})`
             : wantAccent
-              ? isLight ? `rgba(124,58,237,${ea * 0.85})` : `rgba(216,180,254,${ea})`
-              : isLight ? `rgba(2,132,199,${ea * 0.8})` : `rgba(186,230,253,${ea})`;
+              ? isLight ? `rgba(79,70,229,${ea * 0.76})` : `rgba(165,180,252,${ea * 0.92})`
+              : isLight ? `rgba(14,165,233,${ea * 0.76})` : `rgba(186,230,253,${ea * 0.92})`;
           ctx.beginPath();
           for (let i = 0; i < transitionFx.embers.length; i += 1) {
             const em = transitionFx.embers[i];
