@@ -3307,6 +3307,9 @@ function createChatdogAdminConsole(opts) {
       composerHintImage: "描述你想製作嘅畫面，ChatDOG 會幫你繪製圖片",
       promptImage: "描述你想製作嘅圖片（例如：喺星空下飲咖啡嘅柴犬，賽博龐克風格）…",
       waitingImageGen: "Gemini 構思畫面中 · 正在繪製高清圖片…",
+      waitingImageSearchGen: "正在聯網搜尋真實參考並繪製圖片…",
+      statusImageSearchDone: "已結合聯網搜尋參考資料生成圖片",
+      statusImageSearchFallback: "搜尋暫時忙碌，已自動改用一般繪圖完成",
       imgZoomBtn: "放大睇圖",
       imgDownloadBtn: "下載圖片",
       imgRedrawBtn: "再畫一張",
@@ -3615,6 +3618,9 @@ function createChatdogAdminConsole(opts) {
       composerHintImage: "描述你想制作的画面，ChatDOG 会为你绘制图片",
       promptImage: "描述你想制作的图片（例如：星空下喝咖啡的柴犬，赛博朋克风格）…",
       waitingImageGen: "Gemini 构思画面中 · 正在绘制高清图片…",
+      waitingImageSearchGen: "正在联网搜索真实参考并绘制图片…",
+      statusImageSearchDone: "已结合联网搜索参考资料生成图片",
+      statusImageSearchFallback: "搜索暂时忙碌，已自动改用普通绘图完成",
       imgZoomBtn: "查看大图",
       imgDownloadBtn: "下载图片",
       imgRedrawBtn: "再画一张",
@@ -3923,6 +3929,9 @@ function createChatdogAdminConsole(opts) {
       composerHintImage: "Describe the image you want and ChatDOG will create it",
       promptImage: "Describe an image to create (e.g. a Shiba Inu drinking coffee in space, cyberpunk)…",
       waitingImageGen: "Crafting visual prompt with Gemini · Rendering image…",
+      waitingImageSearchGen: "Searching the web for real references & rendering image…",
+      statusImageSearchDone: "Generated image using live web references",
+      statusImageSearchFallback: "Search busy — generated image without web references",
       imgZoomBtn: "Zoom",
       imgDownloadBtn: "Download",
       imgRedrawBtn: "Redraw",
@@ -4231,6 +4240,9 @@ function createChatdogAdminConsole(opts) {
       composerHintImage: "作成したい画像のイメージを入力してください",
       promptImage: "作りたい画像を説明（例：宇宙でコーヒーを飲む柴犬、サイバーパンク風）…",
       waitingImageGen: "Gemini が構図を最適化し、画像を生成しています…",
+      waitingImageSearchGen: "ウェブで実物を検索し、画像を生成しています…",
+      statusImageSearchDone: "ウェブ検索の参考情報をもとに画像を生成しました",
+      statusImageSearchFallback: "検索が混雑しているため、通常モードで画像を生成しました",
       imgZoomBtn: "拡大",
       imgDownloadBtn: "保存",
       imgRedrawBtn: "再生成",
@@ -9458,7 +9470,9 @@ function createChatdogAdminConsole(opts) {
     label.className = "account-wait-label";
     label.textContent =
       safeEffort === "image"
-        ? t("waitingImageGen")
+        ? activeSend?.imageWebSearch || webSearchEnabled
+          ? t("waitingImageSearchGen")
+          : t("waitingImageGen")
         : safeEffort === "high"
           ? isTask
             ? t("waitingEffortHighTask")
@@ -13926,6 +13940,29 @@ void main() {
     return { reply: fullReply, model, truncated: truncated || !receivedDone, sources };
   }
 
+  function hasImageWebSearchIntent(rawText) {
+    const text = String(rawText || "").trim();
+    if (!text) return false;
+    return (
+      /(?:上網|網上|在網上|網站|網站上|網路|網絡|上网|网上|在网站|网络).{0,10}(?:搜|查|搵|找)/i.test(text) ||
+      /(?:搜尋|搜索|搜一?下|查一?下|google|グーグル).{0,14}(?:真實|真实|外觀|外观|圖片|图片|相片|照片|樣|样|造型|資料|资料|特徵|特征|實物|实物)/i.test(
+        text
+      ) ||
+      /(?:真實|真实|實物|实物).{0,6}(?:圖片|图片|相片|照片|外觀|外观|樣|样|造型|參考|参考)/i.test(text) ||
+      /(?:先|首先).{0,6}(?:搜|查|搵|找)/i.test(text) ||
+      /\b(?:search|look\s*up|google|find)\b.{0,28}\b(?:web|online|internet|real(?:-world)?|photo|image|picture|reference|appearance)\b/i.test(
+        text
+      ) ||
+      /\b(?:from|based\s+on|reference)\s+(?:a\s+)?(?:real(?:-world)?|actual|online)\s+(?:photo|image|picture|appearance|landmark|design|reference)\b/i.test(
+        text
+      ) ||
+      /\bweb\s*search\b/i.test(text) ||
+      /(?:ネット|ウェブ|オンライン|グーグル|google).{0,8}(?:検索|調べ|探)/i.test(text) ||
+      /(?:実物|本物|実際).{0,6}(?:写真|画像|見た目|姿|参考)/i.test(text) ||
+      /検索して.{0,12}(?:描|書|作|生成)/i.test(text)
+    );
+  }
+
   function extractAutoImagePrompt(rawText, attachments = [], isContinueAppend = false, opts = {}) {
     const text = String(rawText || "").trim();
     if (!text) return null;
@@ -13949,10 +13986,16 @@ void main() {
       /(?:幫我|帮我|請|请|可唔可以|麻煩|麻烦)?(?:畫|画|繪製|绘制|製作|制作|生成|整|做)(?:出|返)?(?:一張|一幅|一隻|一個|一张|一幅|一只|一个|張|幅|张)?.*?(?:圖片|图片|畫作|画作|插畫|插画|海報|海报|桌布|壁紙|壁纸|頭像|头像|風景圖|风景图|logo|画像|イラスト)/i.test(
         text
       ) ||
+      /(?:再|然後|然后|並|并).{0,6}(?:畫|画|繪製|绘制|整|生成).{0,10}(?:卡通|漫畫|漫画|插畫|插画|動漫|动漫|水彩|油畫|油画|像素|海報|海报|頭像|头像|版|風格|风格)/i.test(
+        text
+      ) ||
       /^(?:幫我|帮我|請|请)?(?:畫|画|繪製|绘制|生成一張|生成一张|製作一張|制作一张|整張|整张)(?:一?(?:張|幅|隻|個|张|只|个))?.{2,}/i.test(
         text
       ) ||
       /^(?:please\s+)?(?:draw|paint|sketch|generate|create|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|illustration|artwork|wallpaper|poster|logo|icon)\b/i.test(
+        text
+      ) ||
+      /\b(?:and|then)\s+(?:draw|paint|sketch|illustrate|generate|create|turn\s+it\s+into)\b.{0,28}\b(?:cartoon|anime|chibi|comic|watercolor|illustration|image|picture|art|style)\b/i.test(
         text
       )
     ) {
@@ -13961,13 +14004,14 @@ void main() {
     return null;
   }
 
-  async function requestGeneratedImage(promptText, signal) {
+  async function requestGeneratedImage(promptText, signal, { webSearch = false } = {}) {
     return apiRequest("/api/images", {
       method: "POST",
       signal,
       body: JSON.stringify({
         prompt: promptText,
-        replyLang: currentLanguage
+        replyLang: currentLanguage,
+        ...(webSearch ? { webSearch: true } : {})
       })
     });
   }
@@ -14005,6 +14049,7 @@ void main() {
     const storedAttachments = toStoredAttachmentMeta(turnAttachments);
     const detectedImagePrompt = extractAutoImagePrompt(text, turnAttachments, isContinueAppend, opts);
     const isImageRequest = Boolean(detectedImagePrompt);
+    const wantsImageWebSearch = isImageRequest && (webSearchEnabled || hasImageWebSearchIntent(detectedImagePrompt));
     const requestMode = chatMode;
     const requestEffort = isImageRequest ? "image" : getEffectiveEffort(requestMode);
     const isNewConv = !activeConversation;
@@ -14035,6 +14080,7 @@ void main() {
       userStopped: false,
       mode: requestMode,
       effort: requestEffort,
+      imageWebSearch: wantsImageWebSearch,
       startedAt: Date.now(),
       convId: targetConvId,
       isNew: isNewConv,
@@ -14353,7 +14399,9 @@ void main() {
     setSendingState(true);
     if (chatStatus) {
       chatStatus.textContent = isImageRequest
-        ? t("waitingImageGen")
+        ? wantsImageWebSearch
+          ? t("waitingImageSearchGen")
+          : t("waitingImageGen")
         : requestMode === "task"
           ? t("waitingTask")
           : t("waitingChat");
@@ -14362,18 +14410,26 @@ void main() {
 
     try {
       if (isImageRequest) {
-        const imgResult = await requestGeneratedImage(detectedImagePrompt, controller.signal);
+        const imgResult = await requestGeneratedImage(detectedImagePrompt, controller.signal, {
+          webSearch: wantsImageWebSearch
+        });
         clearTimeout(timer);
         if (activeSend !== sendJob || !currentUser) return;
         const createdImg = imgResult?.image;
         if (!createdImg?.url) {
           throw new Error(t("errImageFailed"));
         }
+        const imgSources = Array.isArray(imgResult?.sources) ? imgResult.sources : [];
         persistTurn(imgResult.reply || "", {
           stopped: false,
           streamedVisibly: false,
-          images: [createdImg]
+          images: [createdImg],
+          sources: imgSources
         });
+        if (chatStatus) {
+          if (imgResult?.searchFallback) chatStatus.textContent = t("statusImageSearchFallback");
+          else if (imgResult?.webSearchUsed) chatStatus.textContent = t("statusImageSearchDone");
+        }
         return;
       }
       const payloadMessages = buildChatPayloadMessages(

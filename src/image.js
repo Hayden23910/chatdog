@@ -11,6 +11,59 @@ export const MAX_IMAGE_PROMPT_CHARS = 1200;
 const MAX_STORED_IMAGES_PER_USER = 60;
 export const PROMPT_OPT_MODELS = ["gemini-3.5-flash-lite", "gemini-helium", "gemini-3.8-flash"];
 const PROMPT_OPT_TIMEOUT_MS = 6500;
+const SEARCH_OPT_TIMEOUT_MS = 9500;
+
+export function detectImageWebSearchIntent(rawPrompt) {
+  const text = sanitizePromptText(rawPrompt);
+  if (!text) return false;
+  return (
+    /(?:上網|網上|在網上|網站|網站上|網路|網絡|上网|网上|在网站|网络).{0,10}(?:搜|查|搵|找)/i.test(text) ||
+    /(?:搜尋|搜索|搜一?下|查一?下|google|グーグル).{0,14}(?:真實|真实|外觀|外观|圖片|图片|相片|照片|樣|样|造型|資料|资料|特徵|特征|實物|实物)/i.test(
+      text
+    ) ||
+    /(?:真實|真实|實物|实物).{0,6}(?:圖片|图片|相片|照片|外觀|外观|樣|样|造型|參考|参考)/i.test(text) ||
+    /(?:先|首先).{0,6}(?:搜|查|搵|找)/i.test(text) ||
+    /\b(?:search|look\s*up|google|find)\b.{0,28}\b(?:web|online|internet|real(?:-world)?|photo|image|picture|reference|appearance)\b/i.test(
+      text
+    ) ||
+    /\b(?:from|based\s+on|reference)\s+(?:a\s+)?(?:real(?:-world)?|actual|online)\s+(?:photo|image|picture|appearance|landmark|design|reference)\b/i.test(
+      text
+    ) ||
+    /\bweb\s*search\b/i.test(text) ||
+    /(?:ネット|ウェブ|オンライン|グーグル|google).{0,8}(?:検索|調べ|探)/i.test(text) ||
+    /(?:実物|本物|実際).{0,6}(?:写真|画像|見た目|姿|参考)/i.test(text) ||
+    /検索して.{0,12}(?:描|書|作|生成)/i.test(text)
+  );
+}
+
+function extractGroundingSourcesFromCandidate(candidate) {
+  const chunks = candidate?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks) || chunks.length === 0) return [];
+  const seen = new Set();
+  const out = [];
+  for (const chunk of chunks) {
+    if (seen.size >= 6) break;
+    const web = chunk?.web;
+    const rawUrl = typeof web?.uri === "string" ? web.uri.trim().slice(0, 512) : "";
+    if (!/^https?:\/\//i.test(rawUrl)) continue;
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+    const cleanUrl = parsed.toString();
+    if (seen.has(cleanUrl)) continue;
+    seen.add(cleanUrl);
+    const title = String(web?.title || parsed.hostname || "Web Reference")
+      .replace(/[\r\n\t\x00-\x1f\x7f]/g, " ")
+      .trim()
+      .slice(0, 120);
+    out.push({ title: title || parsed.hostname, url: cleanUrl });
+  }
+  return out;
+}
 
 let imageSchemaEnsured = false;
 
@@ -81,17 +134,84 @@ function hasValidGeminiKey(env) {
   );
 }
 
-async function optimizeImagePromptWithGemini(userPrompt, env, replyLang, fetchImpl = fetch) {
+async function researchImageSubjectWithWebSearch(userPrompt, apiKey, fetchImpl = fetch) {
+  const researchSysPrompt =
+    "You are a visual research assistant for an illustrator. Use Google Search to verify the real-world visual appearance of the subject(s) mentioned in the user's request (colors, distinctive silhouette, iconic features, landmarks, architecture, markings, outfits, materials, proportions, and typical setting). " +
+    "Return concise factual visual reference notes in English under 700 characters. Do NOT include URLs, markdown links, disclaimers, or chatty intro.";
+
+  const payload = JSON.stringify({
+    systemInstruction: { parts: [{ text: researchSysPrompt }] },
+    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+    tools: [{ google_search: {} }],
+    generationConfig: {
+      temperature: 0.2,
+      maxOutputTokens: 420,
+      thinkingConfig: { thinkingLevel: "low", includeThoughts: false }
+    }
+  });
+
+  for (const model of PROMPT_OPT_MODELS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), SEARCH_OPT_TIMEOUT_MS);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const res = await fetchImpl(url, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        body: payload
+      });
+      if (!res?.ok) continue;
+      const data = await res.json().catch(() => null);
+      const candidate = data?.candidates?.[0];
+      const parts = (candidate?.content?.parts || []).filter(p => p && typeof p.text === "string" && !p.thought);
+      const visualNotes = sanitizePromptText(parts.map(p => p.text).join(" ")).slice(0, 900);
+      if (!visualNotes) continue;
+      const searchSources = extractGroundingSourcesFromCandidate(candidate);
+      return { visualNotes, searchSources, searchModel: model };
+    } catch {
+      // Fall back to next free-tier model with search support
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+async function optimizeImagePromptWithGemini(userPrompt, env, replyLang, fetchImpl = fetch, { useWebSearch = false } = {}) {
   const fallback = {
     revisedPrompt: userPrompt.slice(0, 750),
     caption: buildDefaultCaption(replyLang),
-    optimizedByGemini: false
+    optimizedByGemini: false,
+    webSearchUsed: false,
+    searchFallback: false,
+    searchSources: []
   };
   if (!hasValidGeminiKey(env)) {
+    if (useWebSearch) fallback.searchFallback = true;
     return fallback;
   }
 
   const apiKey = env.GEMINI_API_KEY.trim();
+  let visualNotes = "";
+  let searchSources = [];
+  let webSearchUsed = false;
+  let searchFallback = false;
+
+  if (useWebSearch) {
+    const researched = await researchImageSubjectWithWebSearch(userPrompt, apiKey, fetchImpl);
+    if (researched?.visualNotes) {
+      visualNotes = researched.visualNotes;
+      searchSources = researched.searchSources || [];
+      webSearchUsed = true;
+    } else {
+      searchFallback = true;
+    }
+  }
+
   const langLabel =
     replyLang === "en"
       ? "English"
@@ -105,12 +225,19 @@ async function optimizeImagePromptWithGemini(userPrompt, env, replyLang, fetchIm
     "You are an expert visual prompt engineer for FLUX text-to-image models. " +
     "Convert the user's request into strict JSON with two string fields: " +
     '"prompt" (a vivid, cohesive English image-generation prompt under 500 characters specifying subject, composition, style, lighting, and atmosphere; never include camera/brand spam or markdown) and ' +
-    `"caption" (one concise, friendly 1-sentence message in ${langLabel} telling the user the image is ready, without inventing details not in the prompt). ` +
-    "Preserve specific proper nouns, colors, art styles, or aspect ideas the user asked for.";
+    `"caption" (one concise, friendly 1-sentence message in ${langLabel} telling the user the image is ready${webSearchUsed ? ", briefly mentioning that real-world reference details were looked up online" : ""}, without inventing details not in the prompt). ` +
+    "Preserve specific proper nouns, colors, art styles (e.g. cartoon, chibi, anime, watercolor), or aspect ideas the user asked for." +
+    (webSearchUsed
+      ? " Use the verified web visual reference details accurately while transforming the subject into the exact art style requested by the user."
+      : "");
+
+  const optimizerInput = webSearchUsed
+    ? `[VERIFIED WEB VISUAL REFERENCE]\n${visualNotes}\n\n[USER REQUEST]\n${userPrompt}`
+    : userPrompt;
 
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: sysPrompt }] },
-    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+    contents: [{ role: "user", parts: [{ text: optimizerInput }] }],
     generationConfig: {
       temperature: 0.4,
       maxOutputTokens: 320,
@@ -148,7 +275,10 @@ async function optimizeImagePromptWithGemini(userPrompt, env, replyLang, fetchIm
         return {
           revisedPrompt: cleanRevised,
           caption: cleanCaption || fallback.caption,
-          optimizedByGemini: true
+          optimizedByGemini: true,
+          webSearchUsed,
+          searchFallback,
+          searchSources
         };
       }
     } catch {
@@ -157,7 +287,14 @@ async function optimizeImagePromptWithGemini(userPrompt, env, replyLang, fetchIm
       clearTimeout(timer);
     }
   }
-  return fallback;
+  return {
+    revisedPrompt: webSearchUsed ? `${userPrompt.slice(0, 260)} — ${visualNotes.slice(0, 480)}` : fallback.revisedPrompt,
+    caption: fallback.caption,
+    optimizedByGemini: false,
+    webSearchUsed,
+    searchFallback,
+    searchSources
+  };
 }
 
 function buildLocalPreviewMockSvgBase64(promptText, revisedPrompt) {
@@ -418,10 +555,15 @@ export async function handleImageRequest(request, env, fetchImpl = fetch, ctx = 
     }
 
     const replyLang = normalizeReplyLang(body?.replyLang);
+    const explicitWebSearch = body?.webSearch === true;
+    const autoSearchDetected = detectImageWebSearchIntent(prompt);
+    const shouldUseWebSearch = explicitWebSearch || autoSearchDetected;
     await ensureImageSchema(db);
     reservation = await reserveDailyImageQuota(db, user, startedAt);
 
-    const opt = await optimizeImagePromptWithGemini(prompt, env, replyLang, fetchImpl);
+    const opt = await optimizeImagePromptWithGemini(prompt, env, replyLang, fetchImpl, {
+      useWebSearch: shouldUseWebSearch
+    });
     const finalPrompt = opt.revisedPrompt || prompt.slice(0, 750);
 
     let generated = null;
@@ -467,6 +609,8 @@ export async function handleImageRequest(request, env, fetchImpl = fetch, ctx = 
         event: "image_generated",
         model: hasWorkersAi ? IMAGE_MODEL_ID : "local-mock",
         optimizedByGemini: opt.optimizedByGemini,
+        webSearchUsed: opt.webSearchUsed,
+        searchFallback: opt.searchFallback,
         bytes: generated.bytes,
         latencyMs: Date.now() - startedAt,
         colo: request.cf?.colo || null
@@ -477,6 +621,10 @@ export async function handleImageRequest(request, env, fetchImpl = fetch, ctx = 
       ok: true,
       reply: opt.caption,
       model: hasWorkersAi ? IMAGE_MODEL_ID : "local-mock",
+      webSearchUsed: opt.webSearchUsed,
+      autoSearchTriggered: Boolean(!explicitWebSearch && autoSearchDetected && opt.webSearchUsed),
+      searchFallback: opt.searchFallback,
+      ...(opt.searchSources.length > 0 ? { sources: opt.searchSources } : {}),
       image: {
         id: imageId,
         url: `/api/images/${imageId}`,
