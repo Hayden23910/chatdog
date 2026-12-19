@@ -2487,7 +2487,8 @@ function createChatdogAdminConsole(opts) {
   };
 }
   // Clean background for full-screen playback or capture, before account startup.
-  if (new URLSearchParams(location.search).get("background") === "meadow") {
+  const landscapeName = new URLSearchParams(location.search).get("background");
+  if (landscapeName === "meadow" || landscapeName === "aurora") {
     // Optional frame index for deterministic 3840x2160, 60 Hz capture.
     const index = new URLSearchParams(location.search).get("frame");
     const capture = index !== null && /^\d{1,4}$/.test(index) && Number(index) < 1920;
@@ -2570,7 +2571,7 @@ function createChatdogAdminConsole(opts) {
       const dt = last == null ? 0 : (now-last)/1000;
       last = now;
       time = (time + dt) % 32;
-      landscape.render(time,1,0,0,0,0,0,dt,0,0.5,Boolean(presenter));
+      landscape.render(time,landscapeName === "aurora" ? 0 : 1,0,0,0,0,0,dt,0,0.5,Boolean(presenter));
       presenter?.();
       if (!capture && !motion.matches && !document.hidden) frame = requestAnimationFrame(paint);
     }
@@ -11221,12 +11222,63 @@ vec4 evalAuroraRibbon(vec2 p, float baseY, float slope, float amp, float freq, f
   return vec4(tint * density, clamp(sheet * 0.58 + silkEdge * 0.26, 0.0, 0.90));
 }
 
+// Meteor paths use viewport coordinates for framing and pixel-isotropic distances.
+vec3 meteorTrail(vec2 uv, float clock, float seed) {
+  float slot = floor(clock);
+  float age = fract(clock)*3.1;
+  if (age > 1.0) return vec3(0.);
+  vec2 r = hash22(vec2(mod(slot,8.),seed));
+  float dir = r.x < .5 ? 1. : -1.;
+  vec2 start = vec2(.5-dir*(.23+.2*r.y),.95-.12*r.x);
+  vec2 travel = vec2(dir*(.32+.21*r.x),-.22-.14*r.y);
+  vec2 metric = uRes/min(uRes.x,uRes.y);
+  vec2 head = (start+travel*age-uv)*metric;
+  vec2 axis = normalize(travel*metric);
+  float along = clamp(dot(head,axis),0.,min(.34,age*length(travel*metric)));
+  float tail = exp(-along*12.);
+  vec2 offset = head-axis*along;
+  float d = length(offset);
+  if (d > .042) return vec3(0.);
+  float width = max(.00065,.85/min(uRes.x,uRes.y));
+  float life = smoothstep(0.,.09,age)*(1.-smoothstep(.54,1.,age));
+  vec3 ice = mix(vec3(.23,.58,1.),vec3(1.,.81,.56),step(.71,r.y));
+  return life*(ice*tail*(2.8*exp(-d/width)+.31*exp(-d*235.))+
+    vec3(1.,.96,.84)*(3.8*exp(-length(head)*480.)+.32*exp(-length(head)*88.)));
+}
+
+float alpineRidge(float x,float seed) {
+  float ridges = 1.-abs(2.*fbm3(vec2(x*5.1,seed))-1.);
+  float peaks = .55+.45*cos(x*10.+seed);
+  return (.037+.104*peaks+.067*ridges+.014*vnoise(vec2(x*95.,seed)))
+    *(.34+.66*smoothstep(.015,.66,abs(x)));
+}
+
 vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
-  vec2 ptr = uPointer * vec2(1.0, -1.0);
-  float spd = 1.0 + energy * 0.55;
+  float cycle = uAuroraDrift.x;
+  float a = cycle*6.28318530718;
+  float horizon = .32+.003*sin(2.*a);
+  float lake = horizon-uv01.y;
+  vec2 sky = uv01;
+  float ripple = 0.;
+  if (lake > 0.) {
+    float warp = 1./(.062+lake);
+    vec2 q = vec2((uv01.x-.5)*warp*3.,warp*9.);
+    ripple = vnoise(q+vec2(sin(a),cos(a)*2.))-.5;
+    ripple += .36*sin(q.y*3.+5.*a+q.x*1.7);
+    sky.y = horizon+lake*(1.42+0.15*cos(a)) + ripple*(.012+.15*lake);
+    sky.x += .012*ripple;
+  }
+  vec2 ptr = uPointer * vec2(1.0,-1.0);
+  p = (sky-vec2(.5,.50))*vec2(uRes.x/uRes.y,1.);
+  p.x += .016*sin(a);
+  t = 5.*sin(a)+2.*cos(2.*a);
+  float spd = 1.0;
+  float skyHeight = sky.y-horizon;
+  vec3 meteor = meteorTrail(sky,cycle*8.+.035,4.1)
+              + meteorTrail(sky,cycle*8.+.64,17.7)*.48;
 
   // Serene deep polar-night sky gradient (rich midnight navy, never harsh pure black!)
-  float skyGrad = clamp(uv01.y, 0.0, 1.0);
+  float skyGrad = clamp(sky.y, 0.0, 1.0);
   vec3 zenith = vec3(0.011, 0.020, 0.056);
   vec3 midSky = vec3(0.017, 0.036, 0.088);
   vec3 horiz = vec3(0.024, 0.068, 0.126);
@@ -11243,7 +11295,7 @@ vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   // Crisp polar starfield across the upper sky (occluded softly where curtains thicken)
   vec3 stars = polarStarField(p * 0.92 - ptr * 0.035, t, energy, uQuality > 0.2 ? 2.0 : 1.0);
   float starSky = smoothstep(-0.32, 0.42, p.y);
-  col += stars * (0.36 + 0.64 * starSky) * (0.62 + 0.38 * sideFraming);
+  col += stars * 1.65 * (0.36 + 0.64 * starSky) * (0.62 + 0.38 * sideFraming);
 
   // 4 layered Volumetric Aurora Silk curtains framing top & flanks gracefully
   vec3 auroraAcc = vec3(0.0);
@@ -11270,7 +11322,7 @@ vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   // Layer 3: Flanking lower teal-seafoam silk ribbon drifting softly around left/right edges
   vec2 p3 = p - ptr * 0.095;
   vec4 r3 = evalAuroraRibbon(
-    p3, -0.17, -0.16, 0.13, 2.05, uAuroraPhase.z, 0.25, t * spd, uQuality * 0.5,
+    p3, -0.026, -0.16, 0.13, 2.05, uAuroraPhase.z, 0.25, t * spd, uQuality * 0.5,
     vec3(0.06, 0.78, 0.82), vec3(0.22, 0.44, 0.96)
   );
   auroraAcc += r3.rgb * (0.62 + 0.18 * energy) * smoothstep(0.08, 0.74, abs(p.x) + 0.18);
@@ -11297,26 +11349,48 @@ vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   col = mix(col, col * 0.62, auroraAlpha * sanctuaryMask * 0.45);
   col += auroraAcc * sanctuaryMask * (0.86 + energy * 0.18);
 
-  // Gentle distant polar horizon atmospheric glow along the bottom edge
-  float horizBand = exp(-abs(uv01.y - 0.04) * 5.2);
-  col += vec3(0.035, 0.16, 0.24) * horizBand * (0.48 + 0.18 * sin(t * 0.35 + uAuroraDrift.x));
-
-  // Subtle floating prism bokeh shimmer in upper flanks
-  float dustShift = sin(p.x * 3.1 + p.y * 2.4 + uAuroraDrift.y) * 0.5 + 0.5;
-  col += mix(vec3(0.06, 0.44, 0.66), vec3(0.28, 0.22, 0.64), dustShift) * smoothstep(0.55, 1.15, length(p)) * 0.08;
-
-  if (light > 0.001) {
-    float luma = clamp(dot(auroraAcc * sanctuaryMask, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
-    vec3 skyPearl = mix(vec3(0.952, 0.976, 0.996), vec3(0.885, 0.942, 0.988), smoothstep(0.0, 0.9, uv01.y));
-    vec3 silkInk = mix(vec3(0.18, 0.54, 0.80), vec3(0.38, 0.34, 0.78), smoothstep(-0.15, 0.45, p.y));
-    silkInk = mix(silkInk, vec3(0.10, 0.64, 0.62), smoothstep(0.45, 0.95, abs(p.x)) * 0.55);
-    vec3 lCol = mix(skyPearl, silkInk, clamp(luma * 0.50, 0.0, 0.36));
-    col = mix(col, clamp(lCol, 0.0, 1.0), light);
+  // A pearl crescent and its halo share the reflected view.
+  vec2 moon = (sky-vec2(.758,.777))*vec2(uRes.x/uRes.y,1.);
+  float md = length(moon);
+  float disc = (1.-smoothstep(.034,.0355,md))*smoothstep(.030,.0315,length(moon-vec2(.012,.009)));
+  col += vec3(.68,.9,1.)*(disc*1.65+.23*exp(-md*12.)+.23*exp(-abs(md-.034)*115.));
+  col += meteor;
+  col += vec3(.09,.27,.36)*exp(-abs(skyHeight)*10.);
+  float x = p.x+ptr.x*.028;
+  float hidden = 0.;
+  if (skyHeight < .26) {
+    for(int i=0;i<3;i++) {
+      float f=float(i);
+      float z=x*(1.+f*.26)+f*.53+.009*f*sin(a);
+      float ridge=alpineRidge(z,3.7+f*5.)*(1.-f*.31);
+      float below=ridge-skyHeight;
+      float mask=smoothstep(-.001,.001,below);
+      float rock=fbm3(vec2(z*51.+skyHeight*17.,skyHeight*8.+f));
+      float snow=smoothstep(.44,.70,rock+.18-below*6.)*smoothstep(.018,.085,ridge);
+      vec3 mountain=mix(vec3(.083,.132,.232),vec3(.009,.024,.058),f*.5);
+      mountain+=vec3(.21,.34,.43)*snow*(1.-.42*f);
+      mountain+=vec3(.05,.094,.119)*exp(-max(0.,skyHeight)*38.);
+      col=mix(col,mountain,mask);
+      hidden=max(hidden,mask);
+    }
   }
-  return col;
+  if (light>.001) {
+    vec3 daylight=vec3(.86,.931,.996)-auroraAcc*vec3(.37,.18,.06);
+    daylight=mix(daylight,vec3(.47,.61,.72)+col*.59,hidden);
+    daylight-=vec3(.48,.30,.13)*min(1.,meteor.g+disc)*(1.-hidden);
+    col=mix(col,daylight,light);
+  }
+  if (lake>0.) {
+    float fresnel=exp(-lake*3.6);
+    vec3 deep=mix(vec3(.009,.032,.073),vec3(.53,.74,.82),light);
+    col=mix(deep,col,.23+.61*fresnel);
+    col+=vec3(.12,.38,.42)*smoothstep(.38,.74,ripple)*(.24+fresnel);
+  }
+  col+=vec3(.07,.14,.17)*exp(-abs(lake)*80.);
+  return mix(col,mix(vec3(.023,.049,.092),vec3(.95,.98,1.),light),
+             uReading*.54*exp(-dot(p,p)*6.));
 }
 
-// =========================================================================
 // WORLD 1 (TASK): ASTRAL VIOLET MEADOW — INSTANCED GRASS AND WILDFLOWERS
 // Low-angle FPV camera + subtle breathing sway, 3D modeled grass/weeds/wildflowers
 // with physical wind waves & cold moonlight rim light, rolling misty hills,
@@ -12020,7 +12094,7 @@ void main() {
     col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.48), uLight);
   }
 
-  float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7) * (1.0-uMode)) - 0.5) / 255.0;
+  float dither = (hash21(gl_FragCoord.xy + fract(mod(uTime,32.0) * 14.0) * (1.0-uMode)) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
 }
 `;
@@ -12604,15 +12678,12 @@ void main() {
         gl.uniform1f(uScene.uReading, readingVal);
 
         // Precompute Aurora Silk ribbon phases & Polar Crystal Meridian scan kinematics ONCE per frame on CPU
-        const flowSpeed = 1 + energyVal * 0.55;
-        gl.uniform4f(
-          uScene.uAuroraPhase,
-          t * 0.14 * flowSpeed + 0.6,
-          t * 0.21 * flowSpeed + 2.1,
-          -t * 0.17 * flowSpeed + 4.0,
-          t * 0.24 * flowSpeed + 1.2
-        );
-        gl.uniform2f(uScene.uAuroraDrift, t * 0.28, t * 0.19);
+        const cycle = (t % 32) / 32;
+        const angle = cycle * Math.PI * 2;
+        gl.uniform4f(uScene.uAuroraPhase,
+          .6 + 1.2*Math.sin(angle), 2.1 + Math.sin(angle+1.4),
+          4 + .9*Math.cos(2*angle), 1.2 + Math.sin(2*angle+.4));
+        gl.uniform2f(uScene.uAuroraDrift, cycle, Math.cos(angle));
         // Steady low-angle first-person forward glide through the 3D meadow
         const phase = (t % 32) * (Math.PI / 16);
         const terrainGlide = (t % 32) * 0.75;
@@ -13017,72 +13088,11 @@ void main() {
       const parX = px * 22;
       const parY = py * 14;
 
-      // When WebGL2 Aurora Silk is active, render ONLY serene floating polar stardust & rare comets
-      // so the silky northern lights stay completely clean and luminous!
+      // Meteors and their reflections now share one clock in the shader.
       if (glEngine.active) {
-        ctx.globalAlpha = alpha * 0.65;
-        const dustCyan = isLight
-          ? getGlowSprite("ad-cyan-l", "rgba(14,165,233,0.45)", "rgba(56,189,248,0.14)", "rgba(56,189,248,0)")
-          : getGlowSprite("ad-cyan-d", "rgba(186,230,253,0.68)", "rgba(56,189,248,0.20)", "rgba(56,189,248,0)");
-        const dustMint = isLight
-          ? getGlowSprite("ad-mint-l", "rgba(13,148,136,0.40)", "rgba(45,212,191,0.12)", "rgba(45,212,191,0)")
-          : getGlowSprite("ad-mint-d", "rgba(167,243,208,0.62)", "rgba(45,212,191,0.18)", "rgba(45,212,191,0)");
-        for (let i = 0; i < 24; i += 1) {
-          const s = stars[i];
-          const sx = ((s.x * width + parX * s.z * 0.65 + elapsed * 3.5 * s.z) % width + width) % width;
-          const sy = ((s.y * height + parY * s.z * 0.45 - elapsed * 2.2 * s.z) % height + height) % height;
-          // Keep the center greeting & text area serene
-          const dxN = (sx / Math.max(1, width) - 0.5) * 2.2;
-          const dyN = (sy / Math.max(1, height) - focusY) * 2.4;
-          if (dxN * dxN + dyN * dyN < 0.45) continue;
-          const tw = 0.45 + 0.55 * Math.sin(elapsed * s.twinkleSpeed * 0.75 + s.phase);
-          const rad = (2.8 + s.size * 2.2) * (0.75 + 0.25 * tw);
-          ctx.globalAlpha = alpha * tw * (isLight ? 0.35 : 0.52);
-          ctx.drawImage(i % 2 === 0 ? dustCyan : dustMint, sx - rad, sy - rad, rad * 2, rad * 2);
-        }
-        ctx.globalAlpha = alpha * 0.72;
-        if (dt > 0 && !comet && elapsed >= nextCometAt) {
-          const fromLeft = rand() > 0.45;
-          comet = {
-            x: fromLeft ? width * (0.04 + rand() * 0.28) : width * (0.68 + rand() * 0.28),
-            y: height * (0.05 + rand() * 0.22),
-            vx: (fromLeft ? 1 : -1) * (240 + rand() * 180),
-            vy: 64 + rand() * 72,
-            life: 0,
-            maxLife: 1.05 + rand() * 0.55
-          };
-        }
-        if (comet) {
-          if (dt > 0) {
-            comet.x += comet.vx * dt;
-            comet.y += comet.vy * dt;
-            comet.life += dt;
-          }
-          const p = comet.life / comet.maxLife;
-          if (p >= 1) {
-            comet = null;
-            nextCometAt = elapsed + 5.2 + rand() * 4.8;
-          } else {
-            const fade = Math.sin(p * Math.PI);
-            const tailX = comet.x - comet.vx * 0.26;
-            const tailY = comet.y - comet.vy * 0.26;
-            const cg = ctx.createLinearGradient(comet.x, comet.y, tailX, tailY);
-            cg.addColorStop(0, isLight ? `rgba(14,165,233,${0.55 * fade})` : `rgba(224,242,254,${0.82 * fade})`);
-            cg.addColorStop(0.45, isLight ? `rgba(45,212,191,${0.25 * fade})` : `rgba(56,189,248,${0.40 * fade})`);
-            cg.addColorStop(1, "rgba(99,102,241,0)");
-            ctx.strokeStyle = cg;
-            ctx.lineWidth = 1.6;
-            ctx.lineCap = "round";
-            ctx.beginPath();
-            ctx.moveTo(comet.x, comet.y);
-            ctx.lineTo(tailX, tailY);
-            ctx.stroke();
-          }
-        }
         ctx.restore();
         return;
       }
-
       // 2D Canvas Fallback: layered polar aurora ribbons + delicate starfield
       ctx.globalAlpha = alpha;
       for (let rIdx = 0; rIdx < 3; rIdx += 1) {
