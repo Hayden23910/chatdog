@@ -2370,7 +2370,8 @@ test("Authenticated workspace bootstrap eliminates landing-page flash on /admin 
   assert.ok(PUBLIC_APP_JS.includes("account-scifi-gl-canvas"));
   assert.ok(PUBLIC_APP_JS.includes("renderChatWorld"));
   assert.ok(PUBLIC_APP_JS.includes("renderTaskWorld"));
-  assert.ok(PUBLIC_APP_JS.includes("mapCitadel"));
+  assert.ok(PUBLIC_APP_JS.includes("evalAuroraRibbon"));
+  assert.ok(PUBLIC_APP_JS.includes("polarRidgeHeight"));
   assert.ok(PUBLIC_APP_JS.includes("BLOOM_H_FRAG"));
   assert.ok(PUBLIC_APP_JS.includes("COMPOSITE_FRAG"));
   assert.ok(PUBLIC_APP_JS.includes("uReading"));
@@ -4503,18 +4504,17 @@ test("v2.9.2 Cloudflare Turnstile anti-bot verification: fail-closed siteverify,
 });
 
 test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D overlay, compositor de-blur, thread virtualization & FPS HUD", () => {
-  // 1) WebGL2 shaders precompute per-frame camera & reactor rotations on CPU, conserve h^2, use inversesqrt & FP16 bloom
+  // 1) WebGL2 shaders precompute per-frame aurora drift & scan pulse on CPU, use inversesqrt & direct fast-path
   for (const marker of [
-    "uRotR1A",
-    "uChatCamPos",
-    "PYLON_CS",
-    "float gravK = -1.5 * rs * h2;",
-    "if (h2 > 33.0625)",
-    "shadeAnalyticalReflection",
+    "uAuroraPhase",
+    "uAuroraDrift",
+    "uScanPos",
+    "uTerrainOffset",
+    "evalAuroraRibbon",
+    "polarRidgeHeight",
     "if (uDirect > 0.5)",
     "syncCanvasBackingForTier",
     "inversesqrt(",
-    "float coreBound = length(rp) - 1.66;",
     "desynchronized: true",
     "__chatdogPerf",
     "account-fps-pill",
@@ -4523,6 +4523,7 @@ test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D
   ]) {
     assert.ok(PUBLIC_APP_JS.includes(marker), `Expected FPS engine optimization marker: ${marker}`);
   }
+  assert.equal(/Gargantua|mapCitadel|gravK/.test(PUBLIC_APP_JS), false, "Legacy black hole / citadel shaders must be replaced");
   assert.equal(PUBLIC_APP_JS.includes("ts - lastTs < 32"), false, "Balanced mode must not artificially cap FPS to 30");
 
   // 2) Message bubbles & composer have zero GPU-stalling backdrop-filter and enable off-screen virtualization

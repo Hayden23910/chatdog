@@ -329,9 +329,9 @@
     .account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}
     .account-stream-cursor{opacity:.6}
   }
-  /* Ultimate Sci-Fi Dual-Mode Dynamic Backgrounds (Chat: Neural Cosmos / Task: Cyber Command) */
-  .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d1738 0%,#060a18 44%,#02040a 100%)!important;transition:background .7s ease}
-  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#06303c 0%,#04141e 44%,#02070b 100%)!important}
+  /* Polar Aurora Dual-Mode Dynamic Backgrounds (Chat: Volumetric Aurora Silk / Task: Polar Crystal Meridian) */
+  .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;transition:background .7s ease}
+  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#093148 0%,#05162a 46%,#030815 100%)!important}
   .account-main>:not(.account-scifi-bg){z-index:2}
   .account-scifi-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;user-select:none;contain:strict}
   .scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}
@@ -339,10 +339,10 @@
   .account-workspace[data-mode="task"] .scifi-task-layer{opacity:1;transform:scale(1)}
   .scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
   .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid,.account-scifi-bg.has-webgl .scifi-scan-beam{display:none}
-  .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.62;will-change:transform}
-  .scifi-nebula--a{width:min(68vw,740px);height:min(58vh,520px);top:-14%;left:-8%;background:radial-gradient(circle at 42% 45%,rgba(79,70,229,.52) 0%,rgba(56,189,248,.26) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}
-  .scifi-nebula--b{width:min(64vw,700px);height:min(58vh,540px);top:8%;right:-12%;background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.46) 0%,rgba(236,72,153,.2) 45%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}
-  .scifi-nebula--c{width:min(74vw,820px);height:min(44vh,380px);bottom:-18%;left:14%;background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.38) 0%,rgba(129,140,248,.22) 45%,rgba(217,241,108,.09) 65%,transparent 76%);animation:chatdog-nebula-c 19s ease-in-out infinite alternate}
+  .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.58;will-change:transform}
+  .scifi-nebula--a{width:min(76vw,840px);height:min(48vh,420px);top:-12%;left:-10%;background:radial-gradient(ellipse at 42% 48%,rgba(14,165,233,.46) 0%,rgba(45,212,191,.24) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}
+  .scifi-nebula--b{width:min(72vw,780px);height:min(46vh,420px);top:4%;right:-12%;background:radial-gradient(ellipse at 55% 48%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 48%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}
+  .scifi-nebula--c{width:min(78vw,860px);height:min(38vh,340px);bottom:-16%;left:12%;background:radial-gradient(ellipse at 50% 55%,rgba(45,212,191,.34) 0%,rgba(14,165,233,.20) 48%,transparent 76%);animation:chatdog-nebula-c 19s ease-in-out infinite alternate}
   @keyframes chatdog-nebula-a{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(6%,7%,0) scale(1.12)}}
   @keyframes chatdog-nebula-b{0%{transform:translate3d(0,0,0) scale(1.04)}100%{transform:translate3d(-7%,5%,0) scale(.94)}}
   @keyframes chatdog-nebula-c{0%{transform:translate3d(-3%,0,0) scale(1)}100%{transform:translate3d(5%,-5%,0) scale(1.08)}}
@@ -351,13 +351,13 @@
   .scifi-orbital--inner{width:min(54vw,540px);height:min(54vw,540px);margin-left:calc(min(54vw,540px)/-2);margin-top:calc(min(54vw,540px)/-2);border-style:dashed;border-color:rgba(168,85,247,.16);border-bottom-color:rgba(56,189,248,.32);animation:chatdog-orbit-spin 34s linear infinite reverse}
   @keyframes chatdog-orbit-spin{from{transform:rotate(0deg) scaleY(.58)}to{transform:rotate(360deg) scaleY(.58)}}
   .scifi-horizon-glow{position:absolute;left:-10%;right:-10%;bottom:-14%;height:38%;filter:blur(54px);opacity:.78}
-  .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 38%,transparent 72%)}
-  .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(16,185,129,.44) 0%,rgba(6,182,212,.26) 40%,transparent 72%)}
-  .scifi-task-aurora{position:absolute;inset:-8% -6% auto -6%;height:62%;background:radial-gradient(ellipse at 24% 18%,rgba(6,182,212,.28) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(16,185,129,.26) 0%,transparent 50%),radial-gradient(ellipse at 50% 48%,rgba(52,211,153,.12) 0%,transparent 55%);filter:blur(56px);animation:chatdog-task-breathe 14s ease-in-out infinite alternate}
+  .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(56,189,248,.30) 0%,rgba(45,212,191,.18) 42%,transparent 72%)}
+  .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(45,212,191,.34) 0%,rgba(14,165,233,.24) 44%,transparent 72%)}
+  .scifi-task-aurora{position:absolute;inset:-8% -6% auto -6%;height:58%;background:radial-gradient(ellipse at 26% 24%,rgba(56,189,248,.26) 0%,transparent 52%),radial-gradient(ellipse at 76% 26%,rgba(45,212,191,.22) 0%,transparent 50%),radial-gradient(ellipse at 50% 48%,rgba(99,102,241,.14) 0%,transparent 55%);filter:blur(56px);animation:chatdog-task-breathe 14s ease-in-out infinite alternate}
   @keyframes chatdog-task-breathe{0%{opacity:.72;transform:scale(1)}100%{opacity:1;transform:scale(1.06)}}
-  .scifi-holo-grid{position:absolute;left:-32%;right:-32%;bottom:-14%;height:64%;transform-origin:50% 100%;transform:perspective(560px) rotateX(68deg);background-image:linear-gradient(to right,rgba(34,211,238,.3) 1px,transparent 1px),linear-gradient(to bottom,rgba(16,185,129,.34) 1px,transparent 1px);background-size:60px 60px;mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.95) 0%,rgba(0,0,0,.62) 52%,transparent 94%);animation:chatdog-grid-scroll 5.2s linear infinite;opacity:.92}
+  .scifi-holo-grid{position:absolute;left:-32%;right:-32%;bottom:-14%;height:60%;transform-origin:50% 100%;transform:perspective(560px) rotateX(68deg);background-image:linear-gradient(to right,rgba(56,189,248,.26) 1px,transparent 1px),linear-gradient(to bottom,rgba(45,212,191,.28) 1px,transparent 1px);background-size:60px 60px;mask-image:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.58) 52%,transparent 94%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.58) 52%,transparent 94%);animation:chatdog-grid-scroll 5.8s linear infinite;opacity:.88}
   @keyframes chatdog-grid-scroll{from{background-position:0 0}to{background-position:0 60px}}
-  .scifi-scan-beam{position:absolute;left:0;right:0;top:-12%;height:140px;background:linear-gradient(to bottom,transparent 0%,rgba(34,211,238,.06) 55%,rgba(52,211,153,.24) 97%,rgba(167,243,208,.55) 100%);opacity:.55;animation:chatdog-scan-beam 9s cubic-bezier(.4,0,.2,1) infinite}
+  .scifi-scan-beam{position:absolute;left:0;right:0;top:-12%;height:140px;background:linear-gradient(to bottom,transparent 0%,rgba(56,189,248,.05) 55%,rgba(45,212,191,.22) 97%,rgba(186,230,253,.48) 100%);opacity:.48;animation:chatdog-scan-beam 9s cubic-bezier(.4,0,.2,1) infinite}
   @keyframes chatdog-scan-beam{0%{transform:translateY(-15vh);opacity:0}12%{opacity:.55}82%{opacity:.45}100%{transform:translateY(112vh);opacity:0}}
   .scifi-hud-brackets{position:absolute;inset:14px;pointer-events:none;opacity:.52}
   .scifi-hud-brackets i{position:absolute;width:22px;height:22px;border-color:rgba(52,211,153,.55);border-style:solid;border-width:0}
@@ -368,8 +368,8 @@
   .scifi-transition-sweep{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(115deg,transparent 30%,rgba(56,189,248,.16) 47%,rgba(192,132,252,.22) 50%,rgba(52,211,153,.16) 53%,transparent 70%);transform:translateX(-110%)}
   .scifi-transition-sweep.is-sweeping{animation:chatdog-phase-sweep .72s cubic-bezier(.22,1,.36,1) forwards}
   @keyframes chatdog-phase-sweep{0%{opacity:0;transform:translateX(-105%)}22%{opacity:1}100%{opacity:0;transform:translateX(105%)}}
-  .scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 62% 60% at 50% 44%,rgba(2,5,14,.46) 0%,rgba(2,5,14,.16) 58%,transparent 100%),linear-gradient(to top,rgba(2,5,14,.62) 0%,transparent 18%)}
-  .account-workspace[data-mode="task"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 60% at 50% 44%,rgba(2,10,14,.48) 0%,rgba(2,10,14,.18) 58%,transparent 100%),linear-gradient(to top,rgba(2,9,13,.66) 0%,transparent 18%)}
+  .scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 62% 58% at 50% 44%,rgba(4,10,24,.30) 0%,rgba(4,10,24,.10) 58%,transparent 100%),linear-gradient(to top,rgba(4,10,24,.48) 0%,transparent 18%)}
+  .account-workspace[data-mode="task"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 58% at 50% 44%,rgba(4,12,24,.30) 0%,rgba(4,12,24,.12) 58%,transparent 100%),linear-gradient(to top,rgba(4,12,22,.52) 0%,transparent 18%)}
   .account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}
   .account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}
   .account-composer-shell{background:rgba(8,12,22,.93);border-color:rgba(129,140,248,.24);box-shadow:0 18px 46px rgba(0,0,0,.58),0 0 28px rgba(79,70,229,.12),inset 0 1px 0 rgba(255,255,255,.07)}
@@ -731,8 +731,8 @@
   html[data-theme="dark"]{color-scheme:dark}
   html[data-theme="dark"] .account-workspace{background:#050609!important;color:#f1f5f9!important}
   html[data-theme="dark"] .account-sidebar{background:#0e1017!important;border-right-color:#202534!important;color:#e2e8f0!important}
-  html[data-theme="dark"] .account-main{background:radial-gradient(ellipse at 50% 108%,#111938 0%,#090d1b 42%,#04060d 100%)!important;color:#f1f5f9!important}
-  html[data-theme="dark"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#072c38 0%,#051420 44%,#030910 100%)!important}
+  html[data-theme="dark"] .account-main{background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;color:#f1f5f9!important}
+  html[data-theme="dark"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#093148 0%,#05162a 46%,#030815 100%)!important}
   html[data-theme="dark"] .account-topbar,html[data-theme="dark"] .account-home-title,html[data-theme="dark"] .account-app-name{color:#f8fafc!important}
   html[data-theme="dark"] .account-composer-shell{background:rgba(8,10,20,.82)!important;border-color:rgba(129,140,248,.22)!important}
   html[data-theme="dark"] .account-composer{background:rgba(16,19,32,.88)!important;border-color:rgba(148,163,184,.18)!important}
