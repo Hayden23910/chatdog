@@ -2895,9 +2895,10 @@ void main() {
       }
       if (dt > 0) {
         elapsed += dt;
-        const smooth = Math.min(1, dt * 5.2);
-        modeMix += (targetMix - modeMix) * smooth;
-        if (Math.abs(targetMix - modeMix) < 0.002) modeMix = targetMix;
+        // The scene shader already applies smoothstep. Bound dual-scene rendering
+        // and reverse from the current position if the user switches back.
+        const step = dt / 0.32;
+        modeMix += Math.max(-step, Math.min(step, targetMix - modeMix));
         energyBoost += (targetEnergy - energyBoost) * Math.min(1, dt * 3.5);
         readingFocus += (targetReading - readingFocus) * Math.min(1, dt * 4.2);
         if (Math.abs(targetReading - readingFocus) < 0.002) readingFocus = targetReading;
@@ -2987,6 +2988,7 @@ void main() {
       }
       lastTs = 0;
       transitionFx.active = false;
+      sweepEl?.classList.remove("is-sweeping");
       if (hudClearTimer) {
         clearTimeout(hudClearTimer);
         hudClearTimer = null;
@@ -3000,7 +3002,6 @@ void main() {
       if (reduceMq.matches) return;
       const isToTask = nextDir === "task";
       if (!width || !height) resize();
-      targetFocusY = measureFocusY();
       focusY = targetFocusY;
       const cx = (width || 800) * 0.5;
       const cy = (height || 640) * focusY;
@@ -3010,7 +3011,7 @@ void main() {
       transitionFx.active = true;
       transitionFx.dir = nextDir;
       transitionFx.t = 0;
-      transitionFx.duration = isToTask ? 1.08 : 0.94;
+      transitionFx.duration = isToTask ? 0.72 : 0.64;
       transitionFx.rays = Array.from({ length: rayCount }, (_, i) => {
         const ang = (i / rayCount) * Math.PI * 2 + (rand() - 0.5) * 0.07;
         return {
@@ -3038,7 +3039,8 @@ void main() {
         };
       });
 
-      // 2-3. Batch class removals -> SINGLE forced reflow -> class additions (was 4 layout flushes!)
+      // Only restart in-flight CSS animations on a rapid reversal.
+      const restarting = Boolean(hudClearTimer);
       if (hudClearTimer) {
         clearTimeout(hudClearTimer);
         hudClearTimer = null;
@@ -3053,7 +3055,7 @@ void main() {
       mainEl.classList.remove("is-entering-task", "is-entering-chat");
       if (effortTrigger) effortTrigger.classList.remove("is-lock-sheen");
 
-      void mainEl.offsetWidth;
+      if (restarting) void mainEl.offsetWidth;
 
       if (sweepEl) sweepEl.classList.add("is-sweeping");
       if (hudEl) hudEl.classList.add("is-playing");
@@ -3062,10 +3064,11 @@ void main() {
 
       hudClearTimer = setTimeout(() => {
         hudClearTimer = null;
+        sweepEl?.classList.remove("is-sweeping");
         hudEl?.classList.remove("is-playing");
         mainEl.classList.remove("is-entering-task", "is-entering-chat");
         effortTrigger?.classList.remove("is-lock-sheen");
-      }, 1220);
+      }, 850);
     }
 
     function sync({ sweep = false } = {}) {
@@ -3091,8 +3094,9 @@ void main() {
         drawFrame(0);
         return;
       }
-      drawFrame(0);
+      // Let the active frame loop own the switch. A zero-delta draw snaps modeMix.
       if (!rafId) {
+        drawFrame(0);
         lastTs = 0;
         rafId = requestAnimationFrame(loop);
       }
