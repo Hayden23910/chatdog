@@ -1,7 +1,7 @@
   // =========================================================================
-  // 11b. Ultimate Dual-Mode Sci-Fi Procedural Canvas Engine
-  //      Chat ("chat"): Neural Cosmos (parallax stars, neural constellation, photon pulses, comets)
-  //      Task ("task"): Cyber Command (tactical lidar reticle, circuit data streams, rising telemetry)
+  // 11b. Ultimate Dual-Mode Polar Aurora Canvas & WebGL2 Engine
+  //      Chat ("chat"): Volumetric Aurora Silk (layered borealis curtains, polar stardust, calm center)
+  //      Task ("task"): Polar Crystal Meridian (3D glacial contour horizon, meridian lattice, scan pulse)
   // =========================================================================
   const sciFiEngine = (() => {
     const mainEl = q(".account-main", workspace);
@@ -92,15 +92,15 @@
     const ctx = canvas?.getContext?.("2d", { alpha: true });
     if (!canvas || !ctx) return { sync() {} };
 
-    // RTX-Class 4-Pass Real-Time GPU WebGL2/WebGL1 Raytracing & Multi-Pass HDR Bloom Engine
+    // 4-Pass Real-Time GPU WebGL2/WebGL1 Polar Atmosphere & Multi-Pass HDR Bloom Engine
     // Pass 1 (Scene HDR):
-    //   - World 0 (Chat): General-Relativistic Schwarzschild Geodesic Black Hole (Gargantua)
-    //     with 3D volumetric Keplerian Doppler accretion disk & lensed deep-space cosmos
-    //   - World 1 (Task): True 3D SDF Raymarched Quantum Dyson Citadel + PBR Specular/AO +
-    //     Volumetric God-Rays + 1-Bounce Raytraced Wet-Obsidian Mirror Floor Reflections
-    // Pass 2 (Half-Res): HDR Emissive Extraction + Wide Anamorphic Horizontal Cinema Lens Flare
+    //   - World 0 (Chat): Volumetric Aurora Silk — 4 layered borealis curtains with vertical magnetic
+    //     striations, atmospheric scattering, deep polar starfield & serene center reading sanctuary
+    //   - World 1 (Task): Polar Crystal Meridian — shared polar sky & distant aurora ridge over a
+    //     3D perspective glacial topographic contour horizon, inlaid meridian lattice & scan pulse
+    // Pass 2 (Half-Res): HDR Emissive Extraction + Soft Anamorphic Horizontal Glow
     // Pass 3 (Half-Res): Vertical Volumetric Gaussian Bloom
-    // Pass 4 (Full-Res): Optical Chromatic Aberration + Bloom/Anamorphic Composite + ACES Filmic Grading
+    // Pass 4 (Full-Res): Subtle Optical Aberration + Bloom Composite + ACES Filmic Grading
     const glEngine = (() => {
       if (!glCanvas) return { active: false, resize() {}, render() {} };
       const VERT_SRC = `
@@ -131,30 +131,12 @@ uniform float uFocusY;
 uniform float uQuality;
 uniform float uDirect;
 uniform float uReading;
-// CPU-precomputed per-frame camera & reactor rotation basis (eliminates ~1,170 sin/cos per pixel!)
-uniform vec3 uChatCamPos;
-uniform vec3 uChatFwd;
-uniform vec3 uChatRight;
-uniform vec3 uChatUp;
-uniform vec2 uChatTilt;
-uniform vec3 uTaskRo;
-uniform vec3 uTaskFwd;
-uniform vec3 uTaskRight;
-uniform vec3 uTaskUp;
-uniform vec2 uTaskRoll;
-uniform float uCoreY;
-uniform vec2 uRotR1A;
-uniform vec2 uRotR1B;
-uniform vec2 uRotR2A;
-uniform vec2 uRotR2B;
-uniform vec2 uRotR3A;
-uniform vec2 uRotR3B;
-
-const vec2 PYLON_CS = vec2(0.990216, -0.139543);
-
-vec2 rotV(vec2 v, vec2 cs) {
-  return vec2(cs.x * v.x + cs.y * v.y, -cs.y * v.x + cs.x * v.y);
-}
+// CPU-precomputed per-frame aurora drift & meridian camera parameters
+uniform vec4 uAuroraPhase;
+uniform vec2 uAuroraDrift;
+uniform float uScanPos;
+uniform float uScanGlow;
+uniform vec2 uTerrainOffset;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -216,468 +198,304 @@ vec4 hexCoords(vec2 uv) {
   return vec4(d, 0.5 - d, id.x, id.y);
 }
 
-vec3 starField3D(vec3 dir, float t, float energy) {
-  vec2 sp = vec2(atan(dir.z, dir.x) * 0.9549297, asin(clamp(dir.y, -1.0, 1.0)) * 1.2732395);
-  vec3 outStars = vec3(0.0);
+vec3 polarStarField(vec2 uv, float t, float energy, float layers) {
+  vec3 stars = vec3(0.0);
   for (int layer = 0; layer < 2; layer++) {
-    float sc = layer == 0 ? 11.0 : 22.0;
-    vec2 uv = sp * sc + vec2(float(layer) * 19.7 + t * 0.008, float(layer) * 7.3);
-    vec2 gv = fract(uv) - 0.5;
-    vec2 id = floor(uv);
+    if (float(layer) >= layers) break;
+    float sc = layer == 0 ? 11.5 : 21.0;
+    vec2 g = uv * sc + vec2(float(layer) * 19.3 + t * (layer == 0 ? 0.006 : 0.003), float(layer) * 7.1);
+    vec2 gv = fract(g) - 0.5;
+    vec2 id = floor(g);
     vec2 rnd = hash22(id);
+    if (rnd.x < (layer == 0 ? 0.42 : 0.54)) continue;
     vec2 d = gv - (rnd - 0.5) * 0.72;
-    float dist = length(d);
-    float sz = mix(0.007, 0.026, pow(max(0.0, rnd.x), 3.4));
-    float tw = 0.62 + 0.38 * sin(t * (1.4 + rnd.y * 2.6 + energy * 1.3) + rnd.x * 62.83);
-    float pt = smoothstep(sz, 0.0, dist) + exp(-dist * (24.0 / max(0.01, sz * 42.0))) * 0.36;
-    float spike = 0.0;
-    if (rnd.x > 0.84) {
-      spike = (exp(-abs(d.y) * 130.0) * exp(-abs(d.x) * 18.0) + exp(-abs(d.x) * 130.0) * exp(-abs(d.y) * 18.0)) * 0.45 * tw;
+    float dist2 = dot(d, d);
+    float invD = inversesqrt(max(0.00001, dist2));
+    float dist = dist2 * invD;
+    float sz = mix(0.012, 0.036, pow(max(0.0001, (rnd.x - 0.42) / 0.58), 2.8));
+    float tw = 0.62 + 0.38 * sin(t * (0.95 + rnd.y * 1.9 + energy * 0.85) + rnd.x * 52.0);
+    float core = 1.0 - smoothstep(0.0, sz, dist);
+    float halo = exp(-dist * 26.0) * 0.34;
+    float crossSpike = 0.0;
+    if (rnd.x > 0.90 && layer == 0) {
+      crossSpike = (exp(-abs(d.y) * 120.0) * exp(-abs(d.x) * 18.0) + exp(-abs(d.x) * 120.0) * exp(-abs(d.y) * 18.0)) * 0.38;
     }
-    vec3 tint = mix(vec3(0.68, 0.84, 1.0), vec3(0.86, 0.72, 1.0), rnd.y);
-    tint = mix(tint, vec3(1.0, 0.92, 0.70), step(0.90, rnd.x));
-    outStars += tint * (pt + spike) * tw * (layer == 0 ? 0.92 : 0.58);
+    vec3 tint = mix(vec3(0.72, 0.88, 1.0), vec3(0.84, 0.98, 0.95), rnd.y);
+    tint = mix(tint, vec3(0.86, 0.78, 1.0), step(0.82, rnd.y));
+    stars += tint * (core + halo + crossSpike) * tw * (layer == 0 ? 0.82 : 0.46);
   }
-  return outStars;
+  return stars;
 }
 
 // =========================================================================
-// WORLD 0 (CHAT): GARGANTUA — GENERAL-RELATIVISTIC GEODESIC BLACK HOLE
+// WORLD 0 (CHAT): VOLUMETRIC AURORA SILK (Polar Night Silk Curtains)
 // =========================================================================
-vec3 renderChatWorld(vec2 p, float t, float energy, float light) {
-  vec2 rp = rotV(p, uChatTilt);
-  float jitter = hash21(gl_FragCoord.xy + fract(t * 7.13));
+// Evaluates one sweeping, optically striated northern-lights ribbon sheet.
+vec4 evalAuroraRibbon(vec2 p, float baseY, float slope, float amp, float freq, float phase, float thickness, float t, float detail, vec3 lowCol, vec3 highCol) {
+  float wave = sin(p.x * freq + phase) * amp
+    + sin(p.x * (freq * 1.83) - phase * 0.62) * (amp * 0.38)
+    + cos(p.x * (freq * 0.58) + phase * 0.41) * (amp * 0.44);
+  float warp = fbm2(vec2(p.x * 1.25 + phase * 0.32, p.y * 0.65 - t * 0.045));
+  float ribbonY = baseY + p.x * slope + wave + (warp - 0.5) * amp * 1.25;
 
-  vec3 pos = uChatCamPos;
-  vec3 vel = normalize(uChatFwd * 1.56 + uChatRight * rp.x + uChatUp * rp.y);
+  // Asymmetric borealis curtain profile: luminous lower edge fading gracefully upward
+  float dy = p.y - ribbonY;
+  float upH = thickness * (1.25 + 0.55 * warp);
+  float downH = thickness * 0.30;
+  float lowerMask = smoothstep(-downH, 0.018, dy);
+  float upperFade = exp(-max(0.0, dy) / max(0.04, upH));
+  float sheet = lowerMask * upperFade;
 
-  float rs = 0.78;
-  // Conserved Schwarzschild specific angular momentum h^2 = |pos x vel|^2 (exact constant of motion!)
-  vec3 h0 = cross(pos, vel);
-  float h2 = dot(h0, h0);
-  float gravK = -1.5 * rs * h2;
+  // Fine vertical magnetic-field ray striations for silky volumetric northern-lights depth
+  float rayX = p.x * (6.2 + freq * 1.45) + warp * 2.45 + sin(t * 0.16 + phase) * 0.35;
+  float rayN = detail > 0.25
+    ? fbm3(vec2(rayX, dy * 1.15 - t * 0.13))
+    : fbm2(vec2(rayX, dy * 1.15 - t * 0.13));
+  float fineCurtain = 0.55 + 0.45 * sin(rayX * 3.1 + rayN * 3.6);
+  float striations = 0.34 + 0.88 * smoothstep(0.20, 0.84, rayN) * fineCurtain;
+  float silkEdge = exp(-abs(dy) * (16.5 / max(0.18, thickness))) * (0.48 + 0.52 * rayN);
 
-  vec3 accum = vec3(0.0);
-  float trans = 1.0;
-  float minR = 100.0;
-  float captured = 0.0;
+  // Softly blend luminous mint-cyan oxygen base into high-altitude indigo-violet emission
+  float altMix = smoothstep(0.0, upH * 0.92, max(0.0, dy));
+  vec3 tint = mix(lowCol, highCol, altMix);
+  float crest = smoothstep(0.0, 0.58, silkEdge);
+  tint = mix(tint, mix(lowCol, vec3(0.74, 0.98, 0.96), 0.42), crest * 0.42);
 
-  // Exact General-Relativistic Weak Lensing Fast-Path:
-  // ~65% of screen pixels have impact parameter b > 5.75 (never touch disk r<5.25 or horizon r<0.78!)
-  // -> Skip numerical integration completely (0 steps instead of 44) with exact 2nd-order Einstein deflection!
-  if (h2 > 33.0625) {
-    float invB = inversesqrt(h2);
-    float rsb = rs * invB;
-    float defl = (2.0 + 2.94524 * rsb) * rsb;
-    vec3 bVec = pos - vel * dot(pos, vel);
-    vel = normalize(vel - (bVec * invB) * defl);
-    minR = h2 * invB;
-  } else {
-    // Hardware inversesqrt + conserved angular momentum Schwarzschild Null Geodesic Integration
-    for (int i = 0; i < 40; i++) {
-      vec3 prevPos = pos;
-      float r2 = dot(pos, pos);
-      float invR = inversesqrt(max(0.0001, r2));
-      float r = r2 * invR;
-      minR = min(minR, r);
+  float density = clamp(sheet * striations * 0.78 + silkEdge * 0.52, 0.0, 1.25);
+  return vec4(tint * density, clamp(sheet * 0.58 + silkEdge * 0.26, 0.0, 0.90));
+}
 
-      if (r < rs * 1.02) {
-        captured = 1.0;
-        break;
-      }
-      // Once outgoing past outer disk edge (5.25) with weak gravity, exit immediately!
-      if (r > 6.3 && dot(pos, vel) > 0.0) {
-        break;
-      }
+vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
+  vec2 ptr = uPointer * vec2(1.0, -1.0);
+  float spd = 1.0 + energy * 0.55;
 
-      float invR2 = invR * invR;
-      float invR5 = min(5000.0, invR2 * invR2 * invR);
-      vec3 accel = (gravK * invR5) * pos;
+  // Serene deep polar-night sky gradient (rich midnight navy, never harsh pure black!)
+  float skyGrad = clamp(uv01.y, 0.0, 1.0);
+  vec3 zenith = vec3(0.011, 0.020, 0.056);
+  vec3 midSky = vec3(0.017, 0.036, 0.088);
+  vec3 horiz = vec3(0.024, 0.068, 0.126);
+  vec3 col = mix(horiz, midSky, smoothstep(0.0, 0.52, skyGrad));
+  col = mix(col, zenith, smoothstep(0.36, 1.0, skyGrad));
 
-      float stepSz = clamp(r * 0.105, 0.055, 0.62);
-      if (i == 0) stepSz *= (0.5 + 0.5 * jitter);
-      vel = normalize(vel + accel * stepSz);
-      pos += vel * stepSz;
+  // Soft outer corner nebula aura so edges feel cinematic & spacious
+  float qBase = fbm2(p * 1.12 + vec2(t * 0.022, -t * 0.014) + ptr * 0.06);
+  float outerNeb = smoothstep(0.28, 0.92, fbm2(p * 1.65 + vec2(1.5 * qBase - t * 0.018, 1.1 * (1.0 - qBase))));
+  float sideFraming = smoothstep(0.18, 0.95, length(p * vec2(0.86, 1.05)));
+  col += vec3(0.035, 0.092, 0.24) * outerNeb * (0.34 + 0.34 * sideFraming);
+  col += vec3(0.095, 0.055, 0.22) * smoothstep(0.36, 0.90, qBase) * sideFraming * 0.36;
 
-      // Exact Analytical Plane-Crossing at y = 0 (ZERO raymarch slicing or concentric stair-step banding!)
-      if (prevPos.y * pos.y <= 0.0) {
-        float denom = abs(prevPos.y - pos.y);
-        float frac = denom > 0.00001 ? abs(prevPos.y) / denom : 0.5;
-        vec3 hp = mix(prevPos, pos, frac);
-        float hr = length(hp.xz);
-        if (hr > 1.32 && hr < 5.25) {
-          float phi = atan(hp.z, hp.x);
-          float kepler = t * (0.46 + energy * 0.58) / pow(max(0.45, hr * 0.42), 1.15);
-          float spiral = phi + 5.6 / max(0.65, hr) - kepler;
-          vec2 swirlUv = vec2(cos(spiral), sin(spiral)) * (1.15 + hr * 0.52);
-          float n1 = uQuality > 0.25 ? fbm3(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07)) : fbm2(swirlUv + vec2(hr * 1.35 - t * 0.09, -t * 0.07));
-          float n2 = fbm2(swirlUv * 2.4 + vec2(n1 * 1.75, hr * 2.1 + t * 0.13));
-          float rings = 0.56 + 0.44 * sin(hr * 11.2 - t * 0.72 + n1 * 4.4);
-          float filBase = clamp(0.24 + 0.96 * n1 * (0.50 + 0.75 * n2), 0.0, 1.45);
-          float filaments = filBase * sqrt(filBase);
+  // Crisp polar starfield across the upper sky (occluded softly where curtains thicken)
+  vec3 stars = polarStarField(p * 0.92 - ptr * 0.035, t, energy, uQuality > 0.2 ? 2.0 : 1.0);
+  float starSky = smoothstep(-0.32, 0.42, p.y);
+  col += stars * (0.36 + 0.64 * starSky) * (0.62 + 0.38 * sideFraming);
 
-          float rFade = smoothstep(1.32, 1.66, hr) * smoothstep(5.25, 2.05, hr);
-          float dBlaze = (hr - 1.54) * 4.2;
-          float innerBlaze = exp(-(dBlaze * dBlaze)) * 0.90;
+  // 4 layered Volumetric Aurora Silk curtains framing top & flanks gracefully
+  vec3 auroraAcc = vec3(0.0);
+  float auroraAlpha = 0.0;
 
-          vec3 tang = normalize(vec3(-hp.z, 0.0, hp.x));
-          float doppler = clamp(1.0 + 0.58 * dot(tang, -vel), 0.36, 1.72);
-          float temp = smoothstep(4.95, 1.38, hr);
+  // Layer 1: High-altitude indigo-violet sweeping veil (far depth)
+  vec2 p1 = p - ptr * 0.035;
+  vec4 r1 = evalAuroraRibbon(
+    p1, 0.30, -0.10, 0.14, 1.38, uAuroraPhase.x, 0.36, t * spd, uQuality,
+    vec3(0.20, 0.46, 0.96), vec3(0.42, 0.24, 0.88)
+  );
+  auroraAcc += r1.rgb * (0.48 + 0.16 * energy);
+  auroraAlpha = max(auroraAlpha, r1.a * 0.55);
 
-          vec3 hotCore = vec3(0.92, 0.72, 0.56);
-          vec3 midBand = mix(vec3(0.14, 0.44, 0.88), vec3(0.84, 0.46, 0.22), clamp(doppler * 0.56, 0.0, 1.0));
-          vec3 outerEdge = vec3(0.32, 0.12, 0.68);
-          vec3 diskCol = mix(outerEdge, midBand, smoothstep(0.05, 0.68, temp));
-          float temp2 = temp * temp;
-          diskCol = mix(diskCol, hotCore, temp2 * sqrt(max(0.0001, temp)));
-          diskCol *= doppler * sqrt(doppler) * 0.44;
+  // Layer 2: Primary glacial emerald-cyan sweeping silk curtain (hero arc)
+  vec2 p2 = p - ptr * 0.068;
+  vec4 r2 = evalAuroraRibbon(
+    p2, 0.18, 0.13, 0.16, 1.72, uAuroraPhase.y, 0.33, t * spd, uQuality,
+    vec3(0.08, 0.88, 0.78), vec3(0.28, 0.40, 0.96)
+  );
+  auroraAcc += r2.rgb * (0.86 + 0.24 * energy);
+  auroraAlpha = max(auroraAlpha, r2.a * 0.74);
 
-          float opacity = clamp(rFade * (0.28 + 0.72 * filaments * rings) + innerBlaze * 0.42, 0.0, 0.90);
-          accum += trans * diskCol * (opacity * 1.18 + innerBlaze * 0.56) * (1.0 + energy * 0.35);
-          trans *= (1.0 - opacity * 0.74);
-          if (trans < 0.015) break;
-        }
-      }
-    }
+  // Layer 3: Flanking lower teal-seafoam silk ribbon drifting softly around left/right edges
+  vec2 p3 = p - ptr * 0.095;
+  vec4 r3 = evalAuroraRibbon(
+    p3, -0.17, -0.16, 0.13, 2.05, uAuroraPhase.z, 0.25, t * spd, uQuality * 0.5,
+    vec3(0.06, 0.78, 0.82), vec3(0.22, 0.44, 0.96)
+  );
+  auroraAcc += r3.rgb * (0.62 + 0.18 * energy) * smoothstep(0.08, 0.74, abs(p.x) + 0.18);
+  auroraAlpha = max(auroraAlpha, r3.a * 0.58);
+
+  // Layer 4: Delicate shimmering violet-cyan silk wisp high above (parallax foreground)
+  if (uQuality > 0.25) {
+    vec2 p4 = p - ptr * 0.12;
+    vec4 r4 = evalAuroraRibbon(
+      p4, 0.39, 0.06, 0.11, 2.28, uAuroraPhase.w, 0.26, t * spd, 0.0,
+      vec3(0.22, 0.88, 0.92), vec3(0.56, 0.34, 0.94)
+    );
+    auroraAcc += r4.rgb * (0.48 + 0.16 * energy);
   }
 
-  // Crisp, non-blinding Einstein Photon Sphere Ring hugging the critical orbit r = 1.5 * rs
-  float photonRing = exp(-abs(minR - rs * 1.48) * 26.0) * (1.0 - captured * 0.35);
-  float softHalo = exp(-abs(minR - rs * 1.52) * 7.5) * 0.13 * (1.0 - captured * 0.65);
-  vec3 photonCol = mix(vec3(0.24, 0.58, 0.98), vec3(0.92, 0.66, 0.38), 0.5 + 0.5 * cos(atan(rp.y, rp.x) + 0.35));
-  accum += photonCol * (photonRing * 0.72 + softHalo) * (0.90 + energy * 0.35);
+  // Calm center reading sanctuary: keeps "你好，Hayden" & chat messages crisp and restful
+  vec2 cDelta = p * vec2(0.86, 1.18);
+  float centerQuiet = 1.0 - exp(-dot(cDelta, cDelta) * 2.65);
+  float sanctuaryMask = mix(0.32, 1.0, centerQuiet);
+  // Subtle further softening when reading an active multi-turn conversation thread
+  sanctuaryMask *= mix(1.0, 0.78, uReading * (1.0 - centerQuiet));
 
-  // Gravitationally lensed 3D spherical deep-space nebula & starfield for escaped rays (fast 2-octave warp!)
-  vec3 bg = vec3(0.004, 0.006, 0.016);
-  if (captured < 0.5 && trans > 0.01) {
-    vec2 skyP = vec2(atan(vel.z, vel.x) * 1.15, asin(clamp(vel.y, -1.0, 1.0)) * 1.65);
-    float ts = t * 0.028;
-    float qx = fbm2(skyP + vec2(0.0, ts));
-    float neb = fbm2(skyP + vec2(1.85 * qx, 1.45 * (1.0 - qx) - ts));
-    float bTerm = (vel.y + vel.x * 0.28) * 3.4;
-    float band = exp(-(bTerm * bTerm));
-    float ns = smoothstep(0.34, 0.88, neb);
-    float nebSharp = ns * ns;
-    float rBase = clamp(1.0 - abs(neb * 2.0 - 1.0), 0.0, 1.0);
-    float r2r = rBase * rBase;
-    float ridge = r2r * r2r;
-    float qL = smoothstep(0.42, 0.90, qx);
+  // Attenuate starfield lightly behind dense aurora ribbons for realistic optical depth
+  col = mix(col, col * 0.62, auroraAlpha * sanctuaryMask * 0.45);
+  col += auroraAcc * sanctuaryMask * (0.86 + energy * 0.18);
 
-    bg += vec3(0.05, 0.11, 0.38) * nebSharp * (0.38 + 0.52 * band);
-    bg += vec3(0.34, 0.10, 0.70) * (qL * qL) * 0.36;
-    bg += vec3(0.06, 0.54, 0.78) * ridge * band * 0.32;
-    bg += starField3D(vel, t, energy) * 0.78;
-  }
+  // Gentle distant polar horizon atmospheric glow along the bottom edge
+  float horizBand = exp(-abs(uv01.y - 0.04) * 5.2);
+  col += vec3(0.035, 0.16, 0.24) * horizBand * (0.48 + 0.18 * sin(t * 0.35 + uAuroraDrift.x));
 
-  vec3 col = accum + bg * trans;
+  // Subtle floating prism bokeh shimmer in upper flanks
+  float dustShift = sin(p.x * 3.1 + p.y * 2.4 + uAuroraDrift.y) * 0.5 + 0.5;
+  col += mix(vec3(0.06, 0.44, 0.66), vec3(0.28, 0.22, 0.64), dustShift) * smoothstep(0.55, 1.15, length(p)) * 0.08;
 
   if (light > 0.001) {
-    float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    vec3 lCol = vec3(0.952, 0.968, 0.996);
-    vec3 coolInk = mix(vec3(0.24, 0.34, 0.78), vec3(0.06, 0.56, 0.76), clamp(luma * 0.85, 0.0, 1.0));
-    lCol = mix(lCol, coolInk, clamp(luma * 0.42, 0.0, 0.52));
-    lCol = mix(lCol, vec3(0.84, 0.88, 0.96), captured * 0.42);
+    float luma = clamp(dot(auroraAcc * sanctuaryMask, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    vec3 skyPearl = mix(vec3(0.952, 0.976, 0.996), vec3(0.885, 0.942, 0.988), smoothstep(0.0, 0.9, uv01.y));
+    vec3 silkInk = mix(vec3(0.18, 0.54, 0.80), vec3(0.38, 0.34, 0.78), smoothstep(-0.15, 0.45, p.y));
+    silkInk = mix(silkInk, vec3(0.10, 0.64, 0.62), smoothstep(0.45, 0.95, abs(p.x)) * 0.55);
+    vec3 lCol = mix(skyPearl, silkInk, clamp(luma * 0.50, 0.0, 0.36));
     col = mix(col, clamp(lCol, 0.0, 1.0), light);
   }
   return col;
 }
 
 // =========================================================================
-// WORLD 1 (TASK): NEXUS CITADEL — 3D SDF RAYMARCHED CORRIDOR + MIRROR FLOOR
+// WORLD 1 (TASK): POLAR CRYSTAL MERIDIAN (Shared Aurora Sky + 3D Glacial Horizon)
 // =========================================================================
-float sdBox(vec3 p, vec3 b) {
-  vec3 q = abs(p) - b;
-  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
-}
-
-float sdTorus(vec3 p, vec2 t) {
-  vec2 q = vec2(length(p.xz) - t.x, p.y);
-  return length(q) - t.y;
-}
-
-float sdOctahedron(vec3 p, float s) {
-  p = abs(p);
-  return (p.x + p.y + p.z - s) * 0.57735027;
-}
-
-// Returns vec3(minDist, matId, glowProx) — ZERO trig calls + bounding-sphere early-out!
-// matId: 1.0=MirrorFloor, 2.0=TitaniumMonolith, 3.0=NeonStrip, 4.0=DysonRing, 5.0=QuantumCore
-vec3 mapCitadel(vec3 q, float flyZ, float energy) {
-  float dFloor = q.y + 1.16;
-  vec3 res = vec3(dFloor, 1.0, 10.0);
-
-  // Domain-repeated 3D Brutalist Obsidian-Titanium Monolith Corridor
-  float repZ = mod(q.z + 1.6, 3.2) - 1.6;
-  vec3 sym = vec3(abs(q.x), q.y, repZ);
-
-  // Sculpted side monolith pylons (precomputed constant rotation)
-  vec3 pylonP = sym - vec3(2.68, 0.15, 0.0);
-  pylonP.xy = rotV(pylonP.xy, PYLON_CS);
-  float dPylon = sdBox(pylonP, vec3(0.56, 2.25, 0.34)) - 0.05;
-
-  // Recessed glowing cyan-emerald vertical laser conduits along monolith inner faces
-  vec3 stripP = sym - vec3(2.08, 0.08, 0.0);
-  stripP.xy = rotV(stripP.xy, PYLON_CS);
-  float dStrip = sdBox(stripP, vec3(0.032, 1.85, 0.055));
-
-  // Overhead sculpted titanium gantry arch beams
-  float dGantry = sdBox(vec3(sym.x - 1.32, q.y - 1.82, repZ), vec3(1.52, 0.16, 0.24)) - 0.035;
-  float dCeilBeam = sdBox(vec3(sym.x - 0.75, q.y - 1.64, repZ), vec3(0.58, 0.024, 0.045));
-
-  float dArch = min(dPylon, dGantry);
-  if (dArch < res.x) res = vec3(dArch, 2.0, res.z);
-  float dNeon = min(dStrip, dCeilBeam);
-  if (dNeon < res.x) res = vec3(dNeon, 3.0, res.z);
-
-  // Suspended 3D Quantum Dyson Reactor with exact bounding-sphere early-out!
-  vec3 rp = q - vec3(0.0, uCoreY, flyZ + 7.4);
-  float coreBound = length(rp) - 1.66;
-  float glowProx = min(dNeon, max(0.0, coreBound + 1.15));
-
-  if (coreBound < res.x || coreBound < 0.35) {
-    // Outer counter-rotating 3D titanium-cyan gyro torus (CPU-precomputed cos/sin)
-    vec3 r1 = rp;
-    r1.xz = rotV(r1.xz, uRotR1A);
-    r1.xy = rotV(r1.xy, uRotR1B);
-    float dRing1 = sdTorus(r1, vec2(1.46, 0.058));
-
-    // Inner counter-rotating 3D glowing emerald plasma torus
-    vec3 r2 = rp;
-    r2.yz = rotV(r2.yz, uRotR2A);
-    r2.xz = rotV(r2.xz, uRotR2B);
-    float dRing2 = sdTorus(r2, vec2(1.02, 0.042));
-
-    // Faceted 3D Quantum Octahedral Energy Core
-    vec3 r3 = rp;
-    r3.xz = rotV(r3.xz, uRotR3A);
-    r3.xy = rotV(r3.xy, uRotR3B);
-    float dCore = sdOctahedron(r3, 0.40 + energy * 0.05);
-
-    if (dRing1 < res.x) res = vec3(dRing1, 4.0, res.z);
-    if (dRing2 < res.x) res = vec3(dRing2, 3.0, res.z);
-    if (dCore < res.x) res = vec3(dCore, 5.0, res.z);
-    glowProx = min(dCore, min(dRing2, dNeon));
-  }
-
-  res.z = glowProx;
-  return res;
-}
-
-vec3 calcCitadelNormal(vec3 p, float flyZ, float energy) {
-  const vec2 e = vec2(0.004, -0.004);
-  return normalize(
-    e.xyy * mapCitadel(p + e.xyy, flyZ, energy).x +
-    e.yyx * mapCitadel(p + e.yyx, flyZ, energy).x +
-    e.yxy * mapCitadel(p + e.yxy, flyZ, energy).x +
-    e.xxx * mapCitadel(p + e.xxx, flyZ, energy).x
-  );
-}
-
-vec3 shadeSolidCitadel(vec3 hit, vec3 rd, float matId, float flyZ, float t, float energy) {
-  vec3 lightPos = vec3(0.0, uCoreY, flyZ + 7.4);
-  if (matId > 4.5) {
-    return vec3(0.54, 1.12, 0.94) * (1.05 + energy * 0.42);
-  }
-  if (matId > 2.5 && matId < 3.5) {
-    float pulse = 0.78 + 0.22 * sin(hit.z * 1.4 - t * (3.2 + energy * 2.5));
-    return mix(vec3(0.05, 0.86, 0.96), vec3(0.16, 1.02, 0.66), pulse) * (0.92 + energy * 0.36);
-  }
-
-  vec3 n = calcCitadelNormal(hit, flyZ, energy);
-  vec3 toL = lightPos - hit;
-  float lDist = length(toL);
-  vec3 lDir = toL / max(0.001, lDist);
-  float atten = 1.0 / (1.0 + lDist * lDist * 0.032);
-
-  // Fast 2-tap SDF Ambient Occlusion for crisp dark crevice shadows
-  float ao1 = clamp(mapCitadel(hit + n * 0.16, flyZ, energy).x * 6.25, 0.0, 1.0);
-  float ao2 = clamp(mapCitadel(hit + n * 0.42, flyZ, energy).x * 2.38095, 0.0, 1.0);
-  float ao = 0.28 + 0.72 * (ao1 * 0.65 + ao2 * 0.35);
-
-  float diff = max(dot(n, lDir), 0.0);
-  vec3 halfV = normalize(lDir - rd);
-  float nh = max(dot(n, halfV), 0.0);
-  float nh2 = nh * nh;
-  float nh4 = nh2 * nh2;
-  float nh8 = nh4 * nh4;
-  float nh16 = nh8 * nh8;
-  float nh32 = nh16 * nh16;
-  float spec = matId > 3.5 ? nh32 * nh32 : nh32;
-  float nf = 1.0 - max(dot(n, -rd), 0.0);
-  float nf2 = nf * nf;
-  float fres = nf2 * nf2;
-
-  vec3 baseMetal = matId > 3.5 ? vec3(0.11, 0.22, 0.28) : vec3(0.025, 0.052, 0.072);
-  vec3 col = baseMetal * (0.32 + diff * 1.95 * atten) * ao;
-  col += vec3(0.24, 1.05, 0.94) * spec * atten * (matId > 3.5 ? 3.2 : 1.65);
-  col += vec3(0.10, 0.92, 1.02) * fres * (matId > 3.5 ? 1.65 : 0.68) * ao;
-  if (matId > 3.5) {
-    float s0 = 0.5 + 0.5 * sin(atan(hit.y - lightPos.y, hit.x) * 12.0 + t * 1.8);
-    float s2 = s0 * s0;
-    float s4 = s2 * s2;
-    col += vec3(0.75, 0.96, 0.42) * (s4 * s4) * 0.48 * fres;
-  }
-
-  if (matId < 2.5) {
-    float rib = exp(-abs(fract(hit.y * 2.2) - 0.5) * 28.0);
-    col += vec3(0.04, 0.68, 0.78) * rib * 0.18 * atten;
-  }
-  return col;
-}
-
-vec3 traceReflection(vec3 ro, vec3 rd, float flyZ, float t, float energy) {
-  float d = 0.05;
-  float hitMat = 0.0;
-  vec3 hitP = ro;
-  vec3 vol = vec3(0.0);
-  for (int i = 0; i < 10; i++) {
-    hitP = ro + rd * d;
-    vec3 h = mapCitadel(hitP, flyZ, energy);
-    vol += vec3(0.04, 0.84, 0.82) * (0.014 / (0.09 + h.z * h.z));
-    if (h.x < 0.025) {
-      hitMat = h.y;
-      break;
-    }
-    d += clamp(h.x * 1.15, 0.085, 1.65);
-    if (d > 16.0) break;
-  }
-  vec3 reflBg = vec3(0.008, 0.032, 0.048);
-  if (hitMat > 0.5) {
-    vec3 c;
-    if (hitMat > 4.5) {
-      c = vec3(0.85, 1.65, 1.38) * (1.15 + energy * 0.55);
-    } else if (hitMat > 2.5 && hitMat < 3.5) {
-      float pulse = 0.78 + 0.22 * sin(hitP.z * 1.4 - t * (3.2 + energy * 2.5));
-      c = mix(vec3(0.08, 1.25, 1.38), vec3(0.24, 1.42, 0.88), pulse) * (1.05 + energy * 0.45);
-    } else {
-      vec3 lightPos = vec3(0.0, uCoreY, flyZ + 7.4);
-      float lDist = length(lightPos - hitP);
-      float atten = 1.0 / (1.0 + lDist * lDist * 0.035);
-      c = (hitMat > 3.5 ? vec3(0.14, 0.46, 0.52) : vec3(0.05, 0.16, 0.22)) * (0.45 + 1.6 * atten);
-    }
-    float fog = exp(-d * 0.078);
-    return mix(reflBg, c, fog) + vol * 0.58;
-  }
-  return reflBg + vol * 0.72;
-}
-
-// Fast 0-raymarch analytical wet-obsidian floor reflection for 120 FPS Tier 1/0 LOD
-vec3 shadeAnalyticalReflection(vec3 hit, vec3 reflDir, vec3 corePos, float t, float energy) {
-  vec3 toC = corePos - hit;
-  float proj = max(0.0, dot(toC, reflDir));
-  vec3 closest = hit + reflDir * proj;
-  float cDist2 = dot(closest - corePos, closest - corePos);
-  float coreGlow = 0.65 / (0.16 + cDist2 * 0.95);
-  float ringGlow = exp(-abs(sqrt(max(0.001, cDist2)) - 1.28) * 3.4) * 0.52;
-  // Side neon corridor reflection streaks
-  float tSide = (2.1 - abs(hit.x)) / max(0.08, abs(reflDir.x));
-  vec3 sideP = hit + reflDir * min(tSide, 14.0);
-  float rib = exp(-abs(mod(sideP.z + 1.6, 3.2) - 1.6) * 4.5);
-  float pulse = 0.78 + 0.22 * sin(sideP.z * 1.4 - t * (3.2 + energy * 2.5));
-  vec3 sideCol = mix(vec3(0.06, 0.95, 1.12), vec3(0.18, 1.12, 0.72), pulse) * rib * exp(-tSide * 0.11) * 0.72;
-  return vec3(0.008, 0.032, 0.048) + vec3(0.16, 0.98, 0.92) * (coreGlow + ringGlow) * (0.95 + energy * 0.4) + sideCol;
+// Analytical glacial ridge heightfield: dramatic rolling ridges on the flanks,
+// intentionally calmer low-relief corridor down the center for clear reading.
+float polarRidgeHeight(vec2 xz) {
+  float flank = smoothstep(1.1, 7.6, abs(xz.x));
+  float nA = fbm2(xz * 0.18 + vec2(3.1, 7.4));
+  float nB = vnoise(xz * 0.44 - vec2(1.7, 4.9));
+  float ridge = abs(nA * 2.0 - 1.0);
+  float valleys = (1.0 - ridge) * 0.72 + nB * 0.28;
+  return valleys * mix(0.22, 1.95, flank) + sin(xz.x * 0.28 + xz.y * 0.14) * 0.14 * flank;
 }
 
 vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
   vec2 ptr = uPointer * vec2(1.0, -1.0);
-  float flyZ = t * (1.55 + energy * 1.85);
-  vec3 corePos = vec3(0.0, uCoreY, flyZ + 7.4);
-  vec3 ro = uTaskRo;
-  vec2 cp = rotV(p, uTaskRoll);
-  vec3 rd = normalize(uTaskFwd * 1.32 + uTaskRight * cp.x + uTaskUp * cp.y);
+  // Lower horizon slightly so the greeting & subtitle sit cleanly against calm starry polar night
+  float horizY = -0.135 + ptr.y * 0.04;
+  float dy = p.y - horizY;
 
-  // Analytical floor bound prevents wasted raymarch steps below y = -1.16
-  float tFloor = rd.y < -0.001 ? (-1.16 - ro.y) / rd.y : 22.0;
-  float maxD = min(22.0, tFloor + 0.05);
+  // Shared deep polar-night backdrop (continuous with Chat Mode's Aurora Silk!)
+  vec3 zenith = vec3(0.010, 0.022, 0.054);
+  vec3 upperMid = vec3(0.014, 0.038, 0.088);
+  vec3 horizGlow = vec3(0.028, 0.114, 0.172);
+  float skyT = clamp((p.y - horizY) * 1.45, 0.0, 1.0);
+  vec3 col = mix(horizGlow, upperMid, smoothstep(0.0, 0.44, skyT));
+  col = mix(col, zenith, smoothstep(0.28, 1.0, skyT));
 
-  // Primary 3D SDF Sphere-Tracing + Volumetric God-Ray Fog Scattering (adaptive over-relaxation!)
-  float d = 0.0;
-  float matId = 0.0;
-  vec3 hit = ro;
-  vec3 volGlow = vec3(0.0);
-  for (int i = 0; i < 28; i++) {
-    hit = ro + rd * d;
-    vec3 h = mapCitadel(hit, flyZ, energy);
-    vec3 toCore = hit - corePos;
-    float coreDist2 = dot(toCore, toCore);
-    volGlow += vec3(0.05, 0.86, 0.92) * (0.017 / (0.14 + coreDist2 * 0.42));
-    volGlow += vec3(0.06, 0.92, 0.64) * (0.0068 / (0.07 + h.z * h.z));
-    if (h.x < 0.01) {
-      matId = h.y;
-      break;
-    }
-    d += clamp(h.x * 1.12, 0.05, 1.45);
-    if (d > maxD) {
-      if (tFloor < 22.0) {
-        d = tFloor;
-        hit = ro + rd * d;
-        matId = 1.0;
-      }
-      break;
-    }
+  // Upper sky: calm starfield + distant low-altitude polar aurora mist kissing the horizon
+  if (dy > -0.06) {
+    vec3 stars = polarStarField(p * 0.96 - ptr * 0.03, t, energy, uQuality > 0.25 ? 2.0 : 1.0);
+    float starFade = smoothstep(-0.02, 0.26, dy);
+    col += stars * starFade * 0.68;
+
+    // Distant serene aurora curtain tying Task mode seamlessly to Chat A
+    vec4 distAurora = evalAuroraRibbon(
+      p - ptr * 0.04, horizY + 0.34, 0.05, 0.09, 1.55, uAuroraPhase.y * 0.85, 0.24,
+      t * (0.72 + energy * 0.45), uQuality * 0.5,
+      vec3(0.08, 0.82, 0.78), vec3(0.28, 0.42, 0.94)
+    );
+    float skyCalm = mix(0.38, 0.94, smoothstep(0.18, 0.80, abs(p.x)));
+    col += distAurora.rgb * smoothstep(0.02, 0.20, dy) * skyCalm * (0.56 + energy * 0.16);
   }
 
-  vec3 fogCol = mix(vec3(0.004, 0.014, 0.022), vec3(0.010, 0.048, 0.064), exp(-abs(p.y + 0.02) * 3.8));
-  vec3 col = fogCol;
+  // Lower hemisphere: 3D perspective Polar Crystal Meridian terrain & scan wave
+  if (dy < 0.02) {
+    float groundY = max(0.008, -dy);
+    float depth = clamp(0.88 / groundY, 0.4, 34.0);
+    vec2 worldXZ = vec2(p.x * depth * 1.18 + ptr.x * 1.25, depth + uTerrainOffset.y);
+    float distFade = exp(-depth * 0.095);
+    float nearFade = smoothstep(0.4, 1.6, depth);
 
-  if (matId > 0.5) {
-    float fog = exp(-d * 0.064);
-    if (matId < 1.5) {
-      // TRUE 1-BOUNCE RAYTRACED WET-OBSIDIAN MIRROR FLOOR (with analytical 120 FPS LOD fallback!)
-      vec4 hc = hexCoords(hit.xz * 1.05);
-      float cellHash = hash21(hc.zw);
-      float hexSeam = smoothstep(0.048, 0.008, hc.y);
+    // Heightfield contour relief (subtle displacement gives true 3D rolling polar terrain feel!)
+    float elev = polarRidgeHeight(worldXZ);
+    float elevShift = elev * 0.072 * nearFade * distFade;
+    float pDispY = p.y - elevShift;
+    float dyDisp = horizY - pDispY;
 
-      float rip1 = sin(hit.x * 5.2 + hit.z * 4.1 - t * 1.4) * 0.012;
-      float rip2 = cos(hit.x * 3.8 - hit.z * 5.6 + t * 1.1) * 0.012;
-      vec3 floorN = normalize(vec3(rip1 + (cellHash - 0.5) * 0.018, 1.0, rip2));
-
-      float fBase = 1.0 - max(dot(floorN, -rd), 0.0);
-      float f2 = fBase * fBase;
-      float fres = 0.16 + 0.84 * (f2 * f2);
-      vec3 reflDir = reflect(rd, floorN);
-      vec3 reflCol = uQuality >= 0.75
-        ? traceReflection(hit + floorN * 0.02, reflDir, flyZ, t, energy)
-        : shadeAnalyticalReflection(hit, reflDir, corePos, t, energy);
-
-      float sonarR = length(hit.xz - vec2(0.0, flyZ + 5.2));
-      float sWave = 0.5 + 0.5 * sin(sonarR * 2.1 - t * (3.6 + energy * 2.8));
-      float s2 = sWave * sWave;
-      float s4 = s2 * s2;
-      float sonar = s4 * s4 * s2;
-
-      vec2 gMaj = abs(fract(hit.xz * 0.5 - 0.5) - 0.5);
-      float aa = clamp(d * 0.0065, 0.006, 0.16);
-      float lineG = max(smoothstep(0.024 + aa, 0.004, gMaj.x), smoothstep(0.024 + aa, 0.004, gMaj.y));
-
-      vec3 floorBase = vec3(0.008, 0.022, 0.032);
-      vec3 inlayCol = mix(vec3(0.04, 0.78, 0.88), vec3(0.10, 0.90, 0.58), cellHash);
-      inlayCol = mix(inlayCol, vec3(0.86, 0.96, 0.42), sonar * 0.7);
-
-      float bottomCalm = 0.56 + 0.44 * smoothstep(0.0, 0.16, uv01.y);
-      vec3 floorLit = floorBase + reflCol * fres * 1.18;
-      floorLit += inlayCol * (hexSeam * (0.28 + sonar * 0.78) + lineG * 0.34) * bottomCalm;
-      floorLit += vec3(0.12, 0.92, 0.78) * sonar * 0.22 * bottomCalm;
-      col = mix(fogCol, floorLit, fog);
-    } else {
-      vec3 solidLit = shadeSolidCitadel(hit, rd, matId, flyZ, t, energy);
-      col = mix(fogCol, solidLit, fog);
+    // Re-evaluate refined coordinate on displaced ridge surface when close enough
+    if (uQuality > 0.2 && depth < 24.0 && dyDisp > 0.012) {
+      float depth2 = clamp(0.88 / dyDisp, 0.4, 34.0);
+      worldXZ = vec2(p.x * depth2 * 1.18 + ptr.x * 1.25, depth2 + uTerrainOffset.y);
+      elev = polarRidgeHeight(worldXZ);
+      depth = depth2;
+      distFade = exp(-depth * 0.092);
     }
+
+    // Distance-compensated anti-aliased crystalline topographic contour lines
+    float contourCoord = elev * 4.4;
+    float cFrac = abs(fract(contourCoord) - 0.5);
+    float cAA = clamp(depth * 0.014, 0.018, 0.24);
+    float contourLine = 1.0 - smoothstep(0.006, 0.055 + cAA, cFrac);
+
+    // Crisp 3D meridian latitude / longitude grid across the glacial plane
+    vec2 gridUv = worldXZ * vec2(0.55, 0.46);
+    vec2 gDist = abs(fract(gridUv - 0.5) - 0.5);
+    float gAA = clamp(depth * 0.0095, 0.010, 0.19);
+    float meridianX = 1.0 - smoothstep(0.003, 0.024 + gAA, gDist.x);
+    float meridianZ = 1.0 - smoothstep(0.003, 0.024 + gAA, gDist.y);
+    float meridianGrid = max(meridianX, meridianZ);
+    float nodeSpark = meridianX * meridianZ;
+
+    // Subtle inlaid hex ice-crystal micro-lattice along flanking elevated ridges
+    vec4 hc = hexCoords(worldXZ * 0.72);
+    float hexEdge = (1.0 - smoothstep(0.008, 0.046, hc.y)) * smoothstep(0.35, 1.35, elev);
+
+    // Travelling polar light scan pulse sweeping smoothly toward the horizon
+    float scanDist = abs(fract((depth - uScanPos) / 26.0) - 0.5) * 26.0;
+    float scanCore = exp(-scanDist * 0.72);
+    float scanHalo = exp(-scanDist * 0.18) * 0.34;
+    float scanPulse = (scanCore + scanHalo) * uScanGlow;
+
+    // Base glacial floor shading reflecting distant aurora colors
+    vec3 floorBase = mix(vec3(0.010, 0.026, 0.058), vec3(0.020, 0.072, 0.128), smoothstep(0.0, 1.6, elev) * 0.65);
+    // Faint sky reflection along the central corridor
+    float corridorRefl = exp(-abs(p.x) * 2.2) * (0.35 + 0.65 * (1.0 - distFade));
+    floorBase += vec3(0.018, 0.095, 0.145) * corridorRefl * (0.42 + 0.16 * sin(t * 0.45));
+
+    // Glacial cyan / polar mint / ice-indigo line colors
+    float flankTint = smoothstep(1.2, 6.2, abs(worldXZ.x));
+    vec3 contourCol = mix(vec3(0.10, 0.68, 0.90), vec3(0.16, 0.86, 0.78), smoothstep(0.25, 1.5, elev));
+    vec3 gridCol = mix(vec3(0.22, 0.48, 0.92), vec3(0.14, 0.76, 0.92), flankTint * 0.6 + 0.4);
+    vec3 pulseCol = vec3(0.46, 0.94, 0.92);
+
+    // Calm center corridor mask so long task breakdowns stay effortlessly readable
+    float centerCalm = mix(0.40, 1.0, smoothstep(0.08, 0.68, abs(p.x)));
+    float bottomCalm = 0.56 + 0.44 * smoothstep(0.0, 0.18, uv01.y);
+    float terrainMask = (1.0 - smoothstep(-0.02, 0.02, dy)) * distFade * bottomCalm;
+
+    vec3 terrainLit = floorBase;
+    terrainLit += contourCol * contourLine * (0.34 + 0.34 * flankTint + scanPulse * 0.88) * centerCalm;
+    terrainLit += gridCol * meridianGrid * (0.19 + scanPulse * 0.64) * centerCalm;
+    terrainLit += pulseCol * nodeSpark * (0.28 + scanPulse * 1.15) * centerCalm;
+    terrainLit += vec3(0.18, 0.78, 0.92) * hexEdge * (0.11 + scanPulse * 0.32) * centerCalm;
+    terrainLit += pulseCol * scanCore * 0.16 * (0.48 + 0.52 * flankTint);
+
+    // Smooth atmospheric mist blend right at the distant horizon ridge
+    col = mix(col, mix(horizGlow * 0.88, terrainLit, clamp(distFade * 1.35, 0.0, 1.0)), terrainMask);
   }
 
-  col += volGlow * (0.34 + energy * 0.20);
+  // Crisp luminous atmospheric horizon line tying sky & crystal plane together
+  float hLine = exp(-abs(dy) * 20.0);
+  float hHalo = exp(-abs(dy) * 6.0);
+  col += mix(vec3(0.08, 0.60, 0.86), vec3(0.16, 0.88, 0.78), 0.5 + 0.5 * sin(t * 0.35 + p.x * 1.6))
+    * (hLine * (0.44 + energy * 0.18) + hHalo * 0.12);
 
-  vec4 pHex = hexCoords((p - ptr * 0.05) * 8.2);
-  float pEdge = smoothstep(0.042, 0.007, pHex.y);
-  float perim = smoothstep(0.36, 0.88, length(p));
-  float pSweep = exp(-abs(fract((pHex.z * 0.05 - pHex.w * 0.04) - t * 0.15) - 0.5) * 14.0);
-  col += mix(vec3(0.05, 0.76, 0.88), vec3(0.84, 0.96, 0.42), pSweep * 0.6) * pEdge * perim * (0.14 + pSweep * 0.36);
+  // Reading focus softness when viewing active task output
+  vec2 cDelta = p * vec2(0.88, 1.15);
+  float readQuiet = exp(-dot(cDelta, cDelta) * 2.4) * uReading;
+  col = mix(col, vec3(0.014, 0.032, 0.064), readQuiet * 0.34);
 
   if (light > 0.001) {
-    float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    vec3 lCol = vec3(0.952, 0.986, 0.976);
-    vec3 tealInk = mix(vec3(0.10, 0.46, 0.54), vec3(0.06, 0.62, 0.48), clamp(luma * 0.75, 0.0, 1.0));
-    lCol = mix(lCol, tealInk, clamp(luma * 0.40, 0.0, 0.48));
+    float luma = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    vec3 iceBase = mix(vec3(0.958, 0.982, 0.996), vec3(0.892, 0.952, 0.982), smoothstep(0.0, 0.8, abs(dy)));
+    vec3 lineInk = mix(vec3(0.08, 0.50, 0.68), vec3(0.06, 0.62, 0.58), clamp(luma * 1.1, 0.0, 1.0));
+    vec3 lCol = mix(iceBase, lineInk, clamp((luma - 0.05) * 0.62, 0.0, 0.42));
     col = mix(col, clamp(lCol, 0.0, 1.0), light);
   }
   return col;
@@ -690,44 +508,44 @@ void main() {
   float wr = length(p);
   vec2 wp = p;
   if (uWarp > 0.001) {
-    float pinch = uWarp * 0.20 * exp(-wr * 2.0);
-    wp = rot2(uWarp * 0.18 * exp(-wr * 1.7)) * (p * (1.0 - pinch));
+    float pinch = uWarp * 0.14 * exp(-wr * 1.9);
+    wp = rot2(uWarp * 0.12 * exp(-wr * 1.6)) * (p * (1.0 - pinch));
   }
 
   vec3 col = vec3(0.0);
   if (uMode < 0.001) {
-    col = renderChatWorld(wp, uTime, uEnergy, uLight);
+    col = renderChatWorld(wp, uv01, uTime, uEnergy, uLight);
   } else if (uMode > 0.999) {
     col = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
   } else {
-    vec3 cChat = renderChatWorld(wp, uTime, uEnergy, uLight);
+    vec3 cChat = renderChatWorld(wp, uv01, uTime, uEnergy, uLight);
     vec3 cTask = renderTaskWorld(wp, uv01, uTime, uEnergy, uLight);
     col = mix(cChat, cTask, smoothstep(0.0, 1.0, uMode));
   }
 
   if (uWarp > 0.001) {
     float ringPos = (1.0 - uWarp) * 0.92;
-    float wave = exp(-abs(wr - ringPos) * 18.0) * uWarp;
-    vec3 prism = mix(vec3(0.42, 0.58, 1.35), vec3(0.16, 1.28, 0.96), uMode);
-    col += prism * wave * (uLight > 0.5 ? 0.25 : 0.95);
+    float wave = exp(-abs(wr - ringPos) * 16.0) * uWarp;
+    vec3 prism = mix(vec3(0.22, 0.72, 1.15), vec3(0.18, 1.05, 0.88), uMode);
+    col += prism * wave * (uLight > 0.5 ? 0.22 : 0.76);
   }
 
   // Single-Pass Direct Mode (Tier 0 guaranteed 60-120 FPS on low-power GPUs: ACES tone map directly to screen!)
   if (uDirect > 0.5) {
     vec2 delta = uv01 - vec2(0.5, uFocusY);
     float r2 = dot(delta, delta);
-    float dxC = delta.x * 2.55;
+    float dxC = delta.x * 2.45;
     float readCorridor = exp(-(dxC * dxC)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
     if (uLight < 0.99) {
-      float expScale = mix(1.06, 0.84, uReading) * mix(1.0, 1.0 - 0.48 * readCorridor, uReading);
+      float expScale = mix(1.08, 0.90, uReading) * mix(1.0, 1.0 - 0.34 * readCorridor, uReading);
       vec3 x = col * expScale;
       vec3 mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-      float vig = 1.0 - smoothstep(0.28, 0.92, r2) * 0.22;
+      float vig = 1.0 - smoothstep(0.34, 0.98, r2) * 0.16;
       col = mix(mapped * vig, col, uLight);
     }
     if (uLight > 0.01) {
-      vec3 calmPearl = vec3(0.968, 0.978, 0.994);
-      col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.55), uLight);
+      vec3 calmPearl = vec3(0.968, 0.984, 0.996);
+      col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.48), uLight);
     }
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
@@ -735,7 +553,7 @@ void main() {
 
   // Encode wide-range HDR color into RGBA8 + dedicated alpha emissive bloom mask
   float peak = max(col.r, max(col.g, col.b));
-  float hdrMask = clamp((peak - 0.62) * 0.90, 0.0, 1.0) * mix(1.0, 0.25, uLight);
+  float hdrMask = clamp((peak - 0.46) * 0.92, 0.0, 1.0) * mix(1.0, 0.20, uLight);
   vec3 encoded = col / (1.0 + col * 0.42);
   gl_FragColor = vec4(clamp(encoded, 0.0, 1.0), hdrMask);
 }
@@ -825,20 +643,20 @@ void main() {
   vec3 bloom = texture2D(uBloom, vUv).rgb;
   vec3 flare = texture2D(uFlare, vUv).rgb;
 
-  float bloomGain = mix(0.82, 0.16, uLight) * (1.0 - uReading * 0.44);
-  vec3 col = scene + bloom * (0.86 * bloomGain) + flare * (0.28 * bloomGain);
+  float bloomGain = mix(0.68, 0.14, uLight) * (1.0 - uReading * 0.38);
+  vec3 col = scene + bloom * (0.76 * bloomGain) + flare * (0.20 * bloomGain);
 
-  float dxC = delta.x * 2.55;
+  float dxC = delta.x * 2.45;
   float readCorridor = exp(-(dxC * dxC)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
   if (uLight < 0.99) {
-    float expScale = mix(0.96, 0.80, uReading) * mix(1.0, 1.0 - 0.50 * readCorridor, uReading);
+    float expScale = mix(1.02, 0.86, uReading) * mix(1.0, 1.0 - 0.36 * readCorridor, uReading);
     vec3 mapped = acesTone(col * expScale);
-    float vig = 1.0 - smoothstep(0.28, 0.92, r2) * 0.22;
+    float vig = 1.0 - smoothstep(0.34, 0.98, r2) * 0.16;
     col = mix(mapped * vig, col, uLight);
   }
   if (uLight > 0.01) {
-    vec3 calmPearl = vec3(0.968, 0.978, 0.994);
-    col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.55), uLight);
+    vec3 calmPearl = vec3(0.968, 0.984, 0.996);
+    col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.48), uLight);
   }
 
   float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7)) - 0.5) / 255.0;
@@ -1119,23 +937,11 @@ void main() {
             uQuality: gl.getUniformLocation(progScene, "uQuality"),
             uDirect: gl.getUniformLocation(progScene, "uDirect"),
             uReading: gl.getUniformLocation(progScene, "uReading"),
-            uChatCamPos: gl.getUniformLocation(progScene, "uChatCamPos"),
-            uChatFwd: gl.getUniformLocation(progScene, "uChatFwd"),
-            uChatRight: gl.getUniformLocation(progScene, "uChatRight"),
-            uChatUp: gl.getUniformLocation(progScene, "uChatUp"),
-            uChatTilt: gl.getUniformLocation(progScene, "uChatTilt"),
-            uTaskRo: gl.getUniformLocation(progScene, "uTaskRo"),
-            uTaskFwd: gl.getUniformLocation(progScene, "uTaskFwd"),
-            uTaskRight: gl.getUniformLocation(progScene, "uTaskRight"),
-            uTaskUp: gl.getUniformLocation(progScene, "uTaskUp"),
-            uTaskRoll: gl.getUniformLocation(progScene, "uTaskRoll"),
-            uCoreY: gl.getUniformLocation(progScene, "uCoreY"),
-            uRotR1A: gl.getUniformLocation(progScene, "uRotR1A"),
-            uRotR1B: gl.getUniformLocation(progScene, "uRotR1B"),
-            uRotR2A: gl.getUniformLocation(progScene, "uRotR2A"),
-            uRotR2B: gl.getUniformLocation(progScene, "uRotR2B"),
-            uRotR3A: gl.getUniformLocation(progScene, "uRotR3A"),
-            uRotR3B: gl.getUniformLocation(progScene, "uRotR3B")
+            uAuroraPhase: gl.getUniformLocation(progScene, "uAuroraPhase"),
+            uAuroraDrift: gl.getUniformLocation(progScene, "uAuroraDrift"),
+            uScanPos: gl.getUniformLocation(progScene, "uScanPos"),
+            uScanGlow: gl.getUniformLocation(progScene, "uScanGlow"),
+            uTerrainOffset: gl.getUniformLocation(progScene, "uTerrainOffset")
           };
           uBloomH = {
             uTex: gl.getUniformLocation(progBloomH, "uTex"),
@@ -1157,7 +963,7 @@ void main() {
           };
 
           active = true;
-          bgRoot.dataset.glDiag = "rtx-4pass";
+          bgRoot.dataset.glDiag = "aurora-4pass";
           bgRoot.classList.add("has-webgl");
           return true;
         } catch (err) {
@@ -1247,66 +1053,21 @@ void main() {
         gl.uniform1f(uScene.uDirect, isDirect ? 1.0 : 0.0);
         gl.uniform1f(uScene.uReading, readingVal);
 
-        // Precompute Chat World camera basis ONCE per frame on CPU
-        const ptrNegY = -ptrY;
-        if (modeVal < 0.999) {
-          const tiltAng = -0.14 + ptrX * 0.05;
-          gl.uniform2f(uScene.uChatTilt, Math.cos(tiltAng), Math.sin(tiltAng));
-          const orbitYaw = ptrX * 0.30 + Math.sin(t * 0.07) * 0.05;
-          const cy = Math.cos(orbitYaw);
-          const sy = Math.sin(orbitYaw);
-          const camX = sy * -10.25;
-          const camY = 1.32 + ptrNegY * 0.56 + Math.sin(t * 0.12) * 0.06;
-          const camZ = cy * -10.25;
-          const invLen = 1 / Math.hypot(camX, camY, camZ);
-          const fwdX = -camX * invLen, fwdY = -camY * invLen, fwdZ = -camZ * invLen;
-          const rInv = 1 / Math.hypot(fwdZ, -fwdX);
-          const rX = fwdZ * rInv, rY = 0, rZ = -fwdX * rInv;
-          const uX = fwdY * rZ - fwdZ * rY;
-          const uY = fwdZ * rX - fwdX * rZ;
-          const uZ = fwdX * rY - fwdY * rX;
-          gl.uniform3f(uScene.uChatCamPos, camX, camY, camZ);
-          gl.uniform3f(uScene.uChatFwd, fwdX, fwdY, fwdZ);
-          gl.uniform3f(uScene.uChatRight, rX, rY, rZ);
-          gl.uniform3f(uScene.uChatUp, uX, uY, uZ);
-        }
-
-        // Precompute Task World camera + ALL 6 Dyson Reactor rotation cos/sin ONCE per frame on CPU
-        if (modeVal > 0.001) {
-          const flyZ = t * (1.55 + energyVal * 1.85);
-          const coreY = 0.18 + Math.sin(t * 0.9) * 0.02;
-          const roX = ptrX * 0.42;
-          const roY = 0.18 + ptrNegY * 0.22 + Math.sin(t * 0.55) * 0.02;
-          const roZ = flyZ;
-          const dx = -roX, dy = 0.18 - roY, dz = 7.4;
-          const invF = 1 / Math.hypot(dx, dy, dz);
-          const fwdX = dx * invF, fwdY = dy * invF, fwdZ = dz * invF;
-          const rInv = 1 / Math.hypot(fwdZ, -fwdX);
-          const rX = fwdZ * rInv, rY = 0, rZ = -fwdX * rInv;
-          const uX = fwdY * rZ - fwdZ * rY;
-          const uY = fwdZ * rX - fwdX * rZ;
-          const uZ = fwdX * rY - fwdY * rX;
-          const rollA = ptrX * 0.035;
-          const rotSpd = 0.55 + energyVal * 0.85;
-          const a1a = t * 0.42 * rotSpd;
-          const a1b = 0.52 + t * 0.28 * rotSpd;
-          const a2a = -t * 0.68 * rotSpd;
-          const a2b = 0.85 - t * 0.36 * rotSpd;
-          const a3a = t * 1.15 * rotSpd;
-          const a3b = t * 0.72 * rotSpd;
-          gl.uniform1f(uScene.uCoreY, coreY);
-          gl.uniform3f(uScene.uTaskRo, roX, roY, roZ);
-          gl.uniform3f(uScene.uTaskFwd, fwdX, fwdY, fwdZ);
-          gl.uniform3f(uScene.uTaskRight, rX, rY, rZ);
-          gl.uniform3f(uScene.uTaskUp, uX, uY, uZ);
-          gl.uniform2f(uScene.uTaskRoll, Math.cos(rollA), Math.sin(rollA));
-          gl.uniform2f(uScene.uRotR1A, Math.cos(a1a), Math.sin(a1a));
-          gl.uniform2f(uScene.uRotR1B, Math.cos(a1b), Math.sin(a1b));
-          gl.uniform2f(uScene.uRotR2A, Math.cos(a2a), Math.sin(a2a));
-          gl.uniform2f(uScene.uRotR2B, Math.cos(a2b), Math.sin(a2b));
-          gl.uniform2f(uScene.uRotR3A, Math.cos(a3a), Math.sin(a3a));
-          gl.uniform2f(uScene.uRotR3B, Math.cos(a3b), Math.sin(a3b));
-        }
+        // Precompute Aurora Silk ribbon phases & Polar Crystal Meridian scan kinematics ONCE per frame on CPU
+        const flowSpeed = 1 + energyVal * 0.55;
+        gl.uniform4f(
+          uScene.uAuroraPhase,
+          t * 0.14 * flowSpeed + 0.6,
+          t * 0.21 * flowSpeed + 2.1,
+          -t * 0.17 * flowSpeed + 4.0,
+          t * 0.24 * flowSpeed + 1.2
+        );
+        gl.uniform2f(uScene.uAuroraDrift, t * 0.28, t * 0.19);
+        const terrainGlide = t * (0.62 + energyVal * 1.15);
+        const scanSpeed = 4.2 + energyVal * 3.8;
+        gl.uniform1f(uScene.uScanPos, (t * scanSpeed) % 26.0);
+        gl.uniform1f(uScene.uScanGlow, 0.72 + energyVal * 0.55);
+        gl.uniform2f(uScene.uTerrainOffset, ptrX * 0.9, terrainGlide);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         if (isDirect) return;
 
@@ -1374,7 +1135,7 @@ void main() {
     let rafId = 0;
     let lastTs = 0;
     let elapsed = 0;
-    let modeMix = chatMode === "task" ? 1 : 0; // 0 = Chat (Gargantua), 1 = Task (Nexus Citadel)
+    let modeMix = chatMode === "task" ? 1 : 0; // 0 = Chat (Volumetric Aurora Silk), 1 = Task (Polar Crystal Meridian)
     let energyBoost = 0;
     let readingFocus = 0;
     let focusY = 0.44;
@@ -1593,11 +1354,103 @@ void main() {
     function drawChatCosmos(alpha, isLight, dt) {
       if (alpha <= 0.01) return;
       ctx.save();
-      ctx.globalAlpha = alpha * (glEngine.active ? 0.42 : 1);
-      const parX = px * 26;
-      const parY = py * 20;
+      const parX = px * 22;
+      const parY = py * 14;
 
-      // 1. Multi-depth twinkling starfield (full in 2D fallback; skipped when RTX 3D lensed starfield active)
+      // When WebGL2 Aurora Silk is active, render ONLY serene floating polar stardust & rare comets
+      // so the silky northern lights stay completely clean and luminous!
+      if (glEngine.active) {
+        ctx.globalAlpha = alpha * 0.65;
+        const dustCyan = isLight
+          ? getGlowSprite("ad-cyan-l", "rgba(14,165,233,0.45)", "rgba(56,189,248,0.14)", "rgba(56,189,248,0)")
+          : getGlowSprite("ad-cyan-d", "rgba(186,230,253,0.68)", "rgba(56,189,248,0.20)", "rgba(56,189,248,0)");
+        const dustMint = isLight
+          ? getGlowSprite("ad-mint-l", "rgba(13,148,136,0.40)", "rgba(45,212,191,0.12)", "rgba(45,212,191,0)")
+          : getGlowSprite("ad-mint-d", "rgba(167,243,208,0.62)", "rgba(45,212,191,0.18)", "rgba(45,212,191,0)");
+        for (let i = 0; i < 24; i += 1) {
+          const s = stars[i];
+          const sx = ((s.x * width + parX * s.z * 0.65 + elapsed * 3.5 * s.z) % width + width) % width;
+          const sy = ((s.y * height + parY * s.z * 0.45 - elapsed * 2.2 * s.z) % height + height) % height;
+          // Keep the center greeting & text area serene
+          const dxN = (sx / Math.max(1, width) - 0.5) * 2.2;
+          const dyN = (sy / Math.max(1, height) - focusY) * 2.4;
+          if (dxN * dxN + dyN * dyN < 0.45) continue;
+          const tw = 0.45 + 0.55 * Math.sin(elapsed * s.twinkleSpeed * 0.75 + s.phase);
+          const rad = (2.8 + s.size * 2.2) * (0.75 + 0.25 * tw);
+          ctx.globalAlpha = alpha * tw * (isLight ? 0.35 : 0.52);
+          ctx.drawImage(i % 2 === 0 ? dustCyan : dustMint, sx - rad, sy - rad, rad * 2, rad * 2);
+        }
+        ctx.globalAlpha = alpha * 0.72;
+        if (dt > 0 && !comet && elapsed >= nextCometAt) {
+          const fromLeft = rand() > 0.45;
+          comet = {
+            x: fromLeft ? width * (0.04 + rand() * 0.28) : width * (0.68 + rand() * 0.28),
+            y: height * (0.05 + rand() * 0.22),
+            vx: (fromLeft ? 1 : -1) * (240 + rand() * 180),
+            vy: 64 + rand() * 72,
+            life: 0,
+            maxLife: 1.05 + rand() * 0.55
+          };
+        }
+        if (comet) {
+          if (dt > 0) {
+            comet.x += comet.vx * dt;
+            comet.y += comet.vy * dt;
+            comet.life += dt;
+          }
+          const p = comet.life / comet.maxLife;
+          if (p >= 1) {
+            comet = null;
+            nextCometAt = elapsed + 5.2 + rand() * 4.8;
+          } else {
+            const fade = Math.sin(p * Math.PI);
+            const tailX = comet.x - comet.vx * 0.26;
+            const tailY = comet.y - comet.vy * 0.26;
+            const cg = ctx.createLinearGradient(comet.x, comet.y, tailX, tailY);
+            cg.addColorStop(0, isLight ? `rgba(14,165,233,${0.55 * fade})` : `rgba(224,242,254,${0.82 * fade})`);
+            cg.addColorStop(0.45, isLight ? `rgba(45,212,191,${0.25 * fade})` : `rgba(56,189,248,${0.40 * fade})`);
+            cg.addColorStop(1, "rgba(99,102,241,0)");
+            ctx.strokeStyle = cg;
+            ctx.lineWidth = 1.6;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(comet.x, comet.y);
+            ctx.lineTo(tailX, tailY);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+        return;
+      }
+
+      // 2D Canvas Fallback: layered polar aurora ribbons + delicate starfield
+      ctx.globalAlpha = alpha;
+      for (let rIdx = 0; rIdx < 3; rIdx += 1) {
+        const yBase = height * (0.20 + rIdx * 0.11);
+        const amp = height * (0.045 + rIdx * 0.015);
+        const grad = ctx.createLinearGradient(0, yBase - amp * 2.2, 0, yBase + amp * 2.6);
+        if (isLight) {
+          grad.addColorStop(0, "rgba(56,189,248,0)");
+          grad.addColorStop(0.45, rIdx === 1 ? "rgba(45,212,191,0.16)" : "rgba(99,102,241,0.14)");
+          grad.addColorStop(1, "rgba(56,189,248,0)");
+        } else {
+          grad.addColorStop(0, "rgba(99,102,241,0)");
+          grad.addColorStop(0.45, rIdx === 0 ? "rgba(99,102,241,0.20)" : rIdx === 1 ? "rgba(34,211,238,0.22)" : "rgba(45,212,191,0.16)");
+          grad.addColorStop(1, "rgba(14,165,233,0)");
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, yBase - amp * 2.4);
+        for (let x = 0; x <= width; x += 28) {
+          const nx = x / Math.max(1, width);
+          const wave = Math.sin(nx * 4.2 + elapsed * (0.24 + rIdx * 0.08) + rIdx * 1.9 + px * 0.4) * amp;
+          ctx.lineTo(x, yBase + wave);
+        }
+        ctx.lineTo(width, yBase + amp * 2.4);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // 1. Multi-depth twinkling starfield (full in 2D fallback)
       if (!glEngine.active) {
       for (let i = 0; i < stars.length; i += 1) {
         const s = stars[i];
@@ -1770,7 +1623,7 @@ void main() {
       }
       ctx.fill();
 
-      // 3. Precision 3D-Projected Sacred-Geometry Astrolabe (2D fallback; keep 3D Gargantua unobstructed when WebGL active)
+      // 3. Soft distant orbital halo (2D fallback only)
       if (!glEngine.active) {
       const cx = width * 0.5;
       const cy = height * focusY;
@@ -1914,14 +1767,76 @@ void main() {
       if (alpha <= 0.01) return;
       ctx.save();
       ctx.globalAlpha = alpha;
-      const parX = px * 20;
-      const parY = py * 14;
+      const parX = px * 16;
+      const parY = py * 12;
+
+      // When WebGL2 Polar Crystal Meridian is active, keep the glacial horizon pure:
+      // add only subtle polar ice-crystal motes & restrained bottom-corner harmonic bars!
+      if (glEngine.active) {
+        const moteCyan = isLight
+          ? getGlowSprite("tm-cyan-l", "rgba(14,165,233,0.42)", "rgba(56,189,248,0.12)", "rgba(56,189,248,0)")
+          : getGlowSprite("tm-cyan-d", "rgba(186,230,253,0.68)", "rgba(56,189,248,0.18)", "rgba(56,189,248,0)");
+        const moteMint = isLight
+          ? getGlowSprite("tm-mint-l", "rgba(13,148,136,0.38)", "rgba(45,212,191,0.10)", "rgba(45,212,191,0)")
+          : getGlowSprite("tm-mint-d", "rgba(167,243,208,0.62)", "rgba(45,212,191,0.16)", "rgba(45,212,191,0)");
+        const spSpeed = 1 + energyBoost * 0.85;
+        for (let i = 0; i < 20; i += 1) {
+          const sp = sparks[i];
+          if (dt > 0) {
+            sp.y -= sp.vy * 0.55 * dt * spSpeed;
+            if (sp.y < -0.04) {
+              sp.y = 1.04;
+              sp.x = rand();
+            }
+          }
+          const sx = sp.x * width + parX * 0.45;
+          const sy = sp.y * height + parY * 0.35;
+          const dxN = (sx / Math.max(1, width) - 0.5) * 2.2;
+          if (Math.abs(dxN) < 0.62 && sy > height * 0.18 && sy < height * 0.72) continue;
+          const flicker = 0.4 + 0.6 * Math.sin(elapsed * 2.1 + sp.phase);
+          const edgeFade = Math.min(1, sp.y * 4, (1 - sp.y) * 4);
+          const rad = (2.6 + sp.size * 1.9) * (0.75 + 0.25 * flicker);
+          ctx.globalAlpha = alpha * edgeFade * flicker * (isLight ? 0.34 : 0.52);
+          ctx.drawImage(sp.isGold ? moteMint : moteCyan, sx - rad, sy - rad, rad * 2, rad * 2);
+        }
+        ctx.globalAlpha = alpha * (isLight ? 0.52 : 0.68);
+        if (width >= 540) {
+          const barCount = 10;
+          const barW = 2.5;
+          const barGap = 4;
+          const specW = barCount * (barW + barGap);
+          const baseY = height - 24;
+          const accentFill = isLight ? "rgba(13,148,136,0.36)" : `rgba(45,212,191,${0.44 + energyBoost * 0.26})`;
+          const mainFill = isLight ? "rgba(2,132,199,0.28)" : `rgba(56,189,248,${0.30 + energyBoost * 0.24})`;
+          const freq = 1.6 + energyBoost * 2.4;
+          const maxH = 11 + energyBoost * 9;
+          for (let pass = 0; pass < 2; pass += 1) {
+            ctx.fillStyle = pass === 0 ? accentFill : mainFill;
+            for (let sIdx = 0; sIdx < 2; sIdx += 1) {
+              const startX = sIdx === 0 ? 22 : width - 22 - specW;
+              const sidePhase = sIdx === 1 ? 1.5 : 0;
+              for (let b = 0; b < barCount; b += 1) {
+                if ((b % 3 === 0) !== (pass === 0)) continue;
+                const wave = 0.24 + 0.76 * Math.abs(Math.sin(elapsed * freq + b * 0.52 + sidePhase) * Math.cos(elapsed * 0.72 + b * 0.28));
+                const h = 3 + wave * maxH;
+                ctx.fillRect(startX + b * (barW + barGap), baseY - h, barW, h);
+              }
+            }
+          }
+          ctx.fillStyle = isLight ? "rgba(14,165,233,0.18)" : "rgba(56,189,248,0.22)";
+          ctx.fillRect(22, baseY + 3, specW - barGap, 1);
+          ctx.fillRect(width - 22 - specW, baseY + 3, specW - barGap, 1);
+        }
+        ctx.restore();
+        return;
+      }
+
       const cx = width * 0.5;
       const cy = height * focusY;
       const coreR = Math.min(width, height) * 0.31;
       const rotBoost = 1 + energyBoost * 1.45;
 
-      // 1. Tactical holographic radar / lidar reticle core (subtle outer framing when 3D Dyson Reactor active)
+      // 1. Tactical holographic meridian reticle core (2D fallback only)
       ctx.save();
       if (glEngine.active) ctx.globalAlpha = alpha * 0.36;
       ctx.translate(cx, cy);
@@ -2216,7 +2131,8 @@ void main() {
           const stepY = hexR * 1.5;
           ctx.lineWidth = 1.05;
           const cellR = hexR - 1.5;
-          ctx.strokeStyle = isLight ? `rgba(13,148,136,${0.18 * fade})` : `rgba(34,211,238,${0.32 * fade})`;
+          const isLightHex = isLight ? `rgba(14,165,233,${0.18 * fade})` : `rgba(56,189,248,${0.30 * fade})`;
+          ctx.strokeStyle = isLightHex;
           ctx.beginPath();
           for (let row = -1; row * stepY <= height + hexR; row += 1) {
             const hy = row * stepY;
@@ -2295,9 +2211,9 @@ void main() {
             const flare = Math.sin((p / 0.34) * Math.PI);
             const bloomR = Math.min(width, height) * (0.28 + easeOut3(p / 0.34) * 0.35);
             const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
-            bg.addColorStop(0, isLight ? `rgba(13,148,136,${0.26 * flare})` : `rgba(217,241,108,${0.42 * flare})`);
-            bg.addColorStop(0.38, isLight ? `rgba(8,145,178,${0.14 * flare})` : `rgba(34,211,238,${0.26 * flare})`);
-            bg.addColorStop(1, "rgba(16,185,129,0)");
+            bg.addColorStop(0, isLight ? `rgba(13,148,136,${0.22 * flare})` : `rgba(125,211,252,${0.38 * flare})`);
+            bg.addColorStop(0.38, isLight ? `rgba(8,145,178,${0.12 * flare})` : `rgba(45,212,191,${0.22 * flare})`);
+            bg.addColorStop(1, "rgba(14,165,233,0)");
             ctx.fillStyle = bg;
             ctx.beginPath();
             ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
@@ -2314,10 +2230,10 @@ void main() {
             ctx.lineWidth = pass === 2 ? 1.15 : 1.85;
             ctx.strokeStyle =
               pass === 0
-                ? isLight ? `rgba(8,145,178,${0.44 * wFade})` : `rgba(34,211,238,${0.62 * wFade})`
+                ? isLight ? `rgba(8,145,178,${0.44 * wFade})` : `rgba(56,189,248,${0.62 * wFade})`
                 : pass === 1
-                  ? isLight ? `rgba(101,163,13,${0.42 * wFade})` : `rgba(217,241,108,${0.62 * wFade})`
-                  : isLight ? `rgba(13,148,136,${0.68 * wFade})` : `rgba(236,253,245,${0.92 * wFade})`;
+                  ? isLight ? `rgba(13,148,136,${0.42 * wFade})` : `rgba(45,212,191,${0.62 * wFade})`
+                  : isLight ? `rgba(14,165,233,${0.68 * wFade})` : `rgba(224,242,254,${0.92 * wFade})`;
             ctx.beginPath();
             for (let i = 0; i < transitionFx.rays.length; i += 1) {
               const ray = transitionFx.rays[i];
