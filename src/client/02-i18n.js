@@ -572,7 +572,9 @@
       errImageUnavailable: "AI 繪圖引擎尚未就緒，請稍後再試。",
       errImageFailed: "AI 繪圖暫時忙碌或無法生成，請換個描述再試。",
       errInvalidImagePrompt: "請輸入想製作圖片嘅描述文字。",
-      errChatQuotaExceeded: "今日帳戶 AI 對話免費額度已用完，聽日 00:00 UTC 自動重置。"
+      errChatQuotaExceeded: "今日帳戶 AI 對話免費額度已用完，聽日 00:00 UTC 自動重置。",
+      errSecurityBlocked: "請求已被企業安全防火牆攔截，如有誤判請稍候或聯絡管理員。",
+      errServiceLockdown: "系統正處於緊急安全鎖定模式，暫停一般操作，請稍後再試。"
     },
     "zh-Hans": {
       pageTitle: "ChatDOG — 好点子，值得有人同行",
@@ -878,7 +880,9 @@
       errImageUnavailable: "AI 绘图引擎尚未就绪，请稍后再试。",
       errImageFailed: "AI 绘图暂时忙碌或无法生成，请换个描述再试。",
       errInvalidImagePrompt: "请输入想制作图片的描述文字。",
-      errChatQuotaExceeded: "今日账户 AI 对话免费额度已用完，明天 00:00 UTC 自动重置。"
+      errChatQuotaExceeded: "今日账户 AI 对话免费额度已用完，明天 00:00 UTC 自动重置。",
+      errSecurityBlocked: "请求已被企业安全防火墙拦截，如有误判请稍候或联系管理员。",
+      errServiceLockdown: "系统正处于紧急安全锁定模式，暂停常规操作，请稍后再试。"
     },
     en: {
       pageTitle: "ChatDOG — Good company for big ideas",
@@ -1184,7 +1188,9 @@
       errImageUnavailable: "AI image engine is unavailable right now.",
       errImageFailed: "Image generation failed temporarily. Please try a different prompt.",
       errInvalidImagePrompt: "Please enter a description for the image you want to create.",
-      errChatQuotaExceeded: "Your daily free AI chat quota is used up. Resets at 00:00 UTC."
+      errChatQuotaExceeded: "Your daily free AI chat quota is used up. Resets at 00:00 UTC.",
+      errSecurityBlocked: "Request blocked by the Enterprise Security Shield. Please try again later or contact an administrator.",
+      errServiceLockdown: "System is currently in emergency security lockdown mode. Please try again later."
     },
     ja: {
       pageTitle: "ChatDOG — いいアイデアに、いい仲間を",
@@ -1490,7 +1496,9 @@
       errImageUnavailable: "画像生成エンジンは現在利用できません。",
       errImageFailed: "画像生成に失敗しました。別の説明で再度お試しください。",
       errInvalidImagePrompt: "生成したい画像の説明を入力してください。",
-      errChatQuotaExceeded: "本日の AI チャット無料枠を使い切りました（00:00 UTC リセット）。"
+      errChatQuotaExceeded: "本日の AI チャット無料枠を使い切りました（00:00 UTC リセット）。",
+      errSecurityBlocked: "リクエストはエンタープライズセキュリティファイアウォールによりブロックされました。",
+      errServiceLockdown: "現在システムは緊急セキュリティロックダウン中です。しばらくしてから再試行してください。"
     }
   };
 

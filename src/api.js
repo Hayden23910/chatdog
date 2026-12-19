@@ -55,6 +55,17 @@ import {
 } from "./db.js";
 import { getModelPoolHealth } from "./chat.js";
 import { getImageStudioStats } from "./image.js";
+import {
+  blockIpManually,
+  checkLoginLockout,
+  clearLoginFailures,
+  getSecurityDashboardSnapshot,
+  getSecurityPolicy,
+  recordLoginFailure,
+  recordSecurityEvent,
+  unlockSecurityLockout,
+  updateSecurityPolicy
+} from "./security.js";
 import { checkRateLimit } from "./rate-limit.js";
 import { renderUpgradePage } from "./pages.js";
 
@@ -167,15 +178,25 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
     return page;
   }
 
+  const ip = getClientIp(request);
+
   const isMutating = request.method !== "GET" && request.method !== "HEAD";
   if (!isSameOriginRequest(request, { requireOrigin: isMutating })) {
+    if (env?.DB) {
+      await recordSecurityEvent(env.DB, {
+        severity: "high",
+        eventType: "forbidden_origin",
+        ip,
+        path,
+        detail: `Cross-origin ${request.method} blocked (Origin: ${String(request.headers.get("Origin") || "none").slice(0, 80)})`
+      });
+    }
     return failResponse("forbidden_origin", "只接受來自 ChatDOG 網站嘅請求。", 403);
   }
 
-  const ip = getClientIp(request);
-
   try {
     const db = requireDb(env);
+    const secPolicy = await getSecurityPolicy(db, Date.now()).catch(() => ({ defenseLevel: "normal" }));
 
     // --- Auth: Me ---
     if (path === "/api/auth/me" && request.method === "GET") {
@@ -187,8 +208,12 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
 
     // --- Auth: Register ---
     if (path === "/api/auth/register" && request.method === "POST") {
-      if (String(env?.CHATDOG_SIGNUP_CLOSED || "").trim().toLowerCase() === "true") {
-        return failResponse("signup_closed", "目前暫停公開註冊，請聯絡管理員。", 403);
+      if (
+        String(env?.CHATDOG_SIGNUP_CLOSED || "").trim().toLowerCase() === "true" ||
+        secPolicy.defenseLevel === "elevated" ||
+        secPolicy.defenseLevel === "lockdown"
+      ) {
+        return failResponse("signup_closed", "目前系統安全戒備中，暫停公開註冊，請聯絡管理員。", 403);
       }
       enforceRateLimit("register-ip", ip, 10, 10 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
@@ -200,14 +225,41 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
 
     // --- Auth: Login ---
     if (path === "/api/auth/login" && request.method === "POST") {
-      enforceRateLimit("login-ip", ip, 20, 5 * 60 * 1000);
+      const loginIpCap = secPolicy.defenseLevel === "normal" ? 20 : 10;
+      const loginUserCap = secPolicy.defenseLevel === "normal" ? 12 : 6;
+      enforceRateLimit("login-ip", ip, loginIpCap, 5 * 60 * 1000);
       const body = await readJsonBody(request, 64 * 1024);
       const normalizedUser = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
       if (normalizedUser) {
-        enforceRateLimit("login-user", `${ip}:${normalizedUser}`, 12, 5 * 60 * 1000);
+        enforceRateLimit("login-user", `${ip}:${normalizedUser}`, loginUserCap, 5 * 60 * 1000);
+      }
+      const d1Lock = await checkLoginLockout(db, ip, normalizedUser);
+      if (d1Lock.locked) {
+        return failResponse(
+          "rate_limited",
+          "登入連續失敗過多，系統已啟動分散式防暴力破解鎖定，請稍候再試。",
+          429,
+          { "Retry-After": String(d1Lock.retryAfterSeconds) },
+          { reason: "account_locked" }
+        );
       }
       await verifyTurnstileToken(request, env, body, "login", fetchImpl);
-      const user = await authenticateUser(env, body.username, body.password, body.adminCode);
+      let user;
+      try {
+        user = await authenticateUser(env, body.username, body.password, body.adminCode);
+      } catch (authError) {
+        if (authError instanceof AppError && (authError.status === 401 || authError.status === 403 || authError.status === 404)) {
+          await recordLoginFailure(db, {
+            ip,
+            username: normalizedUser,
+            isAdminFailure: authError.code === "admin_verification_failed",
+            path,
+            detail: authError.code
+          });
+        }
+        throw authError;
+      }
+      await clearLoginFailures(db, normalizedUser);
       const session = await createSession(request, db, user.id, ctx);
       return jsonResponse({ ok: true, user: toPublicUser(user) }, 200, { "Set-Cookie": session.cookie });
     }
@@ -755,7 +807,10 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
       enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
       const startedAt = Date.now();
       const { users, summary, requests, auditLogs, expiredSessions, smartQuota } = await getAdminOverview(db, startedAt);
-      const imageStudio = await getImageStudioStats(db, env, startedAt).catch(() => null);
+      const [imageStudio, securityShield] = await Promise.all([
+        getImageStudioStats(db, env, startedAt).catch(() => null),
+        getSecurityDashboardSnapshot(db, env, startedAt).catch(() => null)
+      ]);
       const d1LatencyMs = Math.max(0, Date.now() - startedAt);
       return jsonResponse({
         ok: true,
@@ -771,6 +826,7 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
           modelPools: getModelPoolHealth(Date.now()),
           ...(imageStudio ? { imageStudio } : {}),
           ...(smartQuota ? { smartQuota } : {}),
+          ...(securityShield ? { securityShield } : {}),
           keyShield: {
             configured: Boolean(
               typeof env?.GEMINI_API_KEY === "string" &&
@@ -806,6 +862,41 @@ export async function handleApiRequest(request, env, ctx = null, fetchImpl = fet
       const body = await readJsonBody(request, 32 * 1024);
       const result = await bulkUpdateMembers(db, admin, body.userIds, body.action, { ip, now: Date.now() });
       return jsonResponse({ ok: true, ...result });
+    }
+
+    // --- Admin: Enterprise Security SOC Dashboard & Incident Response ---
+    if (path === "/api/admin/security" && request.method === "GET") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-read", admin.id, 120, 60 * 1000);
+      const securityShield = await getSecurityDashboardSnapshot(db, env, Date.now());
+      return jsonResponse({ ok: true, securityShield });
+    }
+    if (path === "/api/admin/security/policy" && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 30, 60 * 1000);
+      const body = await readJsonBody(request, 8 * 1024);
+      const policy = await updateSecurityPolicy(db, body.defenseLevel, { actor: admin, ip });
+      const securityShield = await getSecurityDashboardSnapshot(db, env, Date.now());
+      return jsonResponse({ ok: true, policy, securityShield });
+    }
+    if (path === "/api/admin/security/block-ip" && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 30, 60 * 1000);
+      const body = await readJsonBody(request, 8 * 1024);
+      const blocked = await blockIpManually(db, body.ip, {
+        durationMinutes: body.durationMinutes,
+        reason: body.reason,
+        actor: admin,
+        actorIp: ip
+      });
+      return jsonResponse({ ok: true, blocked });
+    }
+    if (path === "/api/admin/security/unlock" && request.method === "POST") {
+      const admin = await requireAdminUser(request, env);
+      enforceRateLimit("admin-patch", admin.id, 30, 60 * 1000);
+      const body = await readJsonBody(request, 8 * 1024);
+      const unlocked = await unlockSecurityLockout(db, body.lockKey, { actor: admin, actorIp: ip });
+      return jsonResponse({ ok: true, ...unlocked });
     }
 
     // --- Admin: Configure Global Smart Dynamic Quota Mode ---

@@ -5283,6 +5283,277 @@ test("v2.12.5 Traditional Chinese default reply language & explicit language swi
   }
 });
 
+test("v2.13.0 Enterprise Zero-Trust Security Shield: HSTS/CORP/CSP, Edge WAF auto-ban, JSON sanitizer, D1 lockout & SOC controls", async () => {
+  resetRateLimitsForTests();
+  const env = makeEnv();
+
+  // 1. Enterprise security headers on root & API responses
+  const rootRes = await handleFetch(makeReq("/"), env);
+  assert.equal(rootRes.status, 200);
+  assert.match(rootRes.headers.get("Strict-Transport-Security") || "", /max-age=63072000; includeSubDomains; preload/);
+  assert.equal(rootRes.headers.get("Cross-Origin-Resource-Policy"), "same-origin");
+  assert.equal(rootRes.headers.get("Origin-Agent-Cluster"), "?1");
+  assert.equal(rootRes.headers.get("X-Permitted-Cross-Domain-Policies"), "none");
+  assert.equal(rootRes.headers.get("X-DNS-Prefetch-Control"), "off");
+  assert.match(rootRes.headers.get("Content-Security-Policy") || "", /object-src 'none'/);
+
+  // 2. Edge WAF: illegal method, URI bomb, SQLi, XSS, scanner UA, and 3-strike automatic D1 IP ban
+  const propfindRes = await handleFetch(new Request(`${ORIGIN}/`, { method: "PROPFIND", headers: { "CF-Connecting-IP": "198.51.100.10" } }), env);
+  assert.equal(propfindRes.status, 405);
+  assert.ok(propfindRes.headers.get("X-Request-Id"));
+
+  const longUriRes = await handleFetch(makeReq(`/?q=${"a".repeat(2200)}`, { ip: "198.51.100.11" }), env);
+  assert.equal(longUriRes.status, 414);
+
+  const sqliRes = await handleFetch(makeReq("/?q=1%20UNION%20SELECT%20password%20FROM%20users", { ip: "198.51.100.12" }), env);
+  assert.equal(sqliRes.status, 403);
+  assert.equal((await sqliRes.json()).error.code, "security_blocked");
+
+  const xssRes = await handleFetch(makeReq("/?q=%3Cscript%3Ealert(1)%3C/script%3E", { ip: "198.51.100.13" }), env);
+  assert.equal(xssRes.status, 403);
+
+  const botUaRes = await handleFetch(
+    new Request(`${ORIGIN}/`, {
+      method: "GET",
+      headers: { "CF-Connecting-IP": "198.51.100.14", "User-Agent": "sqlmap/1.7.11" }
+    }),
+    env
+  );
+  assert.equal(botUaRes.status, 403);
+
+  const attackerIp = "198.51.100.55";
+  for (const probePath of ["/.env", "/wp-login.php", "/.git/config"]) {
+    const probeRes = await handleFetch(makeReq(probePath, { ip: attackerIp }), env);
+    assert.equal(probeRes.status, 403);
+  }
+  // 4th request from attackerIp — even a benign GET / — is now auto-banned via D1!
+  const bannedRootRes = await handleFetch(makeReq("/", { ip: attackerIp }), env);
+  assert.equal(bannedRootRes.status, 403);
+  assert.equal((await bannedRootRes.json()).error.code, "security_blocked");
+  assert.ok(Number(bannedRootRes.headers.get("Retry-After")) >= 60);
+
+  // 3. JSON Prototype-Pollution & Deep-Nesting DoS Protection
+  const protoReq = new Request(`${ORIGIN}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: ORIGIN,
+      "Sec-Fetch-Site": "same-origin",
+      "CF-Connecting-IP": "198.51.100.20"
+    },
+    body: '{"username":"test","__proto__":{"role":"admin"}}'
+  });
+  const protoRes = await handleFetch(protoReq, env);
+  assert.equal(protoRes.status, 400);
+  assert.equal((await protoRes.json()).error.code, "invalid_json");
+
+  let deepPayload = '{"a":1}';
+  for (let i = 0; i < 22; i += 1) deepPayload = `{"n":${deepPayload}}`;
+  const deepReq = new Request(`${ORIGIN}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: ORIGIN,
+      "Sec-Fetch-Site": "same-origin",
+      "CF-Connecting-IP": "198.51.100.21"
+    },
+    body: deepPayload
+  });
+  const deepRes = await handleFetch(deepReq, env);
+  assert.equal(deepRes.status, 400);
+  assert.equal((await deepRes.json()).error.code, "invalid_json");
+
+  // 4. D1 Distributed Brute-Force Lockout survives volatile isolate rate-limit resets
+  const adminIp = "203.0.113.80";
+  const adminReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      ip: adminIp,
+      body: { username: "Hayden", password: "AdminPassword123!", adminCode: env.CHATDOG_ADMIN_PASSWORD }
+    }),
+    env
+  );
+  assert.equal(adminReg.status, 201);
+  const adminCookie = extractCookie(adminReg);
+
+  const memReg = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      ip: "203.0.113.81",
+      body: { username: "BruteTarget", password: "Password123!" }
+    }),
+    env
+  );
+  assert.equal(memReg.status, 201);
+
+  for (let i = 0; i < 5; i += 1) {
+    resetRateLimitsForTests(); // Simulate rotating across fresh Cloudflare edge PoP isolates
+    const failLogin = await handleFetch(
+      makeReq("/api/auth/login", {
+        method: "POST",
+        ip: `203.0.113.${100 + i}`,
+        body: { username: "BruteTarget", password: "WrongPassword9!" }
+      }),
+      env
+    );
+    assert.equal(failLogin.status, 401);
+  }
+  resetRateLimitsForTests();
+  const lockedLogin = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      ip: "203.0.113.120",
+      body: { username: "BruteTarget", password: "Password123!" }
+    }),
+    env
+  );
+  assert.equal(lockedLogin.status, 429);
+  const lockedJson = await lockedLogin.json();
+  assert.equal(lockedJson.error.code, "rate_limited");
+  assert.equal(lockedJson.error.reason, "account_locked");
+
+  // 5. Admin SOC: unlock lockout, manual IP block (plus self-block refusal), defense policy elevated & lockdown
+  const unlockRes = await handleFetch(
+    makeReq("/api/admin/security/unlock", {
+      method: "POST",
+      cookie: adminCookie,
+      ip: adminIp,
+      body: { lockKey: "login_user:brutetarget" }
+    }),
+    env
+  );
+  assert.equal(unlockRes.status, 200);
+
+  resetRateLimitsForTests();
+  const recoveredLogin = await handleFetch(
+    makeReq("/api/auth/login", {
+      method: "POST",
+      ip: "203.0.113.121",
+      body: { username: "BruteTarget", password: "Password123!" }
+    }),
+    env
+  );
+  assert.equal(recoveredLogin.status, 200);
+
+  // Refuse blocking admin's own IP
+  const selfBlockRes = await handleFetch(
+    makeReq("/api/admin/security/block-ip", {
+      method: "POST",
+      cookie: adminCookie,
+      ip: adminIp,
+      body: { ip: adminIp, durationMinutes: 30 }
+    }),
+    env
+  );
+  assert.equal(selfBlockRes.status, 400);
+  assert.equal((await selfBlockRes.json()).error.code, "invalid_ip");
+
+  // Block external attacker IP manually
+  const blockIpRes = await handleFetch(
+    makeReq("/api/admin/security/block-ip", {
+      method: "POST",
+      cookie: adminCookie,
+      ip: adminIp,
+      body: { ip: "198.51.100.77", durationMinutes: 30, reason: "DDoS burst" }
+    }),
+    env
+  );
+  assert.equal(blockIpRes.status, 200);
+  const manualBlocked = await handleFetch(makeReq("/", { ip: "198.51.100.77" }), env);
+  assert.equal(manualBlocked.status, 403);
+
+  // Elevated defense level closes public signup
+  const elevRes = await handleFetch(
+    makeReq("/api/admin/security/policy", {
+      method: "POST",
+      cookie: adminCookie,
+      ip: adminIp,
+      body: { defenseLevel: "elevated" }
+    }),
+    env
+  );
+  assert.equal(elevRes.status, 200);
+  const blockedSignup = await handleFetch(
+    makeReq("/api/auth/register", {
+      method: "POST",
+      ip: "203.0.113.130",
+      body: { username: "BlockedSignup", password: "Password123!" }
+    }),
+    env
+  );
+  assert.equal(blockedSignup.status, 403);
+  assert.equal((await blockedSignup.json()).error.code, "signup_closed");
+
+  // Lockdown defense level blocks /api/chat (503 service_lockdown) while keeping /api/admin/overview alive
+  const lockRes = await handleFetch(
+    makeReq("/api/admin/security/policy", {
+      method: "POST",
+      cookie: adminCookie,
+      ip: adminIp,
+      body: { defenseLevel: "lockdown" }
+    }),
+    env
+  );
+  assert.equal(lockRes.status, 200);
+  const lockedChat = await handleFetch(
+    makeReq("/api/chat", {
+      method: "POST",
+      cookie: extractCookie(recoveredLogin),
+      ip: "203.0.113.121",
+      body: { mode: "chat", messages: [{ role: "user", content: "hi" }] }
+    }),
+    env
+  );
+  assert.equal(lockedChat.status, 503);
+  assert.equal((await lockedChat.json()).error.code, "service_lockdown");
+
+  const overviewRes = await handleFetch(makeReq("/api/admin/overview", { cookie: adminCookie, ip: adminIp }), env);
+  assert.equal(overviewRes.status, 200);
+  const ov = await overviewRes.json();
+  assert.equal(ov.health.securityShield.defenseLevel, "lockdown");
+  assert.ok(ov.health.securityShield.blocked24h >= 6);
+  assert.ok(ov.health.securityShield.activeLockoutsCount >= 2);
+  assert.equal(ov.health.securityShield.layers.hstsPreload, true);
+  assert.equal(ov.health.securityShield.layers.edgeWafScannerShield, true);
+
+  // Restore normal mode
+  const normRes = await handleFetch(
+    makeReq("/api/admin/security/policy", {
+      method: "POST",
+      cookie: adminCookie,
+      ip: adminIp,
+      body: { defenseLevel: "normal" }
+    }),
+    env
+  );
+  assert.equal(normRes.status, 200);
+
+  // 6. Admin SOC HTML + built frontend bundle contain all markers cleanly without .innerHTML or flash
+  const adminHtml = await (await handleFetch(makeReq("/admin", { cookie: adminCookie, ip: adminIp }), env)).text();
+  for (const marker of [
+    "security-shield-badge",
+    "security-defense-mode",
+    "security-section",
+    "security-block-ip-input",
+    "security-lockouts",
+    "security-events"
+  ]) {
+    assert.ok(adminHtml.includes(marker), `Expected /admin SOC marker: ${marker}`);
+  }
+  for (const marker of [
+    "renderSecuritySoc",
+    "/api/admin/security/policy",
+    "/api/admin/security/block-ip",
+    "/api/admin/security/unlock",
+    "errSecurityBlocked",
+    "errServiceLockdown"
+  ]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected PUBLIC_APP_JS SOC marker: ${marker}`);
+  }
+  assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
+  assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
+});
+
 
 
 
