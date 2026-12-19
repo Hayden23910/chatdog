@@ -1,5 +1,6 @@
   // Clean background for full-screen playback or capture, before account startup.
-  if (new URLSearchParams(location.search).get("background") === "meadow") {
+  const landscapeName = new URLSearchParams(location.search).get("background");
+  if (landscapeName === "meadow" || landscapeName === "aurora") {
     // Optional frame index for deterministic 3840x2160, 60 Hz capture.
     const index = new URLSearchParams(location.search).get("frame");
     const capture = index !== null && /^\d{1,4}$/.test(index) && Number(index) < 1920;
@@ -82,7 +83,7 @@
       const dt = last == null ? 0 : (now-last)/1000;
       last = now;
       time = (time + dt) % 32;
-      landscape.render(time,1,0,0,0,0,0,dt,0,0.5,Boolean(presenter));
+      landscape.render(time,landscapeName === "aurora" ? 0 : 1,0,0,0,0,0,dt,0,0.5,Boolean(presenter));
       presenter?.();
       if (!capture && !motion.matches && !document.hidden) frame = requestAnimationFrame(paint);
     }
