@@ -5547,6 +5547,7 @@ test("v2.13.0 Enterprise Zero-Trust Security Shield: HSTS/CORP/CSP, Edge WAF aut
   const adminHtml = await (await handleFetch(makeReq("/admin", { cookie: adminCookie, ip: adminIp }), env)).text();
   for (const marker of [
     "security-shield-badge",
+    'VC防禦 <b id="security-shield-level">',
     "security-defense-mode",
     "security-section",
     "security-block-ip-input",

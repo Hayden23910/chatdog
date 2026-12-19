@@ -1607,7 +1607,7 @@ export function createChatdogAdminConsole(opts) {
       const layerCount = sec.layers ? Object.values(sec.layers).filter(Boolean).length : 0;
       const layerTotal = sec.layers ? Object.keys(sec.layers).length : 0;
       securityShieldBadge.title =
-        "企業安全護盾：" +
+        "VC防禦護盾：" +
         layerCount +
         "/" +
         layerTotal +
