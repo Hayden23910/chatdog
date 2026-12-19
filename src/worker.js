@@ -1,5 +1,6 @@
-import { PAGE_CSP, SECURITY_HEADERS, failResponse, htmlResponse } from "./http.js";
+import { PAGE_CSP, SECURITY_HEADERS, failResponse, getClientIp, htmlResponse, redactSecrets } from "./http.js";
 import { getSessionUser, toPublicUser } from "./db.js";
+import { checkIpSecurityBlock, getSecurityPolicy, inspectEdgeWafRequest, recordWafViolation } from "./security.js";
 import { handleChatRequest, handleTranscribeRequest } from "./chat.js";
 import { handleImageRequest, handleServeImageAsset } from "./image.js";
 import { handleApiRequest } from "./api.js";
@@ -280,8 +281,59 @@ async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {})
 export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
   const url = new URL(request.url);
   const { pathname } = url;
+  const clientIp = getClientIp(request);
 
   try {
+    // 0. Enterprise Zero-Trust Edge WAF, D1 IP Ban & Lockdown Gatekeeper
+    const wafResult = inspectEdgeWafRequest(request, url);
+    if (wafResult.blocked) {
+      const policy = env?.DB ? await getSecurityPolicy(env.DB).catch(() => ({ defenseLevel: "normal" })) : { defenseLevel: "normal" };
+      if (env?.DB) {
+        await recordWafViolation(env.DB, {
+          ip: clientIp,
+          path: pathname,
+          eventType: wafResult.eventType,
+          severity: wafResult.severity,
+          detail: wafResult.detail,
+          defenseLevel: policy.defenseLevel
+        });
+      }
+      const extraHeaders =
+        wafResult.status === 405 ? { Allow: "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS" } : {};
+      return failResponse(wafResult.code, wafResult.message, wafResult.status, extraHeaders);
+    }
+
+    if (env?.DB) {
+      const ipBlock = await checkIpSecurityBlock(env.DB, clientIp);
+      if (ipBlock.blocked) {
+        return failResponse(
+          "security_blocked",
+          "偵測到可疑攻擊行為，此來源 IP 已被企業安全防火牆暫時封鎖。",
+          403,
+          { "Retry-After": String(ipBlock.retryAfterSeconds) }
+        );
+      }
+      const policy = await getSecurityPolicy(env.DB).catch(() => ({ defenseLevel: "normal" }));
+      if (
+        policy.defenseLevel === "lockdown" &&
+        (pathname === "/api/chat" ||
+          pathname === "/api/images" ||
+          pathname.startsWith("/api/images/") ||
+          pathname === "/api/transcribe" ||
+          pathname === "/api/conversations" ||
+          pathname.startsWith("/api/conversations/") ||
+          pathname === "/api/auth/register" ||
+          pathname === "/api/auth/reset-requests" ||
+          pathname === "/api/auth/reset-password")
+      ) {
+        return failResponse(
+          "service_lockdown",
+          "系統正處於管理員緊急安全鎖定模式，暫停一般操作，請稍後再試。",
+          503
+        );
+      }
+    }
+
     // 1. Admin portal (/admin, /admin/, /api/admin)
     if (pathname === "/api/admin" || pathname === "/admin" || pathname === "/admin/") {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -387,13 +439,19 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
 
     return failResponse("not_found", "找不到請求的資源。", 404);
   } catch (error) {
+    const safeError = redactSecrets(error instanceof Error ? error.message : String(error), [
+      env?.GEMINI_API_KEY,
+      env?.CHATDOG_ADMIN_PASSWORD,
+      env?.TURNSTILE_SECRET,
+      env?.CHATDOG_UPGRADE_SECRET
+    ]);
     console.error(
       JSON.stringify({
         level: "error",
         event: "worker_unhandled_error",
         method: request.method,
         path: pathname,
-        error: error instanceof Error ? error.message : String(error)
+        error: safeError
       })
     );
     if (pathname.startsWith("/api/")) {

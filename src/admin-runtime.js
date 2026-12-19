@@ -73,6 +73,14 @@ export function createChatdogAdminConsole(opts) {
   const healthKeyShield = byId("health-key-shield");
   const healthKeyShieldChip = byId("health-key-shield-chip");
   const healthPools = byId("health-pools");
+  const securityShieldBadge = byId("security-shield-badge");
+  const securityShieldLevelEl = byId("security-shield-level");
+  const securityDefenseModeSelect = byId("security-defense-mode");
+  const securityBlockedBadge = byId("security-blocked-badge");
+  const securityBlockIpInput = byId("security-block-ip-input");
+  const securityBlockIpBtn = byId("security-block-ip-btn");
+  const securityLockoutsEl = byId("security-lockouts");
+  const securityEventsEl = byId("security-events");
   const smartQuotaBadge = byId("smart-quota-badge");
   const smartQuotaTierEl = byId("smart-quota-tier");
   const smartQuotaModeSelect = byId("smart-quota-mode");
@@ -1575,6 +1583,180 @@ export function createChatdogAdminConsole(opts) {
           Number(sq.adminChatLimit || 120);
       }
     }
+    if (cachedHealth.securityShield) {
+      renderSecuritySoc(cachedHealth.securityShield);
+    }
+  }
+
+  function renderSecuritySoc(sec) {
+    if (!sec) return;
+    const levelMeta = {
+      normal: { label: "標準正常", color: "var(--emerald)" },
+      elevated: { label: "高度戒備", color: "var(--amber)" },
+      lockdown: { label: "緊急鎖定", color: "var(--rose)" }
+    };
+    const meta = levelMeta[sec.defenseLevel] || levelMeta.normal;
+    if (securityShieldLevelEl) {
+      securityShieldLevelEl.textContent = meta.label + " · 攔截 " + Number(sec.blocked24h || 0);
+      securityShieldLevelEl.style.color = meta.color;
+    }
+    if (securityDefenseModeSelect && sec.defenseLevel) {
+      securityDefenseModeSelect.value = sec.defenseLevel;
+    }
+    if (securityShieldBadge) {
+      const layerCount = sec.layers ? Object.values(sec.layers).filter(Boolean).length : 0;
+      const layerTotal = sec.layers ? Object.keys(sec.layers).length : 0;
+      securityShieldBadge.title =
+        "企業安全護盾：" +
+        layerCount +
+        "/" +
+        layerTotal +
+        " 層啟用 · 24h 攔截 " +
+        Number(sec.blocked24h || 0) +
+        " 次（高危 " +
+        Number(sec.critical24h || 0) +
+        " 次）· 生效鎖定 " +
+        Number(sec.activeLockoutsCount || 0) +
+        " 項";
+    }
+    if (securityBlockedBadge) {
+      securityBlockedBadge.textContent =
+        "24h 攔截 " +
+        Number(sec.blocked24h || 0) +
+        " 次" +
+        (sec.activeLockoutsCount ? " · 生效封鎖 " + Number(sec.activeLockoutsCount) : "");
+      securityBlockedBadge.className = Number(sec.critical24h || 0) > 0 ? "badge badge-danger" : "badge badge-done";
+    }
+    if (securityLockoutsEl) {
+      const lockouts = Array.isArray(sec.activeLockouts) ? sec.activeLockouts : [];
+      if (!lockouts.length) {
+        const empty = document.createElement("div");
+        empty.className = "audit-empty";
+        empty.textContent = "目前未有被封鎖嘅 IP 或防爆破鎖定帳戶。";
+        securityLockoutsEl.replaceChildren(empty);
+      } else {
+        const frag = document.createDocumentFragment();
+        for (const item of lockouts) {
+          const row = document.createElement("div");
+          row.className = "security-lock-row";
+          const info = document.createElement("div");
+          info.className = "security-lock-meta";
+          const keyEl = document.createElement("div");
+          keyEl.className = "security-lock-key";
+          keyEl.textContent = item.lockKey + "（剩餘 " + Math.max(1, Math.ceil((item.remainingSec || 0) / 60)) + " 分鐘）";
+          const reasonEl = document.createElement("div");
+          reasonEl.className = "security-lock-reason";
+          reasonEl.textContent = item.reason || "自動安全保護鎖定";
+          info.append(keyEl, reasonEl);
+
+          const unlockBtn = document.createElement("button");
+          unlockBtn.type = "button";
+          unlockBtn.className = "btn-secondary btn-compact";
+          unlockBtn.textContent = "解除封鎖";
+          unlockBtn.addEventListener("click", async () => {
+            unlockBtn.disabled = true;
+            try {
+              await api("/api/admin/security/unlock", {
+                method: "POST",
+                body: JSON.stringify({ lockKey: item.lockKey })
+              });
+              showToast("已解除 " + item.lockKey, "ok");
+              await loadAll({ silent: true });
+            } catch (error) {
+              handleApiError(error);
+              unlockBtn.disabled = false;
+            }
+          });
+          row.append(info, unlockBtn);
+          frag.append(row);
+        }
+        securityLockoutsEl.replaceChildren(frag);
+      }
+    }
+    if (securityEventsEl) {
+      const events = Array.isArray(sec.recentEvents) ? sec.recentEvents : [];
+      if (!events.length) {
+        const empty = document.createElement("div");
+        empty.className = "audit-empty";
+        empty.textContent = "過去 7 日無安全威脅攔截紀錄，系統運作正常。";
+        securityEventsEl.replaceChildren(empty);
+      } else {
+        const sevCls = {
+          critical: "badge badge-danger",
+          high: "badge badge-pending",
+          medium: "badge badge-muted"
+        };
+        const frag = document.createDocumentFragment();
+        for (const ev of events) {
+          const row = document.createElement("div");
+          row.className = "audit-item";
+          const badge = document.createElement("span");
+          badge.className = sevCls[ev.severity] || "badge badge-muted";
+          badge.textContent = String(ev.eventType || "event");
+          const main = document.createElement("div");
+          main.className = "audit-main";
+          const head = document.createElement("div");
+          head.className = "audit-headline";
+          head.textContent =
+            (ev.ip || "unknown") + (ev.username ? " · " + ev.username : "") + (ev.path ? " → " + ev.path : "");
+          const detail = document.createElement("div");
+          detail.className = "audit-detail";
+          detail.textContent = ev.detail || "—";
+          main.append(head, detail);
+          const time = document.createElement("div");
+          time.className = "audit-time";
+          time.textContent = formatRelative(ev.createdAt);
+          time.title = formatDate(ev.createdAt);
+          row.append(badge, main, time);
+          frag.append(row);
+        }
+        securityEventsEl.replaceChildren(frag);
+      }
+    }
+  }
+
+  if (securityDefenseModeSelect) {
+    securityDefenseModeSelect.addEventListener("change", async () => {
+      const nextLevel = securityDefenseModeSelect.value || "normal";
+      securityDefenseModeSelect.disabled = true;
+      try {
+        await api("/api/admin/security/policy", {
+          method: "POST",
+          body: JSON.stringify({ defenseLevel: nextLevel })
+        });
+        setStatus("企業安全防禦等級已切換為：" + nextLevel, "ok");
+        showToast("已更新企業安全防禦模式", "ok");
+        await loadAll({ silent: true });
+      } catch (error) {
+        handleApiError(error);
+      } finally {
+        securityDefenseModeSelect.disabled = false;
+      }
+    });
+  }
+
+  if (securityBlockIpBtn && securityBlockIpInput) {
+    securityBlockIpBtn.addEventListener("click", async () => {
+      const targetIp = securityBlockIpInput.value.trim();
+      if (!targetIp) {
+        showToast("請輸入要封鎖嘅 IP 位址", "err");
+        return;
+      }
+      securityBlockIpBtn.disabled = true;
+      try {
+        await api("/api/admin/security/block-ip", {
+          method: "POST",
+          body: JSON.stringify({ ip: targetIp, durationMinutes: 60, reason: "管理員手動緊急封鎖" })
+        });
+        securityBlockIpInput.value = "";
+        showToast("已封鎖 IP：" + targetIp, "ok");
+        await loadAll({ silent: true });
+      } catch (error) {
+        handleApiError(error);
+      } finally {
+        securityBlockIpBtn.disabled = false;
+      }
+    });
   }
 
   if (smartQuotaModeSelect) {
@@ -1636,7 +1818,10 @@ export function createChatdogAdminConsole(opts) {
     housekeeping: { label: "資料庫清理", cls: "badge badge-lime" },
     reset_user_quota: { label: "重設用量", cls: "badge badge-cyan" },
     update_user_quota: { label: "調整限額", cls: "badge badge-lime" },
-    update_smart_quota: { label: "智能配額", cls: "badge badge-cyan" }
+    update_smart_quota: { label: "智能配額", cls: "badge badge-cyan" },
+    update_security_policy: { label: "防禦等級", cls: "badge badge-danger" },
+    security_block_ip: { label: "封鎖 IP", cls: "badge badge-danger" },
+    security_unlock: { label: "解除鎖定", cls: "badge badge-done" }
   };
 
   function renderAuditLogs() {

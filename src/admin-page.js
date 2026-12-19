@@ -899,6 +899,14 @@ html[data-admin-route-transition] .route-transition__track{display:none}
     .search-input{width:min(260px, 100%)}
     .sort-select{cursor:pointer}
     .sort-select-compact{padding:6px 10px;font-size:12px;border-radius:10px}
+    .security-soc-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+    .security-ip-input{flex:1 1 200px;max-width:280px;padding:7px 11px;border-radius:10px;border:1px solid var(--border);background:var(--surface-2);color:var(--text);font:500 12.5px/1.2 var(--font-mono)}
+    .security-subhead{font:700 12px/1.3 var(--font-mono);color:var(--muted);letter-spacing:.04em;margin:12px 0 8px}
+    .security-lockouts{display:grid;gap:8px;margin-bottom:10px}
+    .security-lock-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border)}
+    .security-lock-meta{display:grid;gap:3px;font-size:12.5px}
+    .security-lock-key{font:700 12.5px/1.2 var(--font-mono);color:var(--text)}
+    .security-lock-reason{font-size:12px;color:var(--muted)}
     .search-input::placeholder{color:var(--dim)}
     .search-input:focus,.sort-select:focus{
       border-color:var(--cyan);
@@ -1616,6 +1624,12 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
       </div>
       <div id="health-pools" class="health-pools" aria-label="DOG AI 模型池狀態"></div>
       <div class="health-right">
+        <span id="security-shield-badge" class="health-chip" title="企業級零信任防禦護盾（Edge WAF · D1 分散式防爆破 · HSTS/CORP/CSP · 原型污染防禦）">企業防禦 <b id="security-shield-level">—</b></span>
+        <select id="security-defense-mode" class="sort-select sort-select-compact" aria-label="企業安全防禦等級">
+          <option value="normal">標準防禦</option>
+          <option value="elevated">高度戒備 · 停註冊</option>
+          <option value="lockdown">緊急鎖定 · 僅管理員</option>
+        </select>
         <span id="smart-quota-badge" class="health-chip" title="ChatDOG 全站智能動態配額系統（依全站今日總用量與上游限流自動調節）">智能配額 <b id="smart-quota-tier">—</b></span>
         <select id="smart-quota-mode" class="sort-select sort-select-compact" aria-label="全站智能配額模式">
           <option value="auto">自動智能</option>
@@ -1731,6 +1745,26 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
           <tbody id="users"></tbody>
         </table>
       </div>
+    </section>
+
+    <section id="security-section" class="panel studio-frame">
+      <div class="panel-header">
+        <div>
+          <div class="section-title-row">
+            <h2>企業安全防禦中心（SOC）</h2>
+            <span id="security-blocked-badge" class="badge badge-muted">24h 攔截 0 次</span>
+          </div>
+          <p class="section-desc">邊緣 WAF 掃描與注入攔截、D1 跨節點防暴力破解鎖定、緊急防禦等級與即時 IP 封鎖管理。</p>
+        </div>
+      </div>
+      <div class="security-soc-bar">
+        <input id="security-block-ip-input" class="security-ip-input" type="text" placeholder="輸入惡意 IP 位址（例如 203.0.113.5）" aria-label="手動封鎖惡意 IP">
+        <button id="security-block-ip-btn" class="btn-danger btn-compact" type="button">立即封鎖 60 分鐘</button>
+      </div>
+      <div class="security-subhead">目前生效封鎖與防爆破鎖定</div>
+      <div id="security-lockouts" class="security-lockouts"></div>
+      <div class="security-subhead">近期安全威脅攔截紀錄</div>
+      <div id="security-events" class="audit-list"></div>
     </section>
 
     <section id="audit-section" class="panel studio-frame">

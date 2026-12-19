@@ -142,7 +142,12 @@
       invalid_image_prompt: t("errInvalidImagePrompt"),
       daily_chat_quota_exceeded: t("errChatQuotaExceeded"),
       invalid_quota_limit: t("errBadRequest"),
-      invalid_smart_quota_mode: t("errBadRequest")
+      invalid_smart_quota_mode: t("errBadRequest"),
+      security_blocked: t("errSecurityBlocked"),
+      service_lockdown: t("errServiceLockdown"),
+      uri_too_long: t("errBadRequest"),
+      invalid_security_policy: t("errBadRequest"),
+      invalid_ip: t("errBadRequest")
     };
     if (map[code]) return map[code];
     // Never leak untranslated backend Cantonese/Traditional Chinese error messages into non-zh-Hant UIs

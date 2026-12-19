@@ -646,6 +646,8 @@ export async function authenticateUser(env, rawUsername, rawPassword, adminCode)
     .first();
 
   if (!row) {
+    // Constant-time anti-enumeration timing shield: perform dummy PBKDF2 derivation even for unknown usernames
+    await hashPasswordV2(rawPassword, new Uint8Array(32).fill(0x5a)).catch(() => {});
     throw new AppError("account_not_found", "搵唔到呢個帳戶，請先建立帳戶。", 404);
   }
 

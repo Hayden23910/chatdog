@@ -9,6 +9,7 @@ const SRC_FILES = [
   "src/rate-limit.js",
   "src/crypto.js",
   "src/db.js",
+  "src/security.js",
   "src/admin-runtime.js",
   "src/admin-page.js",
   "src/pages.js",
