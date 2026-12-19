@@ -13,53 +13,61 @@ import { acquireConcurrencySlot, checkRateLimit, releaseConcurrencySlot } from "
 import { getSessionUser, readSessionCookie, recordUpstreamQuotaPressure, reserveDailyChatQuota, rollbackDailyChatQuota } from "./db.js";
 
 export const EFFORT_MODEL_CHAINS = {
-  // 最快檔 (low / DOG Lite)：15-RPM 3.5-flash-lite (low) 打頭陣，把 5-RPM 模型留給 Pro/Ultra -> 3.8-flash (low) -> 4-hydrogen (low 兜底)
+  // 最快檔 (low / DOG Lite)：15-RPM 3.5-flash-lite (low) -> gemini-helium (low 獨立池) -> 3.8-flash (low) -> 4-hydrogen (low 兜底)
   low: [
     { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-helium", thinkingLevel: "low", connectTimeoutMs: 9000 },
     { model: "gemini-3.8-flash", thinkingLevel: "low", connectTimeoutMs: 6500 },
     { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 15000 }
   ],
-  // 均衡檔 (medium / DOG Pro)：gemini-4-hydrogen (medium, 24s 快速切換) -> 3.8-flash (medium, 6.5s) -> 3.5-flash-lite (medium 兜底)
+  // 均衡檔 (medium / DOG Pro)：gemini-helium (medium 獨立池打頭陣) -> 4-hydrogen (medium) -> 3.8-flash (medium) -> 3.5-flash-lite (medium 兜底)
   medium: [
+    { model: "gemini-helium", thinkingLevel: "medium", connectTimeoutMs: 22000 },
     { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 24000 },
     { model: "gemini-3.8-flash", thinkingLevel: "medium", connectTimeoutMs: 6500 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 25000 }
   ],
-  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 75s) -> 3.8-flash (high, 9s) -> 3.5-flash-lite (high, 45s 兜底)
+  // 深度思考檔 (high / DOG Ultra)：gemini-4-hydrogen (xhigh, 75s) -> gemini-helium (xhigh 熱備援) -> 3.8-flash (high) -> 3.5-flash-lite (high 兜底)
   high: [
     { model: "gemini-4-hydrogen", thinkingLevel: "xhigh", connectTimeoutMs: 75000 },
+    { model: "gemini-helium", thinkingLevel: "xhigh", connectTimeoutMs: 30000 },
     { model: "gemini-3.8-flash", thinkingLevel: "high", connectTimeoutMs: 9000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "high", connectTimeoutMs: 45000 }
   ]
 };
 // Phase-2 transient 503/emptyReply high-demand spike rescue chains (strictly $0 Free-Tier models).
-// Also supplies untried independent capacity pools (e.g. gemini-3.6-flash) when Phase 1 hits 429.
+// Also supplies untried independent capacity pools (e.g. gemini-3.6-flash, gemini-helium) when Phase 1 hits 429.
 export const EFFORT_RESCUE_CHAINS = {
   low: [
     { model: "gemini-3.6-flash", thinkingLevel: "low", connectTimeoutMs: 12000 },
+    { model: "gemini-helium", thinkingLevel: "minimal", connectTimeoutMs: 12000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 15000 },
     { model: "gemini-4-hydrogen", thinkingLevel: "low", connectTimeoutMs: 14000 }
   ],
   medium: [
+    { model: "gemini-helium", thinkingLevel: "medium", connectTimeoutMs: 22000 },
     { model: "gemini-4-hydrogen", thinkingLevel: "medium", connectTimeoutMs: 24000 },
     { model: "gemini-3.6-flash", thinkingLevel: "medium", connectTimeoutMs: 20000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "low", connectTimeoutMs: 18000 }
   ],
   high: [
+    { model: "gemini-helium", thinkingLevel: "high", connectTimeoutMs: 35000 },
     { model: "gemini-4-hydrogen", thinkingLevel: "high", connectTimeoutMs: 45000 },
     { model: "gemini-3.6-flash", thinkingLevel: "high", connectTimeoutMs: 25000 },
     { model: "gemini-3.5-flash-lite", thinkingLevel: "medium", connectTimeoutMs: 30000 }
   ]
 };
 export const MODELS = [
+  "gemini-helium",
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite"
 ];
-export const CHAT_MODELS = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
+export const CHAT_MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"];
 export const TRANSCRIBE_MODELS = [
   "gemini-3.5-flash-lite",
+  "gemini-helium",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-4-hydrogen"
@@ -99,6 +107,7 @@ export const MAX_ASSISTANT_MESSAGE_CHARS = 32000;
 export const MAX_CUSTOM_INSTRUCTIONS_CHARS = 1000;
 const MAX_OUTPUT_TOKENS = 8192;
 const MAX_OUTPUT_TOKENS_BY_LEVEL = {
+  minimal: 8192,
   low: 8192,
   medium: 16384,
   high: 32768,

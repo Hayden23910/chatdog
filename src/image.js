@@ -9,7 +9,7 @@ export const USER_DAILY_IMAGE_LIMIT_MEMBER = 8;
 export const USER_DAILY_IMAGE_LIMIT_ADMIN = 15;
 export const MAX_IMAGE_PROMPT_CHARS = 1200;
 const MAX_STORED_IMAGES_PER_USER = 60;
-const PROMPT_OPT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+export const PROMPT_OPT_MODELS = ["gemini-3.5-flash-lite", "gemini-helium", "gemini-3.8-flash"];
 const PROMPT_OPT_TIMEOUT_MS = 6500;
 
 let imageSchemaEnsured = false;
