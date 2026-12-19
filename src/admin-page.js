@@ -1625,7 +1625,7 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
       <div id="health-pools" class="health-pools" aria-label="DOG AI 模型池狀態"></div>
       <div class="health-right">
         <span id="security-shield-badge" class="health-chip" title="VC防禦護盾（Edge WAF · D1 分散式防爆破 · HSTS/CORP/CSP · 原型污染防禦）">VC防禦 <b id="security-shield-level">—</b></span>
-        <select id="security-defense-mode" class="sort-select sort-select-compact" aria-label="企業安全防禦等級">
+        <select id="security-defense-mode" class="sort-select sort-select-compact" aria-label="梁狗安全防禦等級">
           <option value="normal">標準防禦</option>
           <option value="elevated">高度戒備 · 停註冊</option>
           <option value="lockdown">緊急鎖定 · 僅管理員</option>
@@ -1751,7 +1751,7 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
       <div class="panel-header">
         <div>
           <div class="section-title-row">
-            <h2>企業安全防禦中心（SOC）</h2>
+            <h2>梁狗安全防禦中心（LDSC）</h2>
             <span id="security-blocked-badge" class="badge badge-muted">24h 攔截 0 次</span>
           </div>
           <p class="section-desc">邊緣 WAF 掃描與注入攔截、D1 跨節點防暴力破解鎖定、緊急防禦等級與即時 IP 封鎖管理。</p>
