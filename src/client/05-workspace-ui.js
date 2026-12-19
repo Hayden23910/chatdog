@@ -2239,7 +2239,9 @@
     label.className = "account-wait-label";
     label.textContent =
       safeEffort === "image"
-        ? t("waitingImageGen")
+        ? activeSend?.imageWebSearch || webSearchEnabled
+          ? t("waitingImageSearchGen")
+          : t("waitingImageGen")
         : safeEffort === "high"
           ? isTask
             ? t("waitingEffortHighTask")

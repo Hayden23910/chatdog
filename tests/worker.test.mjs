@@ -5703,6 +5703,211 @@ test("v2.13.1 Gemini Helium integration: dedicated DOG Pro pool, Ultra/Lite/Tran
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
 });
 
+test("v2.15.0 DOG Bark web-grounded image generation: manual toggle, natural-language auto-search, safe sources & 429 fallback", async () => {
+  const { detectImageWebSearchIntent } = await import("../src/image.js");
+
+  // 1) Intent detector accuracy across zh-Hant, zh-Hans, en, ja (and no false positive on plain realistic prompts)
+  assert.equal(detectImageWebSearchIntent("上網搵下香港電車真實圖片再幫我畫成卡通版"), true);
+  assert.equal(detectImageWebSearchIntent("帮我上网搜索金门大桥真实外观再画一张插画"), true);
+  assert.equal(detectImageWebSearchIntent("先查下真實造型再畫成Q版角色"), true);
+  assert.equal(detectImageWebSearchIntent("search the web for a real red panda photo and draw a cartoon version"), true);
+  assert.equal(detectImageWebSearchIntent("ネットで東京タワーの実物を検索してアニメ風に描いて"), true);
+  assert.equal(detectImageWebSearchIntent("a realistic photo of a golden retriever sitting in a park"), false);
+  assert.equal(detectImageWebSearchIntent("一隻戴太空帽嘅柴犬"), false);
+
+  // Setup authenticated user + mock Workers AI binding
+  const env = makeEnv();
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "BarkWebQA215", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+  const fakePng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(128, 0x5a)
+  ]).toString("base64");
+  const aiPromptsSeen = [];
+  env.AI = {
+    async run(_model, input) {
+      aiPromptsSeen.push(String(input.prompt || ""));
+      return { image: fakePng };
+    }
+  };
+
+  // 2) Explicit webSearch: true runs Google Search grounding pass first, feeds visual notes to FLUX prompt optimizer, & sanitizes sources
+  const explicitCalls = [];
+  const explicitRes = await handleFetch(
+    makeReq("/api/images", {
+      method: "POST",
+      cookie,
+      body: { prompt: "卡通版香港雙層電車", replyLang: "zh-Hant", webSearch: true }
+    }),
+    env,
+    async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      explicitCalls.push(parsed);
+      if (parsed.tools) {
+        assert.deepEqual(parsed.tools, [{ google_search: {} }]);
+        assert.equal(parsed.generationConfig?.responseMimeType, undefined);
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: "internal search thought", thought: true },
+                    { text: "Tall narrow green double-decker tram with arched roof and destination board." }
+                  ]
+                },
+                groundingMetadata: {
+                  groundingChunks: [
+                    { web: { title: "Hong Kong Tramways", uri: "https://example.com/hk-tram" } },
+                    { web: { title: "Evil XSS", uri: "javascript:alert(1)" } },
+                    { web: { title: "Duplicate", uri: "https://example.com/hk-tram" } }
+                  ]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      assert.ok(parsed.contents[0].parts[0].text.includes("Tall narrow green double-decker tram"));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      prompt: "Cheerful cartoon illustration of a tall narrow green Hong Kong double-decker tram with arched roof",
+                      caption: "已參考網上真實電車特徵並為你畫好卡通版！"
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(explicitRes.status, 200);
+  const explicitJson = await explicitRes.json();
+  assert.equal(explicitCalls.length, 2);
+  assert.equal(explicitJson.webSearchUsed, true);
+  assert.equal(explicitJson.autoSearchTriggered, false);
+  assert.equal(explicitJson.searchFallback, false);
+  assert.deepEqual(explicitJson.sources, [{ title: "Hong Kong Tramways", url: "https://example.com/hk-tram" }]);
+  assert.ok(aiPromptsSeen[0].includes("green Hong Kong double-decker tram"));
+
+  // 3) Natural-language auto-search when webSearch is NOT explicitly passed
+  const autoRes = await handleFetch(
+    makeReq("/api/images", {
+      method: "POST",
+      cookie,
+      body: { prompt: "上網搵下金門大橋真實圖片再畫成卡通版", replyLang: "zh-Hant" }
+    }),
+    env,
+    async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      if (parsed.tools) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: { parts: [{ text: "International orange Art Deco suspension towers spanning a misty bay." }] },
+                groundingMetadata: {
+                  groundingChunks: [{ web: { title: "Golden Gate Bridge", uri: "https://example.com/ggb" } }]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      prompt: "Playful cartoon Golden Gate Bridge in bright international orange Art Deco towers",
+                      caption: "已上網參考金門大橋真實外觀並畫好卡通版！"
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(autoRes.status, 200);
+  const autoJson = await autoRes.json();
+  assert.equal(autoJson.webSearchUsed, true);
+  assert.equal(autoJson.autoSearchTriggered, true);
+  assert.equal(autoJson.sources?.[0]?.url, "https://example.com/ggb");
+
+  // 4) Graceful fallback when Google Search returns 429 across all models: image generation still returns 200!
+  const fallbackRes = await handleFetch(
+    makeReq("/api/images", {
+      method: "POST",
+      cookie,
+      body: { prompt: "卡通太空貓", replyLang: "zh-Hant", webSearch: true }
+    }),
+    env,
+    async (_url, init) => {
+      const parsed = JSON.parse(init.body);
+      if (parsed.tools) return new Response("search quota exceeded", { status: 429 });
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      prompt: "Cute cartoon astronaut cat floating near stars",
+                      caption: "已為你畫好卡通太空貓！"
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  );
+  assert.equal(fallbackRes.status, 200);
+  const fallbackJson = await fallbackRes.json();
+  assert.equal(fallbackJson.webSearchUsed, false);
+  assert.equal(fallbackJson.searchFallback, true);
+  assert.equal(fallbackJson.sources, undefined);
+
+  // 5) Frontend integration markers + zero /flash/i or .innerHTML
+  for (const marker of [
+    "hasImageWebSearchIntent",
+    "waitingImageSearchGen",
+    "statusImageSearchDone",
+    "statusImageSearchFallback",
+    "imageWebSearch: wantsImageWebSearch"
+  ]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected v2.15.0 marker: ${marker}`);
+  }
+  assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
+  assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
+});
+
 
 
 
