@@ -104,7 +104,7 @@
   .account-composer-context{display:flex;align-items:center;gap:8px;margin:0 4px 7px;color:#d7d9df;font-size:13px;font-weight:600}
   .account-composer-context small{margin-left:auto;color:#89919f;font-size:11px;font-weight:400}
   .account-composer-mode-dot{width:7px;height:7px;border-radius:50%;background:#a8b4ff;box-shadow:0 0 10px #8290ff55}
-  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 52% 102%,#2c144e 0%,#160b30 46%,#090517 100%)}
+  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 52% 102%,#1b153c 0%,#0c0c24 52%,#050714 100%)}
   .account-workspace[data-mode="task"] .account-home-mode{color:#d8b4fe}
   .account-workspace[data-mode="task"] .account-composer-mode-dot{background:#c4b5fd;box-shadow:0 0 10px #a78bfa66}
   .account-workspace[data-mode="task"] .account-send{background:#6d28d9}
@@ -667,14 +667,14 @@
   }
   /* Dual-Mode Dynamic Backgrounds (Chat: Volumetric Aurora Silk / Task: Astral Violet Meadow) */
   .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;transition:background .7s ease}
-  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#2c144e 0%,#160b30 46%,#090517 100%)!important}
+  .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#1b153c 0%,#0c0c24 52%,#050714 100%)!important}
   .account-main>:not(.account-scifi-bg){z-index:2}
   .account-scifi-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;user-select:none;contain:strict}
   .scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}
   .account-workspace:not([data-mode="task"]) .scifi-chat-layer,.account-workspace[data-mode="chat"] .scifi-chat-layer{opacity:1;transform:scale(1)}
   .account-workspace[data-mode="task"] .scifi-task-layer{opacity:1;transform:scale(1)}
   .scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
-  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid,.account-scifi-bg.has-webgl .scifi-scan-beam{display:none}
+  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid,.account-scifi-bg.has-webgl .scifi-scan-beam,.account-scifi-bg.has-webgl .scifi-hud-brackets,.scifi-task-layer .scifi-hud-brackets,.scifi-task-layer .scifi-holo-grid,.scifi-task-layer .scifi-scan-beam{display:none}
   .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.58;will-change:transform}
   .scifi-nebula--a{width:min(76vw,840px);height:min(48vh,420px);top:-12%;left:-10%;background:radial-gradient(ellipse at 42% 48%,rgba(14,165,233,.46) 0%,rgba(45,212,191,.24) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}
   .scifi-nebula--b{width:min(72vw,780px);height:min(46vh,420px);top:4%;right:-12%;background:radial-gradient(ellipse at 55% 48%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 48%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}
@@ -1072,7 +1072,7 @@
   html[data-theme="dark"] .account-workspace{background:#050609!important;color:#f1f5f9!important}
   html[data-theme="dark"] .account-sidebar{background:#0e1017!important;border-right-color:#202534!important;color:#e2e8f0!important}
   html[data-theme="dark"] .account-main{background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;color:#f1f5f9!important}
-  html[data-theme="dark"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#2c144e 0%,#160b30 46%,#090517 100%)!important}
+  html[data-theme="dark"] .account-workspace[data-mode="task"] .account-main{background:radial-gradient(ellipse at 50% 108%,#1b153c 0%,#0c0c24 52%,#050714 100%)!important}
   html[data-theme="dark"] .account-topbar,html[data-theme="dark"] .account-home-title,html[data-theme="dark"] .account-app-name{color:#f8fafc!important}
   html[data-theme="dark"] .account-composer-shell{background:rgba(8,10,20,.82)!important;border-color:rgba(129,140,248,.22)!important}
   html[data-theme="dark"] .account-composer{background:rgba(16,19,32,.88)!important;border-color:rgba(148,163,184,.18)!important}
@@ -2745,6 +2745,6 @@ html[data-theme="light"] .account-gen-act {
     </main>
   </section>
   <footer class="footer"><a class="brand" href="#top"><span class="mark"><i></i><i></i><i></i></span><span>Chat<strong>DOG</strong></span></a><span class="footer-mid">Good company for good ideas.</span><span class="footer-right">An early-stage concept · © ChatDOG 2026</span></footer>
-  <script src="/app.js?v=2.17.0" defer></script>
+  <script src="/app.js?v=2.18.0" defer></script>
 </body>
 </html>

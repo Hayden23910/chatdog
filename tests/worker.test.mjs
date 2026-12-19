@@ -5908,8 +5908,8 @@ test("v2.15.0 DOG Bark web-grounded image generation: manual toggle, natural-lan
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });
 
-test("v2.17.0 Astral Violet Meadow Task world & dual entry transitions: deep purple starry sky, walking 3D grass, cohesive lavender/champagne HUD & VFX", () => {
-  // 1) Task mode-entry HUD, progress bar & lock badge use unified amethyst/lavender/champagne palette
+test("v2.18.0 Instanced Meadow & Galactic Night Sky Task world: 4K HDR, DoF, rim light, weeds/wildflowers, zero background HUD brackets", () => {
+  // 1) Task mode-entry HUD, progress bar & lock badge use unified amethyst/lavender/champagne palette, and background HUD brackets are hidden
   const taskHudRule = WORKSPACE_CSS.match(/\.scifi-mode-hud\[data-dir="task"\]\{[^}]*\}/)?.[0] || "";
   const taskBarRule = WORKSPACE_CSS.match(/\.scifi-mode-hud\[data-dir="task"\] \.scifi-hud-bar i\{[^}]*\}/)?.[0] || "";
   const taskLockRule = WORKSPACE_CSS.match(/\.account-effort-trigger\.is-locked,\.account-workspace\[data-mode="task"\] \.account-effort-trigger\{[^}]*\}/)?.[0] || "";
@@ -5917,23 +5917,36 @@ test("v2.17.0 Astral Violet Meadow Task world & dual entry transitions: deep pur
   assert.ok(!/34d399|52,211,153|d9f16c|217,241,108/.test(taskHudRule), "Task HUD must not use legacy green/lime");
   assert.ok(taskBarRule.includes("#a78bfa") && taskBarRule.includes("#fde68a"), "Task progress bar must match Astral Violet Meadow");
   assert.ok(!/#d9f16c|#34d399/.test(taskBarRule));
-  assert.ok(taskLockRule.includes("167,139,250"), "Task DOG Ultra lock badge must match amethyst palette");
   assert.ok(!/52,211,153|16,185,129/.test(taskLockRule));
+  assert.ok(taskLockRule.includes("167,139,250"), "Task DOG Ultra lock badge must match amethyst palette");
+  assert.ok(WORKSPACE_CSS.includes(".account-scifi-bg.has-webgl .scifi-hud-brackets") && WORKSPACE_CSS.includes(".scifi-task-layer .scifi-hud-brackets"), "Background HUD corner brackets must be hidden for pure clean background");
 
-  // 2) WebGL2 Task world renders Astral Violet Meadow (deep purple starry sky, crescent moon, rolling hills, scrolling 3D grass blades)
-  for (const marker of ["meadowPathCenter", "meadowHillLine", "crescent", "ff-gold-d", "ff-lav-d", "MEADOW // 02 · ASTRAL NIGHT", "ASTRAL VIOLET MEADOW · DOG ULTRA LOCKED"]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker) || PUBLIC_HTML.includes(marker), `Expected v2.17.0 marker: ${marker}`);
+  // 2) UE5-grade 3D Task world shader markers: 4K cap (3840), slow celestial rotation, Milky Way dark dust rift, 22 depth-jittered 3D grass/weed/wildflower slices, cold rim light, optical DoF
+  for (const marker of [
+    "astralStarField",
+    "darkRift",
+    "isWeedPlume",
+    "isWildflower",
+    "coldRim",
+    "closeForegroundEdge",
+    "3840",
+    "drawArraysInstanced",
+    "gl.RGBA16F",
+    "MEADOW // 02 · ASTRAL NIGHT",
+    "ASTRAL VIOLET MEADOW · DOG ULTRA LOCKED"
+  ]) {
+    assert.ok(PUBLIC_APP_JS.includes(marker) || PUBLIC_HTML.includes(marker), `Expected v2.18.0 marker: ${marker}`);
   }
-  assert.match(PUBLIC_APP_JS, /for\s*\(\s*int si = 16;\s*si >= 1;\s*si--\s*\)/, "Expected 16 world-anchored depth-sliced 3D grass blade rows");
+  assert.match(PUBLIC_APP_JS, /for\s*\(\s*int si = 22;\s*si >= 1;\s*si--\s*\)/, "Expected 22 world-anchored depth-jittered 3D foliage rows");
 
-  // 3) Both Canvas transition FX animations are harmonized (Astral Violet Meadow for Task, Aurora Silk Drift for Chat)
+  // 3) Both Canvas transition FX animations remain clean & harmonized
   const fxStart = PUBLIC_APP_JS.indexOf("function drawTransitionFx(");
   const fxEnd = PUBLIC_APP_JS.indexOf("function drawFrame(", fxStart);
   assert.ok(fxStart !== -1 && fxEnd > fxStart);
   const fxSrc = PUBLIC_APP_JS.slice(fxStart, fxEnd);
   assert.ok(fxSrc.includes("Astral Violet Meadow"));
   assert.ok(fxSrc.includes("Aurora Silk Drift"));
-  assert.equal(/217,241,108|appendHexSubpath|drawHexCell/.test(fxSrc), false, "Legacy lime/honeycomb shutter must be removed from drawTransitionFx");
+  assert.equal(/217,241,108|appendHexSubpath|drawHexCell/.test(fxSrc), false);
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
 });

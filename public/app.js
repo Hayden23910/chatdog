@@ -2486,6 +2486,109 @@ function createChatdogAdminConsole(opts) {
     }
   };
 }
+  // Clean background for full-screen playback or capture, before account startup.
+  if (new URLSearchParams(location.search).get("background") === "meadow") {
+    // Optional frame index for deterministic 3840x2160, 60 Hz capture.
+    const index = new URLSearchParams(location.search).get("frame");
+    const capture = index !== null && /^\d{1,4}$/.test(index) && Number(index) < 1920;
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;background:linear-gradient(#110d31,#57497e 57%,#0b2026)";
+    if (capture) {
+      canvas.style.objectFit = "contain";
+      document.body.style.background = "black";
+    }
+    document.body.replaceChildren(canvas);
+    const landscape = createLandscape(canvas, document.body, () => "ultra");
+    if (!landscape.ensureInit()) return;
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    // The WebGL canvas carries a square-root encoded signal with 4x headroom
+    // only while a WebGPU extended-range presentation surface is available.
+    let presenter = null;
+    async function enableExtendedRange() {
+      if (!navigator.gpu || !matchMedia("(dynamic-range: high)").matches ||
+          !globalThis.GPUCanvasContext?.prototype.getConfiguration) return;
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) return;
+      const device = await adapter.requestDevice();
+      const view = document.createElement("canvas");
+      const context = view.getContext("webgpu");
+      if (!context) { device.destroy(); return; }
+      let source, group;
+      function dispose() {
+        presenter = null;
+        view.remove();
+        source?.destroy();
+        device.destroy();
+      }
+      try {
+        context.configure({device,format:"rgba16float",toneMapping:{mode:"extended"},alphaMode:"opaque"});
+        if (context.getConfiguration?.()?.toneMapping?.mode !== "extended") return dispose();
+        const module = device.createShaderModule({code:`
+          @group(0) @binding(0) var src: texture_2d<f32>;
+          @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+            return vec4f(f32(i & 1u)*4.-1., f32(i & 2u)*2.-1., 0., 1.);
+          }
+          @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+            let c = textureLoad(src, vec2i(p.xy), 0).rgb;
+            return vec4f(4.*c*c,1.);
+          }`});
+        const pipeline = await device.createRenderPipelineAsync({
+          layout:"auto",vertex:{module,entryPoint:"vs"},
+          fragment:{module,entryPoint:"fs",targets:[{format:"rgba16float"}]}
+        });
+        view.style.cssText = canvas.style.cssText;
+        device.lost.then(() => { if (view.isConnected) { presenter=null; view.remove(); restart(); } });
+        device.addEventListener("uncapturederror", () => { if (presenter) { dispose(); restart(); } });
+        presenter = () => {
+          try {
+            if (!source || view.width !== canvas.width || view.height !== canvas.height) {
+              source?.destroy();
+              view.width=canvas.width;
+              view.height=canvas.height;
+              source=device.createTexture({size:[view.width,view.height],format:"rgba8unorm",
+                usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT});
+              group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:source.createView()}]});
+            }
+            device.queue.copyExternalImageToTexture({source:canvas},{texture:source},[view.width,view.height]);
+            const encoder=device.createCommandEncoder();
+            const pass=encoder.beginRenderPass({colorAttachments:[{view:context.getCurrentTexture().createView(),
+              loadOp:"clear",storeOp:"store",clearValue:[0,0,0,1]}]});
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0,group);
+            pass.draw(3);
+            pass.end();
+            device.queue.submit([encoder.finish()]);
+            if (!view.isConnected) document.body.append(view);
+          } catch { dispose(); restart(); }
+        };
+        restart();
+      } catch { dispose(); }
+    }
+    if (!capture) enableExtendedRange().catch(() => {});
+    let time = capture ? Number(index)/60 : 0, last = null, frame = 0;
+    function paint(now) {
+      const dt = last == null ? 0 : (now-last)/1000;
+      last = now;
+      time = (time + dt) % 32;
+      landscape.render(time,1,0,0,0,0,0,dt,0,0.5,Boolean(presenter));
+      presenter?.();
+      if (!capture && !motion.matches && !document.hidden) frame = requestAnimationFrame(paint);
+    }
+    function restart() {
+      cancelAnimationFrame(frame);
+      last = null;
+      if (document.hidden) return;
+      landscape.resize(innerWidth,innerHeight,{immediate:true,capture});
+      frame = requestAnimationFrame(paint);
+    }
+    document.addEventListener("visibilitychange",restart);
+    window.addEventListener("resize",restart);
+    motion.addEventListener("change",restart);
+    canvas.addEventListener("webglcontextrestored",restart);
+    restart();
+    return;
+  }
+
   window.__chatdogAppV2 = true;
 
   const LANGUAGE_STORAGE_KEY = "chatdog-intro-language";
@@ -2530,7 +2633,7 @@ function createChatdogAdminConsole(opts) {
   const qa = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
   // Ensure v2 styles exist even if running inside legacy static HTML via Quick Edit
-  const CHATDOG_V2_UI_CSS = "#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}\n  #chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}\n  @media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}\n  .account-sidebar-bottom{min-width:0;max-width:100%;overflow:hidden;padding:10px 0 0}\n  .account-profile{min-width:0;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;column-gap:10px;row-gap:8px;padding:6px 0}\n  .account-sidebar-bottom>p{margin:6px 2px 0}\n  .account-profile-copy{min-width:0;display:grid;gap:2px}\n  .account-profile-copy b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;line-height:1.25}\n  .account-profile-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}\n  .account-profile-actions{grid-column:1 / -1;margin-left:0;display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;flex:none}\n  .account-profile-actions .account-signout{margin-left:0;width:100%;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,.18);background:rgba(255,255,255,.04);color:#cbd5e1;font:500 12px/1.2 var(--sans);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s ease,border-color .15s ease,color .15s ease}\n  .account-profile-actions .account-signout:hover{background:rgba(129,140,248,.16);border-color:rgba(129,140,248,.38);color:#f8fafc}\n  @media(prefers-color-scheme:light){.account-profile-actions .account-signout{background:#ffffff;border-color:#d2dcd0;color:#2c3a2e}.account-profile-actions .account-signout:hover{background:#e4ece2;border-color:#9bb098;color:#18241a}}\n  .account-admin-link{display:block;margin:0 0 10px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}\n  .account-admin-link:hover{background:#1b1e25}\n  @media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}\n  .account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}\n  .account-main{grid-template-columns:minmax(0,1fr);z-index:1}\n  .account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}\n  .account-history-row{position:relative;display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto;overflow:hidden}\n  .account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;padding:7px 8px;gap:6px;touch-action:manipulation}\n  .account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}\n  .account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}\n  .account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}\n  @media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}\n  .account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}\n  .account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}\n  @keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}\n  .account-composer-position{position:relative;left:auto;right:auto;bottom:auto;z-index:12;width:min(680px,calc(100% - 24px))}\n  .account-composer-shell{position:relative;padding:5px;border-radius:26px;background:#0e0f13;border:1px solid rgba(255,255,255,.08);box-shadow:0 16px 42px rgba(0,0,0,.52);transition:border-color .18s ease,box-shadow .18s ease}\n  .account-composer-shell:focus-within{border-color:rgba(255,255,255,.16);box-shadow:0 18px 46px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.05)}\n  .account-composer-shell.is-dragover{border-color:rgba(147,197,253,.7);box-shadow:0 0 0 2px rgba(96,165,250,.28),0 18px 46px rgba(0,0,0,.6)}\n  .account-composer{position:relative;border-radius:21px;background:#1a1b1f;border:1px solid rgba(255,255,255,.11);padding:13px 14px 10px;box-shadow:none;display:grid;gap:8px;transition:border-color .18s ease,background-color .18s ease}\n  .account-composer:focus-within{border-color:rgba(255,255,255,.2);box-shadow:none}\n  .account-composer .account-composer-context{display:none}\n  .account-composer textarea{min-height:28px;max-height:150px;padding:2px 4px;font:400 16px/1.5 var(--sans);color:#eef0f4;background:transparent;border:0;resize:none}\n  .account-composer textarea::placeholder{color:#8f949e;opacity:1}\n  .account-drop-hint{position:absolute;inset:0;z-index:8;border-radius:20px;background:rgba(22,25,34,.92);border:1.5px dashed rgba(147,197,253,.75);display:grid;place-items:center;font:600 14px var(--sans);color:#dbeafe;pointer-events:none;backdrop-filter:blur(4px)}\n  .account-drop-hint[hidden]{display:none}\n  .account-attachments{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:thin}\n  .account-attachments[hidden]{display:none}\n  .account-att-chip{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;max-width:210px;padding:6px 28px 6px 8px;border-radius:12px;background:#24262d;border:1px solid rgba(255,255,255,.1);color:#e5e7eb;font:500 12px/1.25 var(--sans)}\n  .account-att-chip--image{padding:0;width:58px;height:58px;overflow:hidden;border-radius:12px;background:#141519}\n  .account-att-chip--image img{width:100%;height:100%;object-fit:cover;display:block}\n  .account-att-badge{flex:none;padding:3px 6px;border-radius:6px;background:rgba(129,140,248,.18);color:#c7d2fe;font:700 10px/1 var(--mono);text-transform:uppercase}\n  .account-att-info{min-width:0;display:grid;gap:2px}\n  .account-att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#f3f4f6}\n  .account-att-size{font:10px var(--mono);color:#9ca3af}\n  .account-att-remove{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(10,11,15,.78);color:#f3f4f6;font-size:13px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .15s ease,transform .12s ease}\n  .account-att-remove:hover{background:#ef4444;color:#fff;transform:scale(1.06)}\n  .account-voice-banner{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;background:rgba(239,68,68,.12);border:1px solid rgba(248,113,113,.32);color:#fecaca;font:500 12px/1.3 var(--sans)}\n  .account-voice-banner[hidden]{display:none}\n  .account-voice-banner.is-transcribing{background:rgba(129,140,248,.14);border-color:rgba(165,180,252,.36);color:#e0e7ff}\n  .account-voice-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;flex:none;animation:chatdog-voice-pulse 1.1s ease-in-out infinite}\n  .account-voice-banner.is-transcribing .account-voice-dot{background:#818cf8}\n  @keyframes chatdog-voice-pulse{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1.25);opacity:1}}\n  .account-voice-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-voice-timer{font:600 11px var(--mono);color:#fca5a5;flex:none}\n  .account-voice-cancel{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:3px 9px;font:600 11px var(--sans);cursor:pointer;flex:none}\n  .account-voice-cancel:hover{background:rgba(255,255,255,.15)}\n  .account-composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;min-width:0}\n  .account-composer-left,.account-composer-right{display:flex;align-items:center;gap:6px;min-width:0}\n  .account-composer-left{flex:1 1 auto}\n  .account-composer-right{flex:none}\n  .account-pop-wrap{position:static;flex:none}\n  .account-effort-wrap{min-width:0;flex:0 1 auto}\n  .account-tool-btn{width:34px;height:34px;border-radius:50%;border:0;background:transparent;color:#9da2ac;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .16s ease,color .16s ease,transform .12s ease}\n  .account-tool-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#f3f4f6}\n  .account-tool-btn:active:not(:disabled){transform:scale(.94)}\n  .account-tool-btn:disabled{opacity:.4;cursor:not-allowed}\n  .account-voice-btn[aria-pressed=\"true\"]{color:#fca5a5;background:rgba(239,68,68,.2);box-shadow:0 0 0 2px rgba(239,68,68,.28)}\n  .account-effort-trigger{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 10px 0 8px;border-radius:999px;border:0;background:transparent;color:#c8ccd4;font:500 14px/1 var(--sans);cursor:pointer;transition:background .16s ease,color .16s ease}\n  .account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:rgba(255,255,255,.08);color:#f5f6f8}\n  .account-effort-trigger:disabled{opacity:.45;cursor:not-allowed}\n  .account-sparkle-icon{width:20px;height:20px;border-radius:50%;object-fit:cover;object-position:50% 36%;border:1.5px solid rgba(217,241,108,.75);box-shadow:0 0 0 1px rgba(0,0,0,.35);display:block;flex:none}\n  .account-chevron-icon{flex:none}\n  .account-effort-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}\n  .account-chevron-icon{opacity:.75;transition:transform .18s ease}\n  .account-effort-trigger[aria-expanded=\"true\"] .account-chevron-icon{transform:rotate(180deg)}\n  .account-popover{position:absolute;left:0;bottom:calc(100% + 12px);z-index:30;min-width:248px;padding:6px;border-radius:16px;background:#1f2128;border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 46px rgba(0,0,0,.62);display:grid;gap:3px;transform-origin:bottom left;animation:chatdog-pop-in .16s cubic-bezier(.22,1,.36,1)}\n  .account-effort-menu{left:48px}\n  .account-popover[hidden]{display:none}\n  @keyframes chatdog-pop-in{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}\n  .account-pop-head{padding:6px 10px 4px;font:600 11px var(--mono);letter-spacing:.04em;color:#8e95a3}\n  .account-pop-foot{padding:6px 10px 4px;margin-top:2px;border-top:1px solid rgba(255,255,255,.08);font:500 11px var(--sans);color:#8a919f}\n  .account-pop-item,.account-effort-btn{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:11px;background:transparent;color:#e5e7eb;text-align:left;cursor:pointer;font:500 13px/1.3 var(--sans);transition:background .14s ease,color .14s ease}\n  .account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#fff}\n  .account-pop-item:disabled,.account-effort-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-pop-icon{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);display:grid;place-items:center;color:#d1d5db;flex:none}\n  .account-pop-copy,.account-effort-copy{min-width:0;flex:1;display:grid;gap:2px}\n  .account-pop-copy b,.account-effort-name{font:600 13px/1.2 var(--sans);color:#f3f4f6}\n  .account-pop-copy small,.account-effort-sub{font:400 11px/1.3 var(--sans);color:#9ca3af}\n  .account-effort-dot{width:8px;height:8px;border-radius:50%;flex:none}\n  .account-effort-btn[data-effort=\"low\"] .account-effort-dot{background:#d9f16c}\n  .account-effort-btn[data-effort=\"medium\"] .account-effort-dot{background:#c084fc}\n  .account-effort-btn[data-effort=\"high\"] .account-effort-dot{background:#fb923c}\n  .account-effort-btn[data-effort=\"image\"] .account-effort-dot{background:linear-gradient(135deg,#38bdf8,#c084fc)}\n  .account-effort-check{opacity:0;font-weight:700;color:#e4f88a;margin-left:auto;flex:none}\n  .account-effort-btn[aria-checked=\"true\"]{background:rgba(255,255,255,.09)}\n  .account-effort-btn[aria-checked=\"true\"] .account-effort-check{opacity:1}\n  .account-ai-voice-btn{width:36px;height:36px;border-radius:50%;border:0;background:#ffffff;color:#111317;display:grid;place-items:center;cursor:pointer;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .14s ease,background .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-ai-voice-btn:hover:not(:disabled){transform:scale(1.04);background:#f3f4f6}\n  .account-ai-voice-btn:active:not(:disabled){transform:scale(.94)}\n  .account-ai-voice-btn:disabled{opacity:.48;cursor:not-allowed;transform:none}\n  .account-ai-voice-btn[aria-pressed=\"true\"]{background:#ef4444;color:#ffffff;box-shadow:0 0 0 4px rgba(239,68,68,.28)}\n  .account-ai-voice-btn.is-transcribing{background:#818cf8;color:#ffffff}\n  .account-composer-bottom .account-send{width:36px;height:36px;border-radius:50%;border:0;background:#2a2c32;color:#a0a5b1;display:grid;place-items:center;cursor:pointer;flex:none;padding:0;transition:background .16s ease,color .16s ease,transform .14s ease,box-shadow .16s ease}\n  .account-composer-bottom .account-send.is-ready{background:#eef0f4;color:#111317;box-shadow:0 4px 14px rgba(0,0,0,.3)}\n  .account-composer-bottom .account-send.is-ready:hover{background:#ffffff;transform:scale(1.04)}\n  .account-composer-bottom .account-send.is-stopping{background:#2b2c31;color:#ef5350;opacity:1;cursor:pointer}\n  .account-composer-bottom .account-send.is-stopping:hover{background:#373840}\n  .account-stop-square{display:none;width:12px;height:12px;border-radius:3px;background:#ef5350}\n  .account-composer-bottom .account-send.is-stopping .account-send-arrow{display:none}\n  .account-composer-bottom .account-send.is-stopping .account-stop-square{display:block}\n  .account-composer-meta{display:flex;align-items:center;justify-content:center;padding:5px 8px 0;min-height:18px}\n  .account-composer-meta #account-chat-status{font:500 11px/1.3 var(--sans);color:#7c8391;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}\n  .account-user-message{display:flex;flex-direction:column;gap:8px}\n  .account-msg-attachments{display:flex;flex-wrap:wrap;gap:8px}\n  .account-msg-photo{max-width:220px;max-height:170px;border-radius:12px;object-fit:cover;border:1px solid rgba(255,255,255,.12);display:block}\n  .account-msg-file-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font:500 12px/1.2 var(--sans);color:inherit;max-width:100%}\n  .account-msg-file-pill span:not(.account-att-badge){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}\n  .account-msg-text{white-space:pre-wrap;overflow-wrap:anywhere}\n  @media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:220px;max-width:calc(100vw - 32px);left:0}.account-effort-menu{left:0}}\n  @media(prefers-color-scheme:light){.account-sparkle-icon{border-color:#98b448;box-shadow:0 1px 3px rgba(0,0,0,.14)}.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#5e782c}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#626e62}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#2563eb}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#5b675b}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#4d5b4e}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#5c685d;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#5c685d}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#5c685d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#5b675b}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-banner.is-transcribing{background:#eef2ff;border-color:#c7d2fe;color:#312e81}.account-voice-timer{color:#b91c1c}.account-voice-cancel{border-color:rgba(0,0,0,.18);background:rgba(0,0,0,.04)}.account-voice-cancel:hover{background:rgba(0,0,0,.08)}}\n  .account-message{font-size:12px;line-height:1.45}\n  .account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}\n  .account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#5b675b;line-height:1.5}\n  @media(pointer:coarse),(max-width:720px){\n    .composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input,#chatdog-language-control select{font-size:16px!important}\n  }\n  .account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}\n  @media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}\n  #account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}\n  #account-security-dialog::backdrop{background:#0008}\n  #account-security-dialog h2{margin:0 0 14px;font-size:20px}\n  #account-security-form{display:grid;gap:12px}\n  #account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}\n  #account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}\n  #account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}\n  #account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}\n  #account-security-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  #account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}\n  #account-reset-dialog{color-scheme:light dark;width:min(92vw,460px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0006}\n  #account-reset-dialog::backdrop{background:#0008}\n  #account-reset-dialog h2{margin:0 0 8px;font-size:20px}\n  .account-reset-desc{margin:0 0 14px;font-size:13px;opacity:.78;line-height:1.55}\n  .account-reset-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 16px;border-radius:10px;background:color-mix(in srgb,CanvasText 8%,transparent)}\n  .account-reset-tab{border:0;border-radius:8px;padding:9px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;opacity:.75}\n  .account-reset-tab[aria-selected=\"true\"]{background:Canvas;opacity:1;box-shadow:0 1px 4px #0002}\n  .account-reset-form{display:grid;gap:12px}\n  .account-reset-form label{display:grid;gap:6px;font:inherit;font-size:13px;font-weight:600}\n  .account-reset-form input,.account-reset-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit;font-weight:400}\n  .account-reset-form textarea{min-height:70px;resize:vertical}\n  .account-reset-code-input{font-family:var(--mono),monospace!important;letter-spacing:.08em;text-transform:uppercase}\n  .account-reset-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}\n  .account-reset-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}\n  .account-reset-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  .account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}\n  #account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}\n  #account-delete-dialog{color-scheme:light dark;padding:0;border:0;background:transparent;color:#f3f4f4;width:min(92vw,430px);max-width:92vw;overflow:visible;opacity:0;transform:translateY(10px) scale(.96);transition:opacity .22s cubic-bezier(.22,1,.36,1),transform .24s cubic-bezier(.22,1,.36,1)}\n  #account-delete-dialog[open].is-open{opacity:1;transform:translateY(0) scale(1)}\n  #account-delete-dialog::backdrop{background:rgba(4,6,12,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);opacity:0;transition:opacity .22s ease}\n  #account-delete-dialog[open].is-open::backdrop{opacity:1}\n  .account-delete-card{position:relative;overflow:hidden;padding:24px;border-radius:22px;background:linear-gradient(165deg,#151925 0%,#0d1018 100%);border:1px solid rgba(248,113,113,.26);box-shadow:0 28px 80px rgba(0,0,0,.68),0 0 0 1px rgba(255,255,255,.05) inset;color:#f3f4f4}\n  .account-delete-card::before{content:\"\";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,rgba(248,113,113,.75),rgba(239,68,68,.9),transparent)}\n  .account-delete-head{display:flex;align-items:flex-start;gap:14px}\n  .account-delete-icon{width:44px;height:44px;border-radius:14px;flex:none;display:grid;place-items:center;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.3);color:#fca5a5}\n  .account-delete-titles{min-width:0;flex:1;padding-right:28px}\n  .account-delete-tag{font:600 10px var(--mono);letter-spacing:.1em;color:#fca5a5;text-transform:uppercase;margin:0 0 4px}\n  #account-delete-title{margin:0;font:700 19px/1.25 var(--display);letter-spacing:-.03em;color:#f7f8fa}\n  .account-delete-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#9ca3af;font-size:18px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}\n  .account-delete-close:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}\n  .account-delete-close:disabled{opacity:.45;cursor:not-allowed}\n  .account-delete-preview{margin:18px 0 14px;padding:14px 15px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);display:grid;gap:7px}\n  .account-delete-preview-top{display:flex;align-items:center;gap:8px}\n  .account-delete-mode-pill{font:600 11px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid transparent}\n  .account-delete-mode-pill[data-mode=\"chat\"]{color:#a5b4fc;background:rgba(99,102,241,.16);border-color:rgba(129,140,248,.32)}\n  .account-delete-mode-pill[data-mode=\"task\"]{color:#ddd6fe;background:rgba(139,92,246,.16);border-color:rgba(167,139,250,.36)}\n  .account-delete-meta{margin-left:auto;font:11px var(--mono);color:#8f98a8}\n  .account-delete-preview-title{font:600 14px/1.45 var(--sans);color:#eef0f4;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n  #account-delete-desc{margin:0;font-size:13px;line-height:1.6;color:#a1a9b8}\n  #account-delete-error{min-height:0;margin:10px 0 0;font-size:12px;line-height:1.5;color:#fca5a5}\n  #account-delete-error:empty{display:none}\n  .account-delete-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}\n  .account-delete-actions button{min-height:42px;padding:10px 16px;border-radius:12px;font:600 13px var(--sans);cursor:pointer;transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease,opacity .16s ease}\n  .account-delete-cancel{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#e5e7eb}\n  .account-delete-cancel:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}\n  .account-delete-confirm{border:1px solid rgba(248,113,113,.45);background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;box-shadow:0 8px 22px rgba(220,38,38,.32)}\n  .account-delete-confirm:hover:not(:disabled){background:linear-gradient(135deg,#f87171,#dc2626);transform:translateY(-1px);box-shadow:0 12px 26px rgba(220,38,38,.4)}\n  .account-delete-confirm:active:not(:disabled){transform:scale(.98)}\n  .account-delete-close:focus-visible,.account-delete-actions button:focus-visible{outline:2px solid #fca5a5;outline-offset:2px}\n  .account-delete-actions button:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}\n  @media(max-width:480px){.account-delete-card{padding:20px 18px;border-radius:20px}.account-delete-actions{display:grid;grid-template-columns:1fr 1fr}}\n  @media(prefers-color-scheme:light){#account-delete-dialog::backdrop{background:rgba(18,28,20,.42)}.account-delete-card{background:linear-gradient(165deg,#ffffff 0%,#f8faf6 100%);border-color:#ecd2d2;box-shadow:0 24px 64px rgba(24,34,24,.18);color:#202820}.account-delete-icon{background:#fef2f2;border-color:#fecaca;color:#dc2626}.account-delete-tag{color:#b91c1c}#account-delete-title{color:#1b241c}.account-delete-close{border-color:#dde3da;background:#f3f6f0;color:#5c675d}.account-delete-close:hover:not(:disabled){background:#e6ece2;color:#202820}.account-delete-preview{background:#f3f6f0;border-color:#dfe6db}.account-delete-mode-pill[data-mode=\"chat\"]{background:#e7ecfc;border-color:#c5d1f8;color:#2b449e}.account-delete-mode-pill[data-mode=\"task\"]{background:#ede9fe;border-color:#c4b5fd;color:#5b21b6}.account-delete-meta{color:#6c776d}.account-delete-preview-title{color:#1f2a20}#account-delete-desc{color:#566357}#account-delete-error{color:#b91c1c}.account-delete-cancel{border-color:#d3dcd0;background:#eef2ea;color:#263228}.account-delete-cancel:hover:not(:disabled){background:#e3e9de}}\n  .account-workspace{grid-template-columns:304px minmax(0,1fr);transition:grid-template-columns .3s cubic-bezier(.22,1,.36,1)}\n  .account-workspace .account-sidebar{width:304px;min-width:304px;overflow-y:auto;overflow-x:hidden;visibility:visible;opacity:1;transform:translateX(0);transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n  .account-workspace.sidebar-collapsed{grid-template-columns:0px minmax(0,1fr)}\n  .account-workspace.sidebar-collapsed .account-sidebar{transform:translateX(-100%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .22s ease,visibility 0s linear .3s}\n  .account-icon-button{transition:transform .22s cubic-bezier(.22,1,.36,1),background-color .18s ease,border-color .18s ease,opacity .24s ease}\n  .account-icon-button:active{transform:scale(.93)}\n  .account-menu-icon i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(1){transform:translateY(4.5px) rotate(45deg)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(2){opacity:0;transform:scaleX(.2)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(3){transform:translateY(-4.5px) rotate(-45deg)}\n  .account-workspace .account-top-left .account-icon-button{display:grid;flex:none;overflow:hidden}\n  @media(min-width:721px){\n    .account-workspace:not(.sidebar-collapsed) .account-top-left .account-icon-button{width:0;min-width:0;padding:0;margin-right:-11px;border-width:0;opacity:0;visibility:hidden;pointer-events:none;transform:scale(.72);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .2s ease,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear .3s}\n    .account-workspace.sidebar-collapsed .account-top-left .account-icon-button{width:34px;margin-right:0;border-width:1px;opacity:1;visibility:visible;pointer-events:auto;transform:scale(1);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .24s ease .06s,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n  }\n  @media(max-width:720px){\n    .account-workspace{display:block;transition:none}\n    .account-workspace .account-side-brand #account-sidebar-toggle{display:grid}\n    .account-workspace .account-sidebar{width:min(290px,84vw);min-width:0;transform:translateX(-105%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear .3s}\n    .account-workspace.sidebar-open .account-sidebar{transform:translateX(0);opacity:1;visibility:visible;pointer-events:auto;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n    .account-workspace .account-sidebar-backdrop{display:block;position:absolute;z-index:2;inset:0;background:#0009;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .26s ease,visibility 0s linear .26s}\n    .account-workspace.sidebar-open .account-sidebar-backdrop{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .26s ease,visibility 0s linear 0s}\n  }\n  .nav-wrap{position:relative}\n  .menu{cursor:pointer;border-radius:8px;transition:background .2s ease}\n  .menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}\n  .menu:focus-visible{outline:2px solid var(--lime);outline-offset:2px}\n  .menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}\n  .nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}\n  @media(max-width:650px){\n    .nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease .08s,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}\n    .nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease 0s,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n    .nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n    .nav-wrap .links>:nth-child(1){transition-delay:.10s}\n    .nav-wrap .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap .links>:nth-child(3){transition-delay:.06s}\n    .nav-wrap .links>:nth-child(4){transition-delay:.04s}\n    .nav-wrap .links>:nth-child(5){transition-delay:.02s}\n    .nav-wrap .links>:nth-child(6){transition-delay:0s}\n    .nav-wrap.open .links>*{opacity:1;transform:translateY(0);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}\n    .nav-wrap.open .links>:nth-child(1){transition-delay:.04s}\n    .nav-wrap.open .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap.open .links>:nth-child(3){transition-delay:.12s}\n    .nav-wrap.open .links>:nth-child(4){transition-delay:.16s}\n    .nav-wrap.open .links>:nth-child(5){transition-delay:.20s}\n    .nav-wrap.open .links>:nth-child(6){transition-delay:.24s}\n    .nav-wrap .links #chatdog-language-control{margin-inline:0}\n  }\n  @media(max-width:650px) and (prefers-color-scheme:dark){\n    .nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}\n  }\n  .account-assistant-message.is-waiting .account-assistant-avatar{transition:box-shadow .24s ease,border-color .24s ease}\n  .account-assistant-message.is-waiting[data-effort=\"low\"] .account-assistant-avatar{border-color:#d9f16c;animation:chatdog-avatar-lite 1.15s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"medium\"] .account-assistant-avatar{border-color:#c084fc;animation:chatdog-avatar-pro 1.65s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"high\"] .account-assistant-avatar{border-color:#fb923c;animation:chatdog-avatar-ultra 2.1s ease-in-out infinite}\n  @keyframes chatdog-avatar-lite{0%,100%{box-shadow:0 0 0 0 rgba(217,241,108,.48)}50%{box-shadow:0 0 0 6px rgba(217,241,108,0)}}\n  @keyframes chatdog-avatar-pro{0%,100%{box-shadow:0 0 0 1px rgba(192,132,252,.35),0 0 12px rgba(96,165,250,.2)}50%{box-shadow:0 0 0 5px rgba(192,132,252,.12),0 0 18px rgba(192,132,252,.42)}}\n  @keyframes chatdog-avatar-ultra{0%,100%{box-shadow:0 0 0 1.5px rgba(251,146,60,.45),0 0 14px rgba(168,85,247,.25)}50%{box-shadow:0 0 0 6px rgba(244,63,94,.16),0 0 22px rgba(251,146,60,.48)}}\n  .account-wait-card{position:relative;overflow:hidden;min-width:min(280px,calc(100vw - 96px));max-width:440px;padding:12px 15px 13px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(155deg,rgba(22,25,35,.94),rgba(13,15,22,.96));box-shadow:0 12px 30px rgba(0,0,0,.35);display:grid;gap:9px;white-space:normal}\n  .account-wait-card[data-effort=\"low\"]{border-color:rgba(217,241,108,.26);background:linear-gradient(155deg,rgba(22,29,20,.94),rgba(12,16,14,.96))}\n  .account-wait-card[data-effort=\"medium\"]{border-color:rgba(192,132,252,.28);background:linear-gradient(155deg,rgba(24,20,38,.94),rgba(13,15,24,.96))}\n  .account-wait-card[data-effort=\"high\"]{border-color:rgba(251,146,60,.34);background:linear-gradient(155deg,rgba(35,20,28,.95),rgba(16,14,26,.97));box-shadow:0 14px 36px rgba(0,0,0,.42),0 0 24px rgba(251,146,60,.08)}\n  .account-wait-rail{position:absolute;top:0;left:0;right:0;height:2px;background:rgba(255,255,255,.06);overflow:hidden}\n  .account-wait-rail::after{content:\"\";position:absolute;top:0;bottom:0;width:44%;left:-44%;border-radius:999px}\n  .account-wait-card[data-effort=\"low\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#a3e635,#d9f16c,transparent);animation:chatdog-wait-sweep 1.05s cubic-bezier(.4,0,.2,1) infinite}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#60a5fa,#c084fc,transparent);animation:chatdog-wait-sweep 1.55s ease-in-out infinite}\n  .account-wait-card[data-effort=\"high\"] .account-wait-rail::after{width:56%;left:-56%;background:linear-gradient(90deg,transparent,#fb923c,#f43f5e,#a855f7,transparent);animation:chatdog-wait-sweep 2.1s ease-in-out infinite}\n  @keyframes chatdog-wait-sweep{0%{transform:translateX(0)}100%{transform:translateX(330%)}}\n  .account-wait-head{display:flex;align-items:center;gap:9px;min-width:0}\n  .account-wait-emblem{width:22px;height:22px;flex:none;display:grid;place-items:center;position:relative}\n  .account-wait-bars{display:flex;align-items:flex-end;justify-content:center;gap:2.5px;height:15px}\n  .account-wait-bars i{display:block;width:3px;height:15px;transform-origin:bottom;border-radius:999px;background:#d9f16c;animation:chatdog-wait-bar .72s ease-in-out infinite}\n  .account-wait-bars i:nth-child(2){animation-delay:.12s;background:#bef264}\n  .account-wait-bars i:nth-child(3){animation-delay:.24s;background:#86efac}\n  .account-wait-bars i:nth-child(4){animation-delay:.36s;background:#d9f16c}\n  @keyframes chatdog-wait-bar{0%,100%{transform:scaleY(.34);opacity:.45}50%{transform:scaleY(1);opacity:1}}\n  .account-wait-orbit{position:relative;width:20px;height:20px;display:grid;place-items:center}\n  .account-wait-orbit::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(192,132,252,.2);border-top-color:#c084fc;border-right-color:#60a5fa;animation:chatdog-wait-spin 1.25s linear infinite}\n  .account-wait-orbit i{width:6px;height:6px;border-radius:50%;background:linear-gradient(135deg,#c084fc,#60a5fa);animation:chatdog-wait-core 1.25s ease-in-out infinite}\n  @keyframes chatdog-wait-spin{to{transform:rotate(360deg)}}\n  @keyframes chatdog-wait-core{0%,100%{transform:scale(.78);opacity:.65}50%{transform:scale(1.22);opacity:1}}\n  .account-wait-ultra{position:relative;width:22px;height:22px;display:grid;place-items:center}\n  .account-wait-ultra::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:#fb923c;border-right-color:#f43f5e;animation:chatdog-wait-spin 1.8s linear infinite}\n  .account-wait-ultra::after{content:\"\";position:absolute;inset:3px;border-radius:50%;border:1.5px solid transparent;border-bottom-color:#a855f7;border-left-color:#fbbf24;animation:chatdog-wait-spin 1.25s linear infinite reverse}\n  .account-wait-ultra i{width:5.5px;height:5.5px;border-radius:50%;background:radial-gradient(circle,#fde047 0%,#fb923c 55%,#f43f5e 100%);box-shadow:0 0 10px rgba(251,146,60,.8);animation:chatdog-wait-core 1.6s ease-in-out infinite}\n  .account-wait-badge{flex:none;padding:2px 7px;border-radius:999px;font:700 10px/1.3 var(--mono);letter-spacing:.03em}\n  .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:rgba(217,241,108,.16);color:#e4f88a;border:1px solid rgba(217,241,108,.3)}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:rgba(192,132,252,.16);color:#e2c6ff;border:1px solid rgba(192,132,252,.32)}\n  .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,rgba(251,146,60,.22),rgba(168,85,247,.22));color:#fed7aa;border:1px solid rgba(251,146,60,.36)}\n  .account-wait-label{min-width:0;flex:1;font:500 13px/1.35 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:chatdog-text-shimmer 2.1s linear infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#aeb8a6 0%,#f0fcd0 50%,#aeb8a6 100%);animation-duration:1.45s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#b7b0d6 0%,#f3e8ff 48%,#bae6fd 62%,#b7b0d6 100%);animation-duration:1.95s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#d4a998 0%,#ffedd5 45%,#f5d0fe 65%,#d4a998 100%);animation-duration:2.35s}\n  @keyframes chatdog-text-shimmer{0%{background-position:100% 0}100%{background-position:-120% 0}}\n  .account-wait-timer{flex:none;font:600 11px/1 var(--mono);color:#8f96a6;font-variant-numeric:tabular-nums}\n  .account-wait-lines{display:grid;gap:6px}\n  .account-wait-line{height:6px;border-radius:999px;background-size:240% 100%;animation:chatdog-line-shimmer 1.6s ease-in-out infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(217,241,108,.08) 0%,rgba(217,241,108,.24) 50%,rgba(217,241,108,.08) 100%);animation-duration:1.2s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(192,132,252,.09) 0%,rgba(192,132,252,.26) 50%,rgba(96,165,250,.12) 75%,rgba(192,132,252,.09) 100%);animation-duration:1.65s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(251,146,60,.1) 0%,rgba(244,63,94,.24) 45%,rgba(168,85,247,.26) 70%,rgba(251,146,60,.1) 100%);animation-duration:2.1s}\n  .account-wait-line:nth-child(2){animation-delay:.18s}\n  .account-wait-line:nth-child(3){animation-delay:.36s}\n  @keyframes chatdog-line-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}\n  @media(prefers-color-scheme:light){\n    .account-wait-card{box-shadow:0 8px 22px rgba(24,36,24,.08)}\n    .account-wait-card[data-effort=\"low\"]{background:linear-gradient(155deg,#f8fcf0,#eef5e3);border-color:#c6dca0}\n    .account-wait-card[data-effort=\"medium\"]{background:linear-gradient(155deg,#faf6ff,#f0ebfc);border-color:#d8c4f7}\n    .account-wait-card[data-effort=\"high\"]{background:linear-gradient(155deg,#fff8f3,#fdf0f5);border-color:#f6c5a3;box-shadow:0 10px 26px rgba(194,65,12,.09)}\n    .account-wait-rail{background:rgba(0,0,0,.04)}\n    .account-wait-bars i{background:#4d7c0f}\n    .account-wait-bars i:nth-child(2){background:#65a30d}\n    .account-wait-bars i:nth-child(3){background:#15803d}\n    .account-wait-bars i:nth-child(4){background:#4d7c0f}\n    .account-wait-orbit::before{border-color:rgba(124,58,237,.16);border-top-color:#7c3aed;border-right-color:#2563eb}\n    .account-wait-orbit i{background:linear-gradient(135deg,#7c3aed,#2563eb)}\n    .account-wait-ultra::before{border-top-color:#ea580c;border-right-color:#e11d48}\n    .account-wait-ultra::after{border-bottom-color:#9333ea;border-left-color:#d97706}\n    .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:#e7f3cf;color:#365314;border-color:#bfd692}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:#ede4ff;color:#5b21b6;border-color:#d4bdfb}\n    .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,#ffedd5,#f3e8ff);color:#9a3412;border-color:#fdba74}\n    .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#3f6212 0%,#1a2e05 50%,#3f6212 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#5b21b6 0%,#1e3a8a 50%,#5b21b6 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#9a3412 0%,#6b21a8 50%,#9a3412 100%)}\n    .account-wait-timer{color:#5b675b}\n    .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(77,124,15,.1) 0%,rgba(77,124,15,.26) 50%,rgba(77,124,15,.1) 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(124,58,237,.1) 0%,rgba(124,58,237,.25) 50%,rgba(37,99,235,.14) 75%,rgba(124,58,237,.1) 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(234,88,12,.11) 0%,rgba(225,29,72,.22) 48%,rgba(147,51,234,.22) 72%,rgba(234,88,12,.11) 100%)}\n  }\n  @media(prefers-reduced-motion:reduce){\n    #account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}\n    .account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line,.scifi-nebula,.scifi-orbital,.scifi-holo-grid,.scifi-scan-beam,.scifi-task-aurora,.scifi-transition-sweep,.scifi-mode-hud,.scifi-hud-bracket,.scifi-hud-bar i,.account-effort-trigger.is-lock-sheen::after,.account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread,.account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread,.account-main.is-entering-chat .account-composer-shell{animation:none!important}\n    .scifi-mode-hud{display:none!important}\n    .scifi-layer{transition:none!important}\n    .account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}\n    .account-stream-cursor{opacity:.6}\n  }\n  /* Dual-Mode Dynamic Backgrounds (Chat: Volumetric Aurora Silk / Task: Astral Violet Meadow) */\n  .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;transition:background .7s ease}\n  .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#2c144e 0%,#160b30 46%,#090517 100%)!important}\n  .account-main>:not(.account-scifi-bg){z-index:2}\n  .account-scifi-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;user-select:none;contain:strict}\n  .scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}\n  .account-workspace:not([data-mode=\"task\"]) .scifi-chat-layer,.account-workspace[data-mode=\"chat\"] .scifi-chat-layer{opacity:1;transform:scale(1)}\n  .account-workspace[data-mode=\"task\"] .scifi-task-layer{opacity:1;transform:scale(1)}\n  .scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}\n  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid,.account-scifi-bg.has-webgl .scifi-scan-beam{display:none}\n  .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.58;will-change:transform}\n  .scifi-nebula--a{width:min(76vw,840px);height:min(48vh,420px);top:-12%;left:-10%;background:radial-gradient(ellipse at 42% 48%,rgba(14,165,233,.46) 0%,rgba(45,212,191,.24) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}\n  .scifi-nebula--b{width:min(72vw,780px);height:min(46vh,420px);top:4%;right:-12%;background:radial-gradient(ellipse at 55% 48%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 48%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}\n  .scifi-nebula--c{width:min(78vw,860px);height:min(38vh,340px);bottom:-16%;left:12%;background:radial-gradient(ellipse at 50% 55%,rgba(45,212,191,.34) 0%,rgba(14,165,233,.20) 48%,transparent 76%);animation:chatdog-nebula-c 19s ease-in-out infinite alternate}\n  @keyframes chatdog-nebula-a{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(6%,7%,0) scale(1.12)}}\n  @keyframes chatdog-nebula-b{0%{transform:translate3d(0,0,0) scale(1.04)}100%{transform:translate3d(-7%,5%,0) scale(.94)}}\n  @keyframes chatdog-nebula-c{0%{transform:translate3d(-3%,0,0) scale(1)}100%{transform:translate3d(5%,-5%,0) scale(1.08)}}\n  .scifi-orbital{position:absolute;left:50%;top:46%;border-radius:50%;border:1px solid rgba(129,140,248,.14);box-shadow:0 0 36px rgba(99,102,241,.08) inset;transform-origin:center}\n  .scifi-orbital--outer{width:min(82vw,840px);height:min(82vw,840px);margin-left:calc(min(82vw,840px)/-2);margin-top:calc(min(82vw,840px)/-2);border-top-color:rgba(56,189,248,.34);border-right-color:rgba(192,132,252,.24);animation:chatdog-orbit-spin 48s linear infinite}\n  .scifi-orbital--inner{width:min(54vw,540px);height:min(54vw,540px);margin-left:calc(min(54vw,540px)/-2);margin-top:calc(min(54vw,540px)/-2);border-style:dashed;border-color:rgba(168,85,247,.16);border-bottom-color:rgba(56,189,248,.32);animation:chatdog-orbit-spin 34s linear infinite reverse}\n  @keyframes chatdog-orbit-spin{from{transform:rotate(0deg) scaleY(.58)}to{transform:rotate(360deg) scaleY(.58)}}\n  .scifi-horizon-glow{position:absolute;left:-10%;right:-10%;bottom:-14%;height:38%;filter:blur(54px);opacity:.78}\n  .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(56,189,248,.30) 0%,rgba(45,212,191,.18) 42%,transparent 72%)}\n  .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(167,139,250,.34) 0%,rgba(124,58,237,.22) 44%,transparent 72%)}\n  .scifi-task-aurora{position:absolute;inset:-8% -6% auto -6%;height:58%;background:radial-gradient(ellipse at 26% 24%,rgba(139,92,246,.28) 0%,transparent 52%),radial-gradient(ellipse at 76% 26%,rgba(196,181,253,.20) 0%,transparent 50%),radial-gradient(ellipse at 50% 48%,rgba(168,85,247,.16) 0%,transparent 55%);filter:blur(56px);animation:chatdog-task-breathe 14s ease-in-out infinite alternate}\n  @keyframes chatdog-task-breathe{0%{opacity:.72;transform:scale(1)}100%{opacity:1;transform:scale(1.06)}}\n  .scifi-holo-grid{position:absolute;left:-32%;right:-32%;bottom:-14%;height:60%;transform-origin:50% 100%;transform:perspective(560px) rotateX(68deg);background-image:linear-gradient(to right,rgba(167,139,250,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(139,92,246,.26) 1px,transparent 1px);background-size:60px 60px;mask-image:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.58) 52%,transparent 94%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.58) 52%,transparent 94%);animation:chatdog-grid-scroll 5.8s linear infinite;opacity:.82}\n  @keyframes chatdog-grid-scroll{from{background-position:0 0}to{background-position:0 60px}}\n  .scifi-scan-beam{position:absolute;left:0;right:0;top:-12%;height:140px;background:linear-gradient(to bottom,transparent 0%,rgba(167,139,250,.05) 55%,rgba(196,181,253,.18) 97%,rgba(253,230,138,.36) 100%);opacity:.42;animation:chatdog-scan-beam 9s cubic-bezier(.4,0,.2,1) infinite}\n  @keyframes chatdog-scan-beam{0%{transform:translateY(-15vh);opacity:0}12%{opacity:.55}82%{opacity:.45}100%{transform:translateY(112vh);opacity:0}}\n  .scifi-hud-brackets{position:absolute;inset:14px;pointer-events:none;opacity:.46}\n  .scifi-hud-brackets i{position:absolute;width:22px;height:22px;border-color:rgba(196,181,253,.46);border-style:solid;border-width:0}\n  .scifi-hud-brackets i:nth-child(1){top:0;left:0;border-top-width:1.5px;border-left-width:1.5px;border-top-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(2){top:0;right:0;border-top-width:1.5px;border-right-width:1.5px;border-top-right-radius:4px}\n  .scifi-hud-brackets i:nth-child(3){bottom:0;left:0;border-bottom-width:1.5px;border-left-width:1.5px;border-bottom-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(4){bottom:0;right:0;border-bottom-width:1.5px;border-right-width:1.5px;border-bottom-right-radius:4px}\n  .scifi-transition-sweep{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(112deg,transparent 28%,rgba(56,189,248,.16) 45%,rgba(94,234,212,.18) 51%,rgba(129,140,248,.14) 57%,transparent 74%);transform:translateX(-110%)}\n  .account-workspace[data-mode=\"task\"] .scifi-transition-sweep{background:linear-gradient(112deg,transparent 28%,rgba(167,139,250,.18) 45%,rgba(221,214,254,.16) 51%,rgba(253,230,138,.12) 57%,transparent 74%)}\n  .scifi-transition-sweep.is-sweeping{animation:chatdog-phase-sweep .82s cubic-bezier(.22,1,.36,1) forwards}\n  @keyframes chatdog-phase-sweep{0%{opacity:0;transform:translateX(-105%)}24%{opacity:1}100%{opacity:0;transform:translateX(105%)}}\n  .scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 62% 58% at 50% 44%,rgba(4,10,24,.30) 0%,rgba(4,10,24,.10) 58%,transparent 100%),linear-gradient(to top,rgba(4,10,24,.48) 0%,transparent 18%)}\n  .account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 58% at 50% 44%,rgba(14,7,32,.30) 0%,rgba(14,7,32,.10) 58%,transparent 100%),linear-gradient(to top,rgba(10,5,24,.50) 0%,transparent 18%)}\n  .account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}\n  .account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}\n  .account-composer-shell{background:rgba(7,14,28,.92);border-color:rgba(125,211,252,.22);box-shadow:0 18px 46px rgba(0,0,0,.55),0 0 28px rgba(56,189,248,.10),inset 0 1px 0 rgba(224,242,254,.08)}\n  .account-composer-shell:focus-within{border-color:rgba(125,211,252,.48);box-shadow:0 20px 50px rgba(0,0,0,.62),0 0 34px rgba(56,189,248,.20),inset 0 1px 0 rgba(224,242,254,.14)}\n  .account-composer{background:rgba(11,20,38,.92);border-color:rgba(186,230,253,.11)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(16,8,34,.90);border-color:rgba(196,181,253,.30);box-shadow:0 18px 46px rgba(4,2,14,.56),0 0 30px rgba(139,92,246,.16),inset 0 1px 0 rgba(237,233,254,.12)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell:focus-within{border-color:rgba(216,180,254,.54);box-shadow:0 20px 50px rgba(4,2,14,.64),0 0 36px rgba(167,139,250,.24),inset 0 1px 0 rgba(245,243,255,.16)}\n  .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(22,12,44,.92);border-color:rgba(196,181,253,.16)}\n  .account-workspace[data-mode=\"task\"] .account-composer-bottom .account-send{background:#6d28d9;color:#faf5ff;box-shadow:0 4px 16px rgba(109,40,217,.36)}\n  .account-workspace[data-mode=\"task\"] .account-composer-bottom .account-send:hover:not(:disabled){background:#7c3aed}\n  .account-workspace[data-mode=\"task\"] .account-composer-bottom .account-send.is-ready{background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;box-shadow:0 4px 18px rgba(139,92,246,.48)}\n  .account-user-message{background:rgba(18,32,60,.93);border-color:rgba(125,211,252,.30);color:#f0f9ff;box-shadow:0 8px 24px rgba(0,0,0,.32),inset 0 1px 0 rgba(224,242,254,.08)}\n  .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(42,22,74,.93);border-color:rgba(196,181,253,.34);color:#f5f3ff}\n  .account-assistant-message{padding:13px 16px;border-radius:18px;background:rgba(7,14,28,.90);border:1px solid rgba(148,163,184,.18);color:#eef2f8;box-shadow:0 12px 32px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.06);text-shadow:none}\n  .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(14,8,30,.91);border-color:rgba(167,139,250,.24);color:#f3effe}\n  .account-home-mode{letter-spacing:.14em;padding-inline-start:.14em;text-shadow:0 0 18px rgba(125,211,252,.42)}\n  .account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(196,181,253,.50)}\n  .account-home-avatar{box-shadow:0 0 0 1px rgba(125,211,252,.38),0 0 34px rgba(56,189,248,.26)}\n  .account-workspace[data-mode=\"task\"] .account-home-avatar{box-shadow:0 0 0 1px rgba(196,181,253,.46),0 0 36px rgba(139,92,246,.32)}\n  .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{position:relative;overflow:hidden;cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(167,139,250,.15);border:1px solid rgba(196,181,253,.38);color:#f5f3ff;box-shadow:0 0 16px rgba(167,139,250,.18)}\n  .account-effort-trigger.is-lock-sheen{animation:chatdog-lock-pulse .85s cubic-bezier(.16,1,.3,1)}\n  .account-effort-trigger.is-lock-sheen::after{content:\"\";position:absolute;inset:0;background:linear-gradient(110deg,transparent 20%,rgba(237,233,254,.58) 48%,rgba(253,230,138,.44) 56%,transparent 80%);transform:translateX(-120%);animation:chatdog-lock-sheen .72s cubic-bezier(.22,1,.36,1) .14s forwards}\n  @keyframes chatdog-lock-pulse{0%{box-shadow:0 0 0 0 rgba(167,139,250,.68),0 0 28px rgba(253,230,138,.42)}45%{box-shadow:0 0 0 7px rgba(167,139,250,0),0 0 22px rgba(196,181,253,.34)}100%{box-shadow:0 0 16px rgba(167,139,250,.18)}}\n  @keyframes chatdog-lock-sheen{0%{transform:translateX(-120%)}100%{transform:translateX(140%)}}\n  /* Dual-Mode Cinematic Entry HUD & Stage Materialization */\n  .scifi-mode-hud{position:absolute;top:60px;left:50%;z-index:6;transform:translateX(-50%);display:grid;grid-template-columns:8px minmax(0,1fr) 8px;align-items:center;column-gap:12px;padding:7px 16px;border-radius:14px;overflow:hidden;isolation:isolate;-webkit-mask-image:-webkit-radial-gradient(white,black);pointer-events:none;opacity:0;visibility:hidden;max-width:calc(100% - 32px)}\n  @media(max-width:720px){.scifi-mode-hud{top:56px;padding:6px 12px;column-gap:10px}}\n  .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(26,12,50,.88),rgba(40,18,72,.84));border:1px solid rgba(196,181,253,.48);box-shadow:0 12px 38px rgba(8,3,22,.60),0 0 34px rgba(167,139,250,.26),inset 0 1px 0 rgba(245,243,255,.32)}\n  .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(10,18,44,.86),rgba(16,28,60,.82));border:1px solid rgba(125,211,252,.42);box-shadow:0 12px 38px rgba(2,8,22,.56),0 0 34px rgba(99,102,241,.22),inset 0 1px 0 rgba(224,242,254,.30)}\n  .scifi-mode-hud.is-playing{visibility:visible;animation:chatdog-aaa-hud 1.14s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-aaa-hud{0%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.94)}16%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-6px) scale(1.02)}}\n  .scifi-hud-bracket{width:8px;align-self:stretch;min-height:32px;margin-block:1px;border-style:solid;border-width:0;opacity:.92}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#c4b5fd;filter:drop-shadow(0 0 7px rgba(167,139,250,.78))}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#93c5fd;filter:drop-shadow(0 0 7px rgba(129,140,248,.72))}\n  .scifi-hud-bracket--l{border-top-width:1.75px;border-left-width:1.75px;border-bottom-width:1.75px;border-radius:5px 0 0 5px}\n  .scifi-hud-bracket--r{border-top-width:1.75px;border-right-width:1.75px;border-bottom-width:1.75px;border-radius:0 5px 5px 0}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--l{animation:chatdog-bracket-l .50s cubic-bezier(.16,1,.3,1) forwards}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--r{animation:chatdog-bracket-r .50s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-bracket-l{0%{transform:translateX(-14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  @keyframes chatdog-bracket-r{0%{transform:translateX(14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  .scifi-hud-core{display:grid;justify-items:stretch;gap:3px;text-align:center;min-width:0}\n  .scifi-hud-kicker{font:700 9.5px/1.1 var(--mono);letter-spacing:.22em;text-indent:.22em;text-transform:uppercase;opacity:.88;white-space:nowrap}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#ddd6fe}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#a5b4fc}\n  .scifi-hud-title{font:700 12.5px/1.25 var(--sans);letter-spacing:.12em;text-indent:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#faf5ff;text-shadow:0 0 14px rgba(196,181,253,.62)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#f0f9ff;text-shadow:0 0 14px rgba(125,211,252,.52)}\n  .scifi-mode-hud.is-playing .scifi-hud-title{animation:chatdog-hud-track .48s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-hud-track{0%{opacity:.35;transform:scale(.96)}100%{opacity:1;transform:scale(1)}}\n  .scifi-hud-bar{width:100%;height:2px;margin-top:2px;border-radius:999px;background:rgba(224,242,254,.14);overflow:hidden}\n  .scifi-hud-bar i{display:block;height:100%;width:100%;transform-origin:center center;transform:scaleX(0)}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bar i{background:linear-gradient(90deg,#a78bfa,#e9d5ff,#fde68a)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bar i{background:linear-gradient(90deg,#818cf8,#38bdf8,#5eead4)}\n  .scifi-mode-hud.is-playing .scifi-hud-bar i{animation:chatdog-hud-charge .66s cubic-bezier(.22,1,.36,1) .04s forwards}\n  @keyframes chatdog-hud-charge{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}\n  .account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread{animation:chatdog-stage-in-task .56s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread{animation:chatdog-stage-in-chat .52s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-composer-shell{animation:chatdog-composer-snap .50s cubic-bezier(.16,1,.3,1)}\n  @keyframes chatdog-stage-in-task{0%{opacity:.28;transform:scale(.975) translateY(10px);filter:brightness(1.18)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-stage-in-chat{0%{opacity:.32;transform:scale(1.02) translateY(-8px);filter:brightness(1.14)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}\n  .account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}\n  .account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}\n  @media(prefers-color-scheme:light){\n    .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}\n    .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#e5dcfa 0%,#f2ecfd 46%,#f9f6ff 100%)!important}\n    .scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}\n    .scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}\n    .scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}\n    .scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}\n    .scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}\n    .scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}\n    .scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}\n    .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}\n    .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(124,58,237,.22) 0%,rgba(167,139,250,.14) 42%,transparent 72%)}\n    .scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(124,58,237,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(168,85,247,.16) 0%,transparent 50%)}\n    .scifi-holo-grid{background-image:linear-gradient(to right,rgba(124,58,237,.20) 1px,transparent 1px),linear-gradient(to bottom,rgba(109,40,217,.22) 1px,transparent 1px);opacity:.56}\n    .scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(124,58,237,.05) 55%,rgba(139,92,246,.16) 97%,rgba(167,139,250,.32) 100%)}\n    .scifi-hud-brackets i{border-color:rgba(124,58,237,.38)}\n    .scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}\n    .account-home p{color:#4b5870;text-shadow:none}\n    .account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}\n    .account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}\n    .account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}\n    .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(245,240,255,.86);border-color:rgba(124,58,237,.24);box-shadow:0 12px 32px rgba(76,29,149,.10)}\n    .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.92);border-color:rgba(124,58,237,.18)}\n    .account-user-message{background:rgba(234,240,252,.92);border-color:rgba(99,102,241,.24);color:#182036;box-shadow:0 6px 18px rgba(30,41,82,.06)}\n    .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(237,233,254,.92);border-color:rgba(124,58,237,.26);color:#2e1065}\n    .account-assistant-message{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.16);color:#182032;box-shadow:0 8px 24px rgba(15,23,42,.06);text-shadow:none}\n    .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(252,250,255,.92);border-color:rgba(124,58,237,.18);color:#23144a}\n    .account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}\n    .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(124,58,237,.10);border-color:rgba(124,58,237,.30);color:#5b21b6;box-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(245,243,255,.94),rgba(237,233,254,.92));border-color:rgba(124,58,237,.40);box-shadow:0 12px 30px rgba(76,29,149,.14)}\n    .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(240,246,255,.94),rgba(238,242,255,.92));border-color:rgba(99,102,241,.36);box-shadow:0 12px 30px rgba(49,46,129,.12)}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#6d28d9}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#2e1065;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e293b;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#7c3aed;filter:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#6366f1;filter:none}\n    .scifi-hud-bar{background:rgba(0,0,0,.08)}\n  }\n\n  /* =========================================================================\n     ChatDOG v2.1.0 — Tier 1/2/3 Workspace UX, Syntax/Math/Tables, Task Board,\n     Grounding Citations, Quick Settings, Manual Theme & Battery-Saver Modes\n     ========================================================================= */\n  .account-top-action{width:34px;height:34px;border-radius:10px;border:1px solid rgba(148,163,184,.22);background:rgba(13,19,35,.82);color:#cbd5e1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease,transform .12s ease}\n  .account-top-action:hover{background:rgba(99,102,241,.22);border-color:rgba(129,140,248,.48);color:#f8fafc}\n  .account-top-action:active{transform:scale(.94)}\n  .account-top-action[hidden]{display:none}\n\n  .account-websearch-btn,.account-imggen-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#9ca3af;font:500 12.5px/1 var(--sans);cursor:pointer;flex:none;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-websearch-btn:hover:not(:disabled),.account-imggen-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:#e5e7eb}\n  .account-websearch-btn:disabled,.account-imggen-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.18);border-color:rgba(56,189,248,.58);color:#bae6fd;box-shadow:0 0 16px rgba(56,189,248,.22)}\n  .account-imggen-btn[aria-pressed=\"true\"]{background:linear-gradient(135deg,rgba(56,189,248,.22),rgba(192,132,252,.22));border-color:rgba(167,139,250,.68);color:#f3e8ff;box-shadow:0 0 18px rgba(167,139,250,.28)}\n  @media(max-width:560px){.account-websearch-btn span,.account-imggen-btn span{display:none}.account-websearch-btn,.account-imggen-btn{padding:0 9px}}\n\n  .account-assistant-body{min-width:0;flex:1;display:grid;gap:10px}\n  .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;padding-top:6px}\n  .account-msg-act-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#a1a1aa;font:500 12.5px/1 var(--sans);cursor:pointer;transition:background-color .18s ease,border-color .18s ease,color .18s ease,transform .18s ease}\n  .account-msg-act-btn:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);color:#f4f4f5;transform:translateY(-1px)}\n  .account-msg-act-btn:active{transform:translateY(0)}\n  .account-msg-act-btn.is-active{background:rgba(16,185,129,.15);border-color:rgba(16,185,129,.4);color:#6ee7b7}\n  .account-msg-act-btn svg{flex-shrink:0;opacity:.85}\n\n  .account-user-message{position:relative}\n  .account-user-edit-btn{align-self:flex-end;width:fit-content;max-width:max-content;flex:none;display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:3px 10px;border-radius:999px;border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#cbd5e1;font:500 11.5px/1.25 var(--sans);cursor:pointer;opacity:.82;transition:opacity .15s ease,background .15s ease,border-color .15s ease,color .15s ease}\n  .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{opacity:1;background:rgba(129,140,248,.22);border-color:rgba(129,140,248,.46);color:#eef2ff}\n  .account-truncated-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:9px 12px;border-radius:12px;background:rgba(245,158,11,.12);border:1px solid rgba(251,191,36,.36);color:#fde68a;font:500 12.5px/1.4 var(--sans)}\n  .account-continue-btn{flex:none;display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;border:1px solid rgba(251,191,36,.56);background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));color:#fef3c7;font:600 12px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,transform .12s ease,box-shadow .15s ease}\n  .account-continue-btn:hover{background:linear-gradient(135deg,rgba(245,158,11,.46),rgba(234,88,12,.42));transform:translateY(-1px);box-shadow:0 4px 12px rgba(245,158,11,.24)}\n  .account-user-message.is-editing{max-width:100%;width:min(560px,100%)}\n  .account-user-edit-box{display:grid;gap:8px;width:100%}\n  .account-user-edit-input{width:100%;min-height:66px;padding:9px 11px;border-radius:10px;border:1px solid rgba(129,140,248,.45);background:rgba(8,12,24,.78);color:#f8fafc;font:400 14.5px/1.5 var(--sans);resize:vertical}\n  .account-user-edit-actions{display:flex;justify-content:flex-end;gap:8px}\n  .account-user-edit-cancel,.account-user-edit-save{padding:6px 12px;border-radius:8px;font:600 12px/1 var(--sans);cursor:pointer;border:1px solid transparent}\n  .account-user-edit-cancel{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(148,163,184,.22)}\n  .account-user-edit-save{background:linear-gradient(135deg,#6366f1,#38bdf8);color:#ffffff}\n\n  /* Upgraded Code Blocks with Language Header + Syntax Highlighting */\n  .account-code-block{margin:10px 0;border-radius:13px;overflow:hidden;border:1px solid rgba(148,163,184,.2);background:rgba(7,10,20,.92);box-shadow:0 8px 22px rgba(0,0,0,.32)}\n  .account-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(148,163,184,.14)}\n  .account-code-lang{font:600 10.5px/1 var(--mono);letter-spacing:.09em;color:#94a3b8}\n  .account-code-copy{padding:4px 9px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:rgba(255,255,255,.05);color:#cbd5e1;font:500 11.5px/1 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease}\n  .account-code-copy:hover{background:rgba(129,140,248,.22);color:#ffffff}\n  .account-code-copy.is-copied{background:rgba(16,185,129,.22);border-color:rgba(52,211,153,.5);color:#a7f3d0}\n  .account-code-block pre{margin:0!important;padding:12px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;overflow-x:auto;font:400 13px/1.6 var(--mono);color:#e2e8f0}\n  .tok-kw{color:#c084fc;font-weight:600}\n  .tok-str{color:#86efac}\n  .tok-com{color:#64748b;font-style:italic}\n  .tok-num{color:#fbbf24}\n  .tok-fn{color:#38bdf8}\n  .tok-lit{color:#fb7185}\n  .tok-tag{color:#7dd3fc}\n\n  /* Responsive Markdown Tables */\n  .account-md-table-wrap{margin:10px 0;overflow-x:auto;border-radius:12px;border:1px solid rgba(148,163,184,.2);background:rgba(8,12,24,.64)}\n  .account-md-table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.45}\n  .account-md-table th,.account-md-table td{padding:9px 12px;border-bottom:1px solid rgba(148,163,184,.14);text-align:left}\n  .account-md-table th{background:rgba(99,102,241,.14);color:#e0e7ff;font-weight:700;white-space:nowrap}\n  .account-md-table tr:last-child td{border-bottom:0}\n  .account-md-table tbody tr:hover{background:rgba(255,255,255,.03)}\n\n  /* Zero-Dependency Safe LaTeX Math Styling */\n  .account-math-block{margin:10px 0;padding:12px 16px;border-radius:12px;background:rgba(15,23,42,.56);border:1px solid rgba(129,140,248,.22);font:500 17px/1.55 Georgia,\"Times New Roman\",serif;text-align:center;overflow-x:auto;color:#f1f5f9}\n  .account-math-inline{font:500 1.03em/1.2 Georgia,\"Times New Roman\",serif;padding:0 2px;color:#e0e7ff}\n  .math-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 4px;line-height:1.15;font-size:.88em}\n  .math-num{padding:0 4px 2px;border-bottom:1px solid currentColor}\n  .math-den{padding:2px 4px 0}\n  .math-sqrt{display:inline-flex;align-items:baseline;margin:0 2px}\n  .math-sqrt-sign{font-size:1.12em;margin-right:1px}\n  .math-rad{border-top:1px solid currentColor;padding:0 3px}\n  .math-bf{font-weight:700}\n  .math-rm{font-family:var(--sans);font-style:normal}\n\n  /* Grounding Source Citation Chips */\n  .account-sources-bar{display:grid;gap:6px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12)}\n  .account-sources-label{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc}\n  .account-sources-list{display:flex;flex-wrap:wrap;gap:6px}\n  .account-source-chip{display:inline-flex;align-items:center;gap:6px;max-width:260px;padding:5px 10px;border-radius:999px;border:1px solid rgba(56,189,248,.26);background:rgba(14,165,233,.1);color:#e0f2fe;text-decoration:none;font:500 12px/1.2 var(--sans);transition:background .15s ease,border-color .15s ease,transform .12s ease}\n  .account-source-chip:hover{background:rgba(14,165,233,.22);border-color:rgba(56,189,248,.58);transform:translateY(-1px)}\n  .account-source-dot{width:6px;height:6px;border-radius:50%;background:#38bdf8;flex:none}\n  .account-source-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-source-host{color:#7dd3fc;font:400 10.5px var(--mono);flex:none}\n\n  /* Interactive Task Mode Checklist Board & Progress Bar */\n  .account-task-progress{margin:8px 0 10px;padding:10px 12px;border-radius:12px;background:rgba(16,185,129,.1);border:1px solid rgba(52,211,153,.28);display:grid;gap:7px}\n  .account-task-progress.is-complete{background:rgba(139,92,246,.20);border-color:rgba(196,181,253,.58)}\n  .account-task-progress-head{display:flex;align-items:center;justify-content:space-between;font:600 12px/1 var(--sans);color:#e9d5ff}\n  .account-task-progress-pct{font-family:var(--mono);color:#fde68a}\n  .account-task-progress-track{height:6px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}\n  .account-task-progress-fill{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#8b5cf6,#c4b5fd,#fde68a);transition:width .28s cubic-bezier(.22,1,.36,1)}\n  .account-task-list{list-style:none!important;padding-left:0!important;display:grid;gap:7px;margin:6px 0}\n  .account-task-item{padding:9px 11px;border-radius:11px;border:1px solid rgba(167,139,250,.22);background:rgba(18,10,36,.58);transition:border-color .16s ease,background .16s ease,opacity .16s ease}\n  .account-task-item.is-done{background:rgba(139,92,246,.10);border-color:rgba(196,181,253,.36)}\n  .account-task-item.is-done .account-task-step-body{text-decoration:line-through;opacity:.62}\n  .account-task-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}\n  .account-task-check-label{display:flex;align-items:flex-start;gap:9px;flex:1;min-width:0;cursor:pointer}\n  .account-task-check{width:17px;height:17px;margin-top:2px;flex:none;accent-color:#a78bfa;cursor:pointer}\n  .account-task-step-body{min-width:0;flex:1}\n  .account-task-ask-btn{flex:none;padding:4px 9px;border-radius:8px;border:1px solid rgba(167,139,250,.32);background:rgba(139,92,246,.14);color:#e9d5ff;font:600 11px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,border-color .15s ease}\n  .account-task-ask-btn:hover{background:rgba(139,92,246,.28);border-color:rgba(216,180,254,.64);color:#faf5ff}\n\n  /* Sidebar Pin, Rename, Inline Input & Search Snippet */\n  .account-history-row.is-pinned .account-history-open{border-left:2px solid #facc15;padding-left:8px}\n  .account-history-copy{display:grid;gap:2px;min-width:0;flex:1;text-align:left}\n  .account-history-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-snippet{font:400 11px/1.25 var(--sans);font-style:normal;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-actions{display:flex;align-items:center;gap:1px;flex:none}\n  @media(hover:hover) and (pointer:fine){\n    .account-history-actions{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:2px 3px;border-radius:8px;background:rgba(20,22,28,.95);border:1px solid rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(8,9,12,.92);opacity:0;pointer-events:none;transition:opacity .14s ease}\n    .account-history-row:hover .account-history-actions,.account-history-row:focus-within .account-history-actions{opacity:1;pointer-events:auto}\n    .account-history-row:hover .account-history-open small,.account-history-row:focus-within .account-history-open small{opacity:0}\n  }\n  .account-history-pin,.account-history-rename{flex:0 0 24px;width:24px;height:26px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:13px;cursor:pointer;opacity:.65;transition:background .14s ease,color .14s ease,opacity .14s ease}\n  .account-history-pin.is-pinned{color:#facc15;opacity:1}\n  .account-history-row:hover .account-history-pin,.account-history-row:hover .account-history-rename{opacity:1}\n  .account-history-pin:hover,.account-history-rename:hover{background:#2a2d36;color:#e2e8f0}\n  .account-history-rename-form{display:flex;align-items:center;gap:4px;width:100%;padding:2px 0}\n  .account-history-rename-input{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid rgba(129,140,248,.55);background:#121520;color:#f8fafc;font:500 13px/1.2 var(--sans)}\n  .account-history-act-btn{width:26px;height:26px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:#1f2433;color:#e2e8f0;cursor:pointer;display:grid;place-items:center;font-size:13px;flex:none}\n  .account-history-act-btn.is-save{background:#4f46e5;border-color:#6366f1;color:#fff}\n\n  /* In-Workspace Quick Settings Dialog */\n  .account-settings-dialog{padding:0;border:0;background:transparent;max-width:min(500px,calc(100vw - 24px));width:100%;color:#f1f5f9;overflow:visible}\n  .account-settings-dialog::backdrop{background:rgba(3,6,15,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}\n  .account-settings-card{display:grid;gap:16px;padding:22px;border-radius:20px;background:rgba(13,17,30,.96);border:1px solid rgba(129,140,248,.26);box-shadow:0 24px 64px rgba(0,0,0,.65)}\n  .account-settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}\n  .account-settings-head h2{margin:0;font:700 18px/1.25 var(--display);color:#f8fafc}\n  .account-settings-desc{margin:4px 0 0;font:400 12.5px/1.45 var(--sans);color:#94a3b8}\n  .account-settings-group{display:grid;gap:7px}\n  .account-settings-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px}\n  .account-settings-label{font:600 12.5px/1.2 var(--sans);color:#cbd5e1}\n  .account-settings-count{font:500 11px/1 var(--mono);color:#94a3b8}\n  .account-seg-row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(148,163,184,.16)}\n  .account-seg-btn{padding:8px 8px;border:0;border-radius:9px;background:transparent;color:#94a3b8;font:600 12.5px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}\n  .account-seg-btn:hover{color:#e2e8f0;background:rgba(255,255,255,.05)}\n  .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,rgba(99,102,241,.4),rgba(14,165,233,.34));color:#ffffff;box-shadow:0 2px 10px rgba(79,70,229,.28)}\n  .account-settings-textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.24);background:rgba(7,10,20,.82);color:#f1f5f9;font:400 13.5px/1.5 var(--sans);resize:vertical;min-height:76px}\n  .account-settings-textarea:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.22)}\n  .account-settings-hint{margin:0;font:400 11.5px/1.4 var(--sans);color:#94a3b8}\n  .account-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}\n  .account-settings-status{font:500 12px/1 var(--sans);color:#6ee7b7}\n  .account-settings-done{padding:9px 18px;border:0;border-radius:10px;background:linear-gradient(135deg,#6366f1,#0ea5e9);color:#ffffff;font:700 13px/1 var(--sans);cursor:pointer}\n  .account-settings-done:hover{filter:brightness(1.08)}\n\n  /* Floating Undo / Status Toast */\n  .account-toast{position:fixed;left:50%;bottom:26px;z-index:160;transform:translate(-50%,14px);opacity:0;display:inline-flex;align-items:center;gap:10px;max-width:min(460px,calc(100vw - 24px));padding:10px 14px;border-radius:14px;background:rgba(15,23,42,.95);border:1px solid rgba(129,140,248,.38);box-shadow:0 16px 40px rgba(0,0,0,.55);color:#f1f5f9;font:500 13px/1.35 var(--sans);transition:opacity .18s ease,transform .2s cubic-bezier(.22,1,.36,1)}\n  .account-toast.is-visible{opacity:1;transform:translate(-50%,0)}\n  .account-toast[hidden]{display:none}\n  .account-toast-action{padding:5px 11px;border-radius:8px;border:0;background:linear-gradient(135deg,#6366f1,#38bdf8);color:#fff;font:700 12px/1 var(--sans);cursor:pointer;flex:none}\n  .account-toast-close{border:0;background:transparent;color:#94a3b8;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px}\n\n  /* Static Battery-Saver Background Mode */\n  html[data-bg-quality=\"minimal\"] .scifi-gl-canvas,html[data-bg-quality=\"minimal\"] .scifi-canvas,html[data-bg-quality=\"minimal\"] .scifi-layer{display:none!important}\n  html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#0f1526 0%,#070911 58%,#04060c 100%)!important}\n  html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#241142 0%,#120826 58%,#070411 100%)!important}\n\n  /* Light Mode styling for v2.1 components (System Light OR Manual Light override) */\n  @media(prefers-color-scheme:light){\n    .account-top-action{background:rgba(255,255,255,.82);border-color:rgba(99,102,241,.2);color:#334155}\n    .account-top-action:hover{background:#e0e7ff;color:#1e1b4b}\n    .account-websearch-btn,.account-imggen-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}\n    .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1;box-shadow:none}\n    .account-imggen-btn[aria-pressed=\"true\"]{background:rgba(124,58,237,.12);border-color:rgba(124,58,237,.45);color:#6d28d9;box-shadow:none}\n    .account-msg-actions{border-top-color:rgba(15,23,42,.09)}\n    .account-msg-act-btn{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.1);color:#64748b}\n    .account-msg-act-btn:hover{background:rgba(99,102,241,.1);border-color:rgba(99,102,241,.3);color:#1e1b4b}\n    .account-msg-act-btn.is-active{background:rgba(16,185,129,.12);border-color:rgba(5,150,105,.35);color:#047857}\n    .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n    .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{background:rgba(99,102,241,.14);border-color:rgba(99,102,241,.36);color:#1e1b4b}\n    .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n    .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n    .account-continue-btn:hover{background:linear-gradient(135deg,#d97706,#b45309);box-shadow:0 4px 12px rgba(217,119,6,.28)}\n    .account-user-edit-input{background:#ffffff;color:#0f172a;border-color:#6366f1}\n    .account-code-block{background:#0f172a;border-color:#cbd5e1;box-shadow:0 6px 18px rgba(15,23,42,.08)}\n    .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n    .account-md-table th{background:#eef2ff;color:#1e1b4b}\n    .account-md-table td{color:#1e293b;border-bottom-color:#e2e8f0}\n    .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-math-inline{color:#1e1b4b}\n    .account-sources-label{color:#0369a1}\n    .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n    .account-source-host{color:#0284c7}\n    .account-task-progress{background:rgba(139,92,246,.08);border-color:rgba(124,58,237,.26)}\n    .account-task-progress-head{color:#5b21b6}\n    .account-task-progress-pct{color:#6d28d9}\n    .account-task-progress-track{background:rgba(15,23,42,.09)}\n    .account-task-item{background:rgba(255,255,255,.88);border-color:rgba(124,58,237,.22)}\n    .account-task-ask-btn{background:rgba(124,58,237,.10);border-color:rgba(124,58,237,.28);color:#5b21b6}\n    .account-history-pin:hover,.account-history-rename:hover{background:#dce3d8;color:#1e293b}\n    .account-history-rename-input{background:#ffffff;color:#0f172a}\n    .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a;box-shadow:0 24px 60px rgba(15,23,42,.18)}\n    .account-settings-head h2,.account-settings-label{color:#0f172a}\n    .account-settings-desc,.account-settings-hint,.account-settings-count{color:#64748b}\n    .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n    .account-seg-btn{color:#475569}\n    .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n    .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-settings-status{color:#059669}\n    html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#e8eefb 0%,#f4f7fc 60%,#f8fafd 100%)!important}\n    html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#ebe3fc 0%,#f5f0ff 60%,#faf8ff 100%)!important}\n  }\n  @media(prefers-color-scheme:light) and (hover:hover) and (pointer:fine){\n    .account-history-actions{background:rgba(232,237,229,.96);border-color:#cfd8cc;box-shadow:-12px 0 14px rgba(238,241,233,.94)}\n  }\n\n  /* Explicit Manual Light Override (works even when OS is in Dark mode) */\n  html[data-theme=\"light\"]{color-scheme:light}\n  html[data-theme=\"light\"] .account-workspace{background:#f7f8f3!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-sidebar{background:#eef2f7!important;border-right-color:#dbe3ee!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#e5dcfa 0%,#f2ecfd 46%,#f9f6ff 100%)!important}\n  html[data-theme=\"light\"] .account-topbar,html[data-theme=\"light\"] .account-home-title,html[data-theme=\"light\"] .account-app-name{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-home p,html[data-theme=\"light\"] .account-composer-meta,html[data-theme=\"light\"] .account-workspace-note{color:#475569!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-new-chat,html[data-theme=\"light\"] .account-search,html[data-theme=\"light\"] .account-mode-item{background:#ffffff!important;border-color:#d8e1ec!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-mode-item.active{background:#e0e7ff!important;border-color:#818cf8!important;color:#1e1b4b!important}\n  html[data-theme=\"light\"] .account-search input{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-history-open{color:#1e293b!important}\n  html[data-theme=\"light\"] .account-history-open[aria-current=\"true\"]{background:#dfe8f6!important;color:#0f172a!important}\n  html[data-theme=\"light\"] .account-composer-shell{background:rgba(244,247,253,.88)!important;border-color:rgba(99,102,241,.24)!important;box-shadow:0 12px 32px rgba(30,41,82,.1)!important}\n  html[data-theme=\"light\"] .account-composer{background:#ffffff!important;border-color:rgba(99,102,241,.2)!important}\n  html[data-theme=\"light\"] .account-composer textarea{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-effort-trigger{color:#334155!important}\n  html[data-theme=\"light\"] .account-user-message{background:rgba(234,240,252,.94)!important;border-color:rgba(99,102,241,.26)!important;color:#182036!important}\n  html[data-theme=\"light\"] .account-assistant-message{background:rgba(255,255,255,.92)!important;border-color:rgba(99,102,241,.18)!important;color:#182032!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-top-action{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.22);color:#334155}\n  html[data-theme=\"light\"] .account-websearch-btn,html[data-theme=\"light\"] .account-imggen-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.15);color:#475569}\n  html[data-theme=\"light\"] .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1}\n  html[data-theme=\"light\"] .account-imggen-btn[aria-pressed=\"true\"]{background:rgba(124,58,237,.12);border-color:rgba(124,58,237,.45);color:#6d28d9}\n  html[data-theme=\"light\"] .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}\n  html[data-theme=\"light\"] .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-settings-head h2,html[data-theme=\"light\"] .account-settings-label{color:#0f172a}\n  html[data-theme=\"light\"] .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-seg-btn{color:#475569}\n  html[data-theme=\"light\"] .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n  html[data-theme=\"light\"] .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n  html[data-theme=\"light\"] .account-md-table th{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-md-table td{color:#1e293b}\n  html[data-theme=\"light\"] .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-math-inline{color:#1e1b4b}\n  html[data-theme=\"light\"] .account-task-item{background:rgba(255,255,255,.90);border-color:rgba(124,58,237,.24)}\n  html[data-theme=\"light\"] .account-task-progress-head{color:#5b21b6}\n  html[data-theme=\"light\"] .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n  html[data-theme=\"light\"] .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n  html[data-theme=\"light\"] .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n  html[data-theme=\"light\"] .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n  html[data-theme=\"light\"] .account-popover{background:#ffffff;border-color:#cbd5e1;box-shadow:0 16px 40px rgba(15,23,42,.16)}\n  html[data-theme=\"light\"] .account-pop-head,html[data-theme=\"light\"] .account-pop-foot{color:#475569;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-pop-item,html[data-theme=\"light\"] .account-effort-btn{color:#1e293b}\n  html[data-theme=\"light\"] .account-pop-copy b,html[data-theme=\"light\"] .account-effort-name{color:#0f172a}\n  html[data-theme=\"light\"] .account-pop-copy small,html[data-theme=\"light\"] .account-effort-sub{color:#475569}\n  html[data-theme=\"light\"] .account-pop-item:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn[aria-checked=\"true\"]{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout{background:#ffffff;border-color:#cbd5e1;color:#334155}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout:hover{background:#e0e7ff;border-color:#818cf8;color:#1e1b4b}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"light\"] .account-history-actions{background:rgba(238,242,247,.96);border-color:#cbd5e1;box-shadow:-12px 0 14px rgba(238,242,247,.95)}}\n\n  /* Explicit Manual Dark Override (works even when OS is in Light mode) */\n  html[data-theme=\"dark\"]{color-scheme:dark}\n  html[data-theme=\"dark\"] .account-workspace{background:#050609!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-sidebar{background:#0e1017!important;border-right-color:#202534!important;color:#e2e8f0!important}\n  html[data-theme=\"dark\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#2c144e 0%,#160b30 46%,#090517 100%)!important}\n  html[data-theme=\"dark\"] .account-topbar,html[data-theme=\"dark\"] .account-home-title,html[data-theme=\"dark\"] .account-app-name{color:#f8fafc!important}\n  html[data-theme=\"dark\"] .account-composer-shell{background:rgba(8,10,20,.82)!important;border-color:rgba(129,140,248,.22)!important}\n  html[data-theme=\"dark\"] .account-composer{background:rgba(16,19,32,.88)!important;border-color:rgba(148,163,184,.18)!important}\n  html[data-theme=\"dark\"] .account-composer textarea{color:#eef2ff!important}\n  html[data-theme=\"dark\"] .account-user-message{background:rgba(18,24,44,.88)!important;border-color:rgba(129,140,248,.28)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-assistant-message{background:rgba(10,13,24,.78)!important;border-color:rgba(148,163,184,.18)!important;color:#eef2f8!important}\n  html[data-theme=\"dark\"] .account-settings-card{background:rgba(13,17,30,.96);border-color:rgba(129,140,248,.28);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-settings-head h2,html[data-theme=\"dark\"] .account-settings-label{color:#f8fafc}\n  html[data-theme=\"dark\"] .account-seg-row{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.16)}\n  html[data-theme=\"dark\"] .account-seg-btn{color:#94a3b8}\n  html[data-theme=\"dark\"] .account-settings-textarea{background:rgba(7,10,20,.82);border-color:rgba(148,163,184,.24);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-user-edit-btn{background:rgba(255,255,255,.06);border-color:rgba(148,163,184,.24);color:#cbd5e1}\n  html[data-theme=\"dark\"] .account-truncated-banner{background:rgba(245,158,11,.12);border-color:rgba(251,191,36,.36);color:#fde68a}\n  html[data-theme=\"dark\"] .account-continue-btn{background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));border-color:rgba(251,191,36,.56);color:#fef3c7}\n  html[data-theme=\"dark\"] .account-profile-actions .account-signout{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.18);color:#cbd5e1}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"dark\"] .account-history-actions{background:rgba(20,22,28,.95);border-color:rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(14,16,23,.94)}}\n\n/* ========== Optimized Interface Animations (v2.4) ========== */\n@media (prefers-reduced-motion: no-preference) {\n  .message-enter {\n    animation: chatdog-msg-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;\n  }\n  .account-user-message.message-enter {\n    animation-name: chatdog-msg-enter-user;\n  }\n  .account-assistant-message.message-enter {\n    animation-name: chatdog-msg-enter-assistant;\n  }\n}\n\n@keyframes chatdog-msg-enter-user {\n  from { opacity: 0; transform: translate3d(12px, 8px, 0) scale(0.97); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n@keyframes chatdog-msg-enter-assistant {\n  from { opacity: 0; transform: translate3d(-8px, 6px, 0) scale(0.98); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n\n/* Smooth hover & interaction polish (zero permanent GPU layer bloat) */\n.account-msg-act-btn,\n.account-user-edit-btn,\n.account-send,\n.account-tool-btn,\n.account-history button,\n.account-new-chat {\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;\n}\n/* Mobile visualViewport height sync */\n.account-workspace {\n  height: var(--chatdog-vvh, 100dvh);\n}\n/* Minimal / Static battery-saver mode disables glass backdrop blur compositing */\nhtml[data-bg-quality=\"minimal\"] .account-user-message,\nhtml[data-bg-quality=\"minimal\"] .account-assistant-message,\nhtml[data-bg-quality=\"minimal\"] .account-composer-shell {\n  backdrop-filter: none !important;\n  -webkit-backdrop-filter: none !important;\n}\n.account-msg-act-btn:hover,\n.account-user-edit-btn:hover {\n  transform: translateY(-1px);\n}\n.account-send.is-ready:hover,\n.account-tool-btn:hover {\n  transform: scale(1.05);\n}\n.account-send:active,\n.account-msg-act-btn:active,\n.account-user-edit-btn:active {\n  transform: scale(0.96);\n}\n\n/* Composer focus glow */\n.account-composer-shell {\n  transition: border-color 0.22s ease, box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1);\n}\n.account-composer-shell:focus-within {\n  border-color: rgba(129, 140, 248, 0.45);\n  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15), 0 16px 42px rgba(0, 0, 0, 0.52);\n}\n\n/* Sidebar & dialog polish */\n.account-sidebar {\n  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;\n}\n#account-delete-dialog,\n.account-popover,\n.account-effort-menu {\n  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);\n}\n\n/* Reduced motion fallback */\n@media (prefers-reduced-motion: reduce) {\n  .message-enter,\n  .account-msg-act-btn,\n  .account-send,\n  .account-sidebar,\n  #account-delete-dialog {\n    animation: none !important;\n    transition: none !important;\n  }\n}\n\n/* Zero-reload in-page Shadow DOM Admin overlay host */\n#chatdog-admin-host {\n  position: fixed;\n  inset: 0;\n  z-index: 9800;\n  overflow-y: auto;\n  overflow-x: hidden;\n  overscroll-behavior: contain;\n  background: #050812;\n}\n#chatdog-admin-host[hidden] {\n  display: none !important;\n}\nhtml.chatdog-admin-open #account-workspace {\n  visibility: hidden;\n  pointer-events: none;\n}\n\n/* Shared cinema-video slide transition between ChatDOG and the admin studio. */\n#chatdog-route-transition {\n  position: fixed;\n  inset: 0;\n  z-index: 12000;\n  display: none;\n  place-items: center;\n  overflow: hidden;\n  color: #f8fafc;\n  background: #050812;\n  pointer-events: auto;\n  will-change: transform;\n}\n.chatdog-route-transition__video {\n  position: absolute;\n  inset: 0;\n  z-index: 0;\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n  object-position: center 26%;\n  filter: saturate(1.12) contrast(1.05) brightness(0.92);\n  transform: scale(1.02);\n  pointer-events: none;\n}\n.chatdog-route-transition__scrim {\n  position: absolute;\n  inset: 0;\n  z-index: 1;\n  background:\n    radial-gradient(ellipse at 50% 38%, rgba(5, 9, 20, .06) 0%, rgba(5, 9, 20, .34) 68%, rgba(4, 7, 15, .64) 100%),\n    linear-gradient(180deg, rgba(5, 8, 18, .22) 0%, rgba(5, 8, 18, .04) 44%, rgba(5, 8, 18, .66) 100%);\n  pointer-events: none;\n}\n#chatdog-route-transition::before {\n  content: \"\";\n  position: absolute;\n  inset: -22%;\n  z-index: 1;\n  background: radial-gradient(ellipse at 28% 38%, rgba(99, 102, 241, .1), transparent 48%), radial-gradient(ellipse at 72% 66%, rgba(34, 211, 238, .08), transparent 46%);\n  pointer-events: none;\n}\n.chatdog-route-transition__card {\n  position: relative;\n  z-index: 2;\n  align-self: end;\n  justify-self: center;\n  margin-bottom: clamp(26px, 6vh, 62px);\n  width: min(352px, calc(100% - 32px));\n  min-height: 92px;\n  padding: 16px 22px 16px 96px;\n  border: 1px solid rgba(203, 213, 225, .24);\n  border-radius: 24px;\n  background: rgba(7, 11, 22, .64);\n  backdrop-filter: blur(14px) saturate(1.3);\n  -webkit-backdrop-filter: blur(14px) saturate(1.3);\n  box-shadow: 0 22px 64px rgba(0, 0, 0, .56), inset 0 1px 0 rgba(255, 255, 255, .14);\n}\n.chatdog-route-transition__eyebrow {\n  margin: 0 0 14px;\n  color: #96dfff;\n  font: 600 10px/1.3 var(--mono);\n  letter-spacing: .23em;\n  text-shadow: 0 2px 10px rgba(0, 0, 0, .55);\n}\n.chatdog-route-transition__title {\n  margin: 0;\n  color: #f8fafc;\n  font-size: 20px;\n  font-weight: 650;\n  letter-spacing: -.025em;\n  text-shadow: 0 2px 14px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__detail {\n  margin: 6px 0 18px;\n  color: #d6e2f5;\n  font-size: 13px;\n  text-shadow: 0 1px 10px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__track {\n  height: 2px;\n  overflow: hidden;\n  border-radius: 999px;\n  background: rgba(148, 163, 184, .18);\n}\n.chatdog-route-transition__track span {\n  display: block;\n  width: 38%;\n  height: 100%;\n  border-radius: inherit;\n  background: linear-gradient(90deg, #818cf8, #38bdf8, #34d399);\n  animation: chatdogRouteProgress 1.35s cubic-bezier(.45, 0, .55, 1) infinite;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  display: grid;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverIn .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOutLeft .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverInLeft .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition {\n  animation: chatdogRouteFailsafe 6.8s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__card {\n  animation: studioEnterRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__card {\n  animation: studioReturnRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\n@keyframes studioEnterRelease {\n  to { opacity: 0; transform: translate3d(0, -12px, 0) scale(1.04); }\n}\n@keyframes studioReturnRelease {\n  to { opacity: 0; transform: translate3d(0, 12px, 0) scale(.9); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n  transform: translate3d(-6%, 0, 0) scale(.98);\n  opacity: .72;\n  transition: transform .42s cubic-bezier(.22, 1, .36, 1), opacity .36s ease;\n  will-change: transform, opacity;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__enter {\n  display: none;\n}\n@keyframes chatdogRouteProgress {\n  from { transform: translateX(-110%); }\n  to { transform: translateX(370%); }\n}\n@keyframes chatdogRouteCoverIn {\n  from { transform: translate3d(100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\n@keyframes chatdogRouteCoverInLeft {\n  from { transform: translate3d(-100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__card {\n  animation: studioFocus .3s cubic-bezier(.22, 1, .36, 1) both;\n}\n@keyframes studioFocus {\n  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.94); }\n  to { opacity: 1; transform: none; }\n}\n@keyframes chatdogRouteCoverOut {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(100%, 0, 0); }\n}\n@keyframes chatdogRouteCoverOutLeft {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(-100%, 0, 0); }\n}\n@keyframes chatdogRouteFailsafe {\n  0%, 82% { opacity: 1; }\n  100% { opacity: 0; visibility: hidden; }\n}\n@media (prefers-reduced-motion: reduce) {\n  #chatdog-route-transition,\n  #chatdog-route-transition * {\n    animation: none !important;\n    transition: none !important;\n  }\n  html[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\n  html[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n    transform: none;\n    opacity: 1;\n    transition: none !important;\n  }\n}\n\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  text-align: left;\n  padding: 16px 22px 16px 96px;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before,\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  content: \"\";\n  display: block;\n  border-radius: 50%;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n  position: absolute;\n  left: 16px;\n  top: 50%;\n  margin-top: -32px;\n  width: 64px;\n  height: 64px;\n  background: conic-gradient(from 30deg, #5af5ff, #666bff 27%, #ff65cd 48%, #754aff 65%, #3fffc2 88%, #5af5ff);\n  box-shadow: 0 0 0 1px #ffffff24, 0 0 16px #37caff55, 0 0 38px #8761ff60;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  position: absolute;\n  left: 19px;\n  top: 50%;\n  margin-top: -29px;\n  width: 58px;\n  height: 58px;\n  box-sizing: border-box;\n  border: 3px solid #0c1221;\n  background:\n    linear-gradient(160deg, #fff2, transparent 35%, transparent 74%, #0a102433),\n    #0c1221 url(\"/chatdog-mark.png\") center/cover no-repeat;\n  background-clip: padding-box;\n  box-shadow: inset 0 0 0 1px #ffffff80, inset 0 -3px 7px #070b1326, 0 0 0 1px #ffffff36;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__eyebrow {\n  color: #96dfff;\n  letter-spacing: .2em;\n  margin: 0 0 3px;\n  font: 600 9.5px/1.25 ui-monospace, monospace;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__title {\n  font: 650 18px/1.3 system-ui, sans-serif;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__detail {\n  margin: 3px 0 0;\n  font: 400 12.5px/1.4 system-ui, sans-serif;\n  color: #d6e2f5;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__track {\n  display: none;\n}\n@media (prefers-reduced-motion: no-preference) {\n  html[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n    animation: studioOrbit 1.8s linear var(--orbit-offset, 0ms) infinite;\n  }\n  html[data-studio-static] .chatdog-route-transition__card::before {\n    animation: none;\n  }\n}\n@keyframes studioOrbit {\n  to { transform: rotate(1turn); }\n}\n\n/* =========================================================================\n   ChatDOG v2.9.0 — Flagship UX: Live Char Counter, Floating Scroll-to-Bottom\n   Pill, Topbar Command Trigger & Spotlight Cmd/Ctrl+K Command Palette\n   ========================================================================= */\n.account-composer-meta {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n}\n.account-char-counter {\n  margin-left: auto;\n  flex: none;\n  font: 500 11px/1 var(--mono);\n  font-variant-numeric: tabular-nums;\n  color: rgba(148, 163, 184, 0.72);\n  letter-spacing: 0.02em;\n  pointer-events: none;\n  user-select: none;\n  transition: color 0.16s ease;\n}\n.account-char-counter.is-warn {\n  color: #fb7185;\n  font-weight: 700;\n}\n\n/* Topbar Quick Command Trigger Pill */\n.account-cmd-trigger {\n  height: 34px;\n  padding: 0 10px;\n  border-radius: 10px;\n  border: 1px solid rgba(148, 163, 184, 0.22);\n  background: rgba(15, 23, 42, 0.56);\n  color: #cbd5e1;\n  display: inline-flex;\n  align-items: center;\n  gap: 7px;\n  font: 500 12px/1 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;\n}\n.account-cmd-trigger:hover {\n  background: rgba(99, 102, 241, 0.22);\n  border-color: rgba(129, 140, 248, 0.52);\n  color: #f8fafc;\n}\n.account-cmd-trigger:active {\n  transform: scale(0.96);\n}\n.account-cmd-kbd {\n  font: 600 10.5px/1 var(--mono);\n  padding: 2px 5px;\n  border-radius: 5px;\n  background: rgba(255, 255, 255, 0.08);\n  border: 1px solid rgba(255, 255, 255, 0.14);\n  color: #e2e8f0;\n  letter-spacing: 0.03em;\n}\n@media (max-width: 560px) {\n  .account-cmd-kbd {\n    display: none;\n  }\n  .account-cmd-trigger {\n    width: 34px;\n    padding: 0;\n    justify-content: center;\n  }\n}\n\n/* Floating Scroll-to-Bottom Pill */\n.account-scroll-bottom-btn {\n  grid-area: 2 / 1;\n  align-self: end;\n  justify-self: center;\n  margin-bottom: 14px;\n  z-index: 15;\n  display: inline-flex;\n  align-items: center;\n  gap: 7px;\n  height: 36px;\n  padding: 0 11px;\n  border-radius: 999px;\n  border: 1px solid rgba(129, 140, 248, 0.42);\n  background: rgba(12, 16, 32, 0.94);\n  color: #eef2ff;\n  font: 600 12px/1 var(--sans);\n  cursor: pointer;\n  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 18px rgba(99, 102, 241, 0.22);\n  opacity: 0;\n  transform: translateY(8px) scale(0.94);\n  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;\n}\n.account-scroll-bottom-btn.is-visible {\n  opacity: 1;\n  transform: translateY(0) scale(1);\n}\n.account-scroll-bottom-btn:hover {\n  background: rgba(30, 41, 78, 0.94);\n  border-color: rgba(165, 180, 252, 0.68);\n  transform: translateY(-2px) scale(1.02);\n}\n.account-scroll-bottom-btn.has-new {\n  border-color: rgba(52, 211, 153, 0.66);\n  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.26)), rgba(10, 18, 28, 0.92);\n  color: #ecfdf5;\n  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 22px rgba(52, 211, 153, 0.32);\n}\n.account-scroll-bottom-label {\n  padding-right: 3px;\n  white-space: nowrap;\n}\n.account-scroll-bottom-btn[hidden] {\n  display: none !important;\n}\n\n/* Spotlight Cmd/Ctrl+K Command Palette */\n.account-cmd-dialog {\n  padding: 0;\n  margin: min(12vh, 96px) auto auto;\n  width: min(580px, calc(100vw - 24px));\n  max-height: min(72vh, 520px);\n  border: 0;\n  background: transparent;\n  overflow: visible;\n  color: #f1f5f9;\n}\n.account-cmd-dialog::backdrop {\n  background: rgba(3, 6, 16, 0.64);\n  backdrop-filter: blur(8px);\n  -webkit-backdrop-filter: blur(8px);\n}\n.account-cmd-card {\n  display: flex;\n  flex-direction: column;\n  max-height: min(72vh, 520px);\n  border-radius: 18px;\n  overflow: hidden;\n  background: rgba(13, 17, 30, 0.96);\n  border: 1px solid rgba(129, 140, 248, 0.34);\n  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;\n}\n.account-cmd-head {\n  display: flex;\n  align-items: center;\n  gap: 11px;\n  padding: 13px 16px;\n  border-bottom: 1px solid rgba(148, 163, 184, 0.16);\n  color: #94a3b8;\n}\n.account-cmd-input {\n  flex: 1;\n  min-width: 0;\n  border: 0;\n  outline: 0;\n  background: transparent;\n  color: #f8fafc;\n  font: 500 15px/1.4 var(--sans);\n}\n.account-cmd-input::placeholder {\n  color: #7c879c;\n}\n.account-cmd-esc {\n  flex: none;\n  padding: 3px 6px;\n  border-radius: 6px;\n  border: 1px solid rgba(148, 163, 184, 0.24);\n  background: rgba(255, 255, 255, 0.05);\n  color: #94a3b8;\n  font: 600 10px/1 var(--mono);\n}\n.account-cmd-list {\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n  padding: 8px;\n  display: grid;\n  gap: 2px;\n  overscroll-behavior: contain;\n}\n.account-cmd-group {\n  padding: 8px 10px 4px;\n  font: 600 10.5px/1.2 var(--mono);\n  letter-spacing: 0.09em;\n  text-transform: uppercase;\n  color: #7c8aa3;\n}\n.account-cmd-item {\n  width: 100%;\n  display: flex;\n  align-items: center;\n  gap: 11px;\n  padding: 9px 11px;\n  border: 1px solid transparent;\n  border-radius: 11px;\n  background: transparent;\n  color: #e2e8f0;\n  text-align: left;\n  font: 500 13.5px/1.35 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;\n}\n.account-cmd-item.is-active,\n.account-cmd-item:hover:not(:disabled) {\n  background: rgba(99, 102, 241, 0.18);\n  border-color: rgba(129, 140, 248, 0.36);\n  color: #ffffff;\n}\n.account-cmd-item:disabled {\n  opacity: 0.45;\n  cursor: not-allowed;\n}\n.account-cmd-item-icon {\n  width: 24px;\n  height: 24px;\n  flex: none;\n  display: grid;\n  place-items: center;\n  border-radius: 7px;\n  background: rgba(255, 255, 255, 0.06);\n  font-size: 13px;\n}\n.account-cmd-item-copy {\n  flex: 1;\n  min-width: 0;\n  display: grid;\n  gap: 2px;\n}\n.account-cmd-item-title {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.account-cmd-item-sub {\n  font-size: 11.5px;\n  color: #94a3b8;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.account-cmd-item-badge {\n  flex: none;\n  padding: 3px 7px;\n  border-radius: 7px;\n  background: rgba(255, 255, 255, 0.06);\n  border: 1px solid rgba(148, 163, 184, 0.2);\n  color: #a5b4fc;\n  font: 600 10.5px/1 var(--mono);\n  white-space: nowrap;\n}\n.account-cmd-empty {\n  padding: 28px 16px;\n  text-align: center;\n  color: #8b96ab;\n  font: 500 13px/1.4 var(--sans);\n}\n.account-cmd-footer {\n  padding: 9px 16px;\n  border-top: 1px solid rgba(148, 163, 184, 0.14);\n  background: rgba(255, 255, 255, 0.02);\n  color: #7c8aa3;\n  font: 500 11px/1.2 var(--mono);\n}\n\n/* Light theme support (system & manual override) */\n@media (prefers-color-scheme: light) {\n  .account-char-counter { color: #64748b; }\n  .account-char-counter.is-warn { color: #dc2626; }\n  .account-cmd-trigger { background: rgba(255, 255, 255, 0.88); border-color: rgba(99, 102, 241, 0.22); color: #334155; }\n  .account-cmd-trigger:hover { background: #eef2ff; border-color: #818cf8; color: #1e1b4b; }\n  .account-cmd-kbd { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }\n  .account-scroll-bottom-btn { background: rgba(255, 255, 255, 0.94); border-color: rgba(99, 102, 241, 0.32); color: #1e293b; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); }\n  .account-scroll-bottom-btn:hover { background: #eef2ff; border-color: #6366f1; }\n  .account-scroll-bottom-btn.has-new { background: linear-gradient(135deg, #ecfdf5, #e0f2fe); border-color: #10b981; color: #065f46; }\n  .account-cmd-card { background: #ffffff; border-color: #cbd5e1; color: #0f172a; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2); }\n  .account-cmd-head { border-bottom-color: #e2e8f0; color: #64748b; }\n  .account-cmd-input { color: #0f172a; }\n  .account-cmd-esc { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }\n  .account-cmd-item { color: #1e293b; }\n  .account-cmd-item.is-active, .account-cmd-item:hover:not(:disabled) { background: #eef2ff; border-color: #a5b4fc; color: #1e1b4b; }\n  .account-cmd-item-icon { background: #f1f5f9; }\n  .account-cmd-item-badge { background: #f1f5f9; border-color: #cbd5e1; color: #4338ca; }\n  .account-cmd-footer { border-top-color: #e2e8f0; background: #f8fafc; color: #64748b; }\n}\nhtml[data-theme=\"light\"] .account-char-counter { color: #64748b; }\nhtml[data-theme=\"light\"] .account-char-counter.is-warn { color: #dc2626; }\nhtml[data-theme=\"light\"] .account-cmd-trigger { background: rgba(255, 255, 255, 0.9); border-color: rgba(99, 102, 241, 0.24); color: #334155; }\nhtml[data-theme=\"light\"] .account-cmd-kbd { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }\nhtml[data-theme=\"light\"] .account-scroll-bottom-btn { background: rgba(255, 255, 255, 0.95); border-color: rgba(99, 102, 241, 0.34); color: #1e293b; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); }\nhtml[data-theme=\"light\"] .account-scroll-bottom-btn.has-new { background: linear-gradient(135deg, #ecfdf5, #e0f2fe); border-color: #10b981; color: #065f46; }\nhtml[data-theme=\"light\"] .account-cmd-card { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }\nhtml[data-theme=\"light\"] .account-cmd-head { border-bottom-color: #e2e8f0; color: #64748b; }\nhtml[data-theme=\"light\"] .account-cmd-input { color: #0f172a; }\nhtml[data-theme=\"light\"] .account-cmd-esc { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }\nhtml[data-theme=\"light\"] .account-cmd-item { color: #1e293b; }\nhtml[data-theme=\"light\"] .account-cmd-item.is-active, html[data-theme=\"light\"] .account-cmd-item:hover:not(:disabled) { background: #eef2ff; border-color: #a5b4fc; color: #1e1b4b; }\nhtml[data-theme=\"light\"] .account-cmd-item-icon { background: #f1f5f9; }\nhtml[data-theme=\"light\"] .account-cmd-item-badge { background: #f1f5f9; border-color: #cbd5e1; color: #4338ca; }\nhtml[data-theme=\"light\"] .account-cmd-footer { border-top-color: #e2e8f0; background: #f8fafc; color: #64748b; }\n\nhtml[data-theme=\"dark\"] .account-cmd-card { background: rgba(13, 17, 30, 0.96); border-color: rgba(129, 140, 248, 0.34); color: #f1f5f9; }\nhtml[data-theme=\"dark\"] .account-cmd-head { border-bottom-color: rgba(148, 163, 184, 0.16); color: #94a3b8; }\nhtml[data-theme=\"dark\"] .account-cmd-input { color: #f8fafc; }\nhtml[data-theme=\"dark\"] .account-cmd-item { color: #e2e8f0; }\nhtml[data-theme=\"dark\"] .account-cmd-item.is-active, html[data-theme=\"dark\"] .account-cmd-item:hover:not(:disabled) { background: rgba(99, 102, 241, 0.22); border-color: rgba(129, 140, 248, 0.42); color: #ffffff; }\nhtml[data-theme=\"dark\"] .account-cmd-footer { border-top-color: rgba(148, 163, 184, 0.14); background: rgba(255, 255, 255, 0.02); color: #7c8aa3; }\nhtml[data-theme=\"dark\"] .account-scroll-bottom-btn { background: rgba(12, 16, 32, 0.9); border-color: rgba(129, 140, 248, 0.44); color: #eef2ff; }\nhtml[data-theme=\"dark\"] .account-cmd-trigger { background: rgba(15, 23, 42, 0.62); border-color: rgba(148, 163, 184, 0.24); color: #cbd5e1; }\nhtml[data-theme=\"dark\"] .account-cmd-kbd { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); color: #e2e8f0; }\n\n/* =========================================================================\n   ChatDOG v2.9.2 — Cloudflare Turnstile Anti-Bot Verification Container\n   ========================================================================= */\n.account-turnstile-field {\n  display: grid;\n  gap: 7px;\n  padding: 10px 12px;\n  border-radius: 13px;\n  border: 1px solid rgba(148, 163, 184, 0.2);\n  background: rgba(15, 23, 42, 0.56);\n  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;\n}\n.account-turnstile-field[hidden] {\n  display: none !important;\n}\n.account-turnstile-field.is-attention {\n  border-color: rgba(251, 113, 133, 0.72);\n  box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.18);\n}\n.account-turnstile-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n}\n.account-turnstile-label {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 600 11.5px/1.3 var(--sans);\n  letter-spacing: 0.02em;\n  color: #cbd5e1;\n}\n.account-turnstile-label::before {\n  content: \"\";\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n  background: #34d399;\n  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);\n  flex: none;\n}\n.account-turnstile-retry {\n  padding: 3px 9px;\n  border-radius: 999px;\n  border: 1px solid rgba(129, 140, 248, 0.36);\n  background: rgba(99, 102, 241, 0.16);\n  color: #c7d2fe;\n  font: 600 11px/1.2 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;\n}\n.account-turnstile-retry:hover {\n  background: rgba(99, 102, 241, 0.3);\n  border-color: rgba(165, 180, 252, 0.65);\n  color: #ffffff;\n}\n.account-turnstile-retry[hidden] {\n  display: none !important;\n}\n.account-turnstile-host {\n  min-height: 65px;\n  width: 100%;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  overflow-x: auto;\n}\n.account-turnstile-host > div,\n.account-turnstile-host iframe {\n  max-width: 100% !important;\n}\n.account-turnstile-hint {\n  margin: 0;\n  font: 500 11.5px/1.45 var(--sans);\n  color: #94a3b8;\n}\n.account-turnstile-hint.is-error {\n  color: #fda4af;\n}\n.account-turnstile-hint[hidden] {\n  display: none !important;\n}\n@media (prefers-color-scheme: light) {\n  .account-turnstile-field {\n    background: #f8faff;\n    border-color: #dbe4f3;\n  }\n  .account-turnstile-label {\n    color: #334155;\n  }\n  .account-turnstile-retry {\n    background: #eef2ff;\n    border-color: #c7d2fe;\n    color: #4338ca;\n  }\n  .account-turnstile-retry:hover {\n    background: #e0e7ff;\n    border-color: #818cf8;\n    color: #1e1b4b;\n  }\n  .account-turnstile-hint {\n    color: #64748b;\n  }\n  .account-turnstile-hint.is-error {\n    color: #be123c;\n  }\n}\nhtml[data-theme=\"light\"] .account-turnstile-field {\n  background: #f8faff;\n  border-color: #dbe4f3;\n}\nhtml[data-theme=\"light\"] .account-turnstile-label {\n  color: #334155;\n}\nhtml[data-theme=\"light\"] .account-turnstile-retry {\n  background: #eef2ff;\n  border-color: #c7d2fe;\n  color: #4338ca;\n}\nhtml[data-theme=\"light\"] .account-turnstile-hint {\n  color: #64748b;\n}\nhtml[data-theme=\"light\"] .account-turnstile-hint.is-error {\n  color: #be123c;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-field {\n  background: rgba(15, 23, 42, 0.56);\n  border-color: rgba(148, 163, 184, 0.2);\n}\nhtml[data-theme=\"dark\"] .account-turnstile-label {\n  color: #cbd5e1;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-retry {\n  background: rgba(99, 102, 241, 0.16);\n  border-color: rgba(129, 140, 248, 0.36);\n  color: #c7d2fe;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-hint {\n  color: #94a3b8;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-hint.is-error {\n  color: #fda4af;\n}\n\n/* =========================================================================\n   ChatDOG v2.9.3 — Mobile / iPad Soft-Keyboard & Touch Drawer Polish\n   ========================================================================= */\n.account-thread,\n.account-history {\n  touch-action: pan-y;\n  -webkit-overflow-scrolling: touch;\n}\n.account-sidebar,\n.account-sidebar-backdrop {\n  overscroll-behavior: contain;\n}\n@media (max-width: 720px) {\n  .account-workspace {\n    height: 100dvh;\n    min-height: 0;\n  }\n  .account-composer-position {\n    padding-bottom: env(safe-area-inset-bottom, 0px);\n  }\n}\n\n/* =========================================================================\n   ChatDOG v2.9.6 — Extreme FPS GPU Containment, Off-Screen Virtualization\n   & Live Real-Time FPS / DRS Telemetry Pill\n   ========================================================================= */\n.account-thread {\n  contain: layout style;\n}\n.account-thread > .account-user-message,\n.account-thread > .account-assistant-message:not([data-streaming-bubble=\"true\"]) {\n  content-visibility: auto;\n  contain-intrinsic-size: auto 96px;\n}\n.account-scifi-bg .scifi-gl-canvas,\n.account-scifi-bg .scifi-canvas {\n  transform: translateZ(0);\n}\n.account-fps-pill {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 9px;\n  border-radius: 999px;\n  border: 1px solid rgba(52, 211, 153, 0.36);\n  background: rgba(8, 18, 28, 0.88);\n  color: #a7f3d0;\n  font: 700 10.5px/1 var(--mono);\n  font-variant-numeric: tabular-nums;\n  letter-spacing: 0.03em;\n  white-space: nowrap;\n  user-select: none;\n}\n.account-fps-pill[hidden] {\n  display: none !important;\n}\n.account-fps-pill[data-tier=\"mid\"] {\n  border-color: rgba(251, 191, 36, 0.42);\n  color: #fde68a;\n}\n.account-fps-pill[data-tier=\"low\"] {\n  border-color: rgba(251, 113, 133, 0.48);\n  color: #fecdd3;\n}\n@media (prefers-color-scheme: light) {\n  .account-fps-pill {\n    background: rgba(240, 253, 244, 0.94);\n    border-color: #6ee7b7;\n    color: #065f46;\n  }\n  .account-fps-pill[data-tier=\"mid\"] {\n    background: #fffbeb;\n    border-color: #fcd34d;\n    color: #92400e;\n  }\n  .account-fps-pill[data-tier=\"low\"] {\n    background: #fff1f2;\n    border-color: #fda4af;\n    color: #9f1239;\n  }\n}\nhtml[data-theme=\"light\"] .account-fps-pill {\n  background: rgba(240, 253, 244, 0.94);\n  border-color: #6ee7b7;\n  color: #065f46;\n}\nhtml[data-theme=\"dark\"] .account-fps-pill {\n  background: rgba(8, 18, 28, 0.88);\n  border-color: rgba(52, 211, 153, 0.36);\n  color: #a7f3d0;\n}\n\n/* ChatDOG v2.10.2 — DOG Bark Image Cards, Diffusion Stage Animation & Lightbox */\n.account-wait-card[data-effort=\"image\"] {\n  min-width: min(320px, calc(100vw - 88px));\n  max-width: 480px;\n  border-color: rgba(129, 140, 248, 0.36);\n  background: linear-gradient(155deg, rgba(16, 22, 42, 0.96), rgba(14, 12, 30, 0.98));\n  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 0 28px rgba(56, 189, 248, 0.12);\n}\n.account-wait-card[data-effort=\"image\"] .account-wait-rail::after {\n  width: 58%;\n  left: -58%;\n  background: linear-gradient(90deg, transparent, #38bdf8, #c084fc, #f472b6, transparent);\n  animation: chatdog-wait-sweep 1.45s ease-in-out infinite;\n}\n.account-wait-card[data-effort=\"image\"] .account-wait-badge {\n  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.24));\n  border-color: rgba(167, 139, 250, 0.5);\n  color: #e9d5ff;\n}\n.account-wait-card[data-effort=\"image\"] .account-wait-label {\n  background-image: linear-gradient(90deg, #93c5fd 0%, #f5d0fe 48%, #ffffff 62%, #93c5fd 100%);\n  animation-duration: 1.75s;\n}\n.account-wait-palette {\n  position: relative;\n  width: 22px;\n  height: 22px;\n  display: grid;\n  place-items: center;\n}\n.account-wait-palette::before {\n  content: \"\";\n  position: absolute;\n  inset: 0;\n  border-radius: 50%;\n  background: conic-gradient(#38bdf8, #818cf8, #c084fc, #f472b6, #38bdf8);\n  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));\n  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));\n  animation: chatdog-wait-spin 1.15s linear infinite;\n}\n.account-wait-palette i {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: radial-gradient(circle, #ffffff 0%, #38bdf8 55%, #a855f7 100%);\n  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);\n  animation: chatdog-wait-core 1.25s ease-in-out infinite;\n}\n.account-wait-artframe {\n  position: relative;\n  height: 158px;\n  border-radius: 13px;\n  overflow: hidden;\n  border: 1px solid rgba(148, 163, 184, 0.2);\n  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.14), rgba(10, 14, 28, 0.92) 70%);\n  display: flex;\n  flex-direction: column;\n  justify-content: flex-end;\n  padding: 10px 12px;\n}\n.account-wait-artframe-grid {\n  position: absolute;\n  inset: 0;\n  background-image:\n    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),\n    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);\n  background-size: 24px 24px;\n  mask-image: radial-gradient(ellipse at center, #000 40%, transparent 95%);\n}\n.account-wait-orb {\n  position: absolute;\n  border-radius: 50%;\n  filter: blur(22px);\n  opacity: 0.72;\n  will-change: transform, opacity;\n}\n.account-wait-orb.is-a {\n  width: 140px;\n  height: 140px;\n  left: -18px;\n  top: -22px;\n  background: radial-gradient(circle, rgba(56, 189, 248, 0.72), rgba(56, 189, 248, 0));\n  animation: chatdog-bark-orb-a 3.2s ease-in-out infinite alternate;\n}\n.account-wait-orb.is-b {\n  width: 156px;\n  height: 156px;\n  right: -24px;\n  top: -12px;\n  background: radial-gradient(circle, rgba(192, 132, 252, 0.68), rgba(192, 132, 252, 0));\n  animation: chatdog-bark-orb-b 3.8s ease-in-out infinite alternate;\n}\n.account-wait-orb.is-c {\n  width: 132px;\n  height: 132px;\n  left: 34%;\n  bottom: -36px;\n  background: radial-gradient(circle, rgba(244, 114, 182, 0.6), rgba(244, 114, 182, 0));\n  animation: chatdog-bark-orb-c 2.9s ease-in-out infinite alternate;\n}\n.account-wait-scan {\n  position: absolute;\n  left: 0;\n  right: 0;\n  top: -28px;\n  height: 44px;\n  background: linear-gradient(180deg, transparent 0%, rgba(56, 189, 248, 0.24) 55%, rgba(232, 121, 249, 0.45) 94%, rgba(255, 255, 255, 0.8) 100%);\n  border-bottom: 1.5px solid rgba(186, 230, 253, 0.85);\n  box-shadow: 0 4px 16px rgba(56, 189, 248, 0.35);\n  will-change: transform;\n  animation: chatdog-bark-scan 2.2s cubic-bezier(0.42, 0, 0.58, 1) infinite;\n}\n.account-wait-sparks {\n  position: absolute;\n  inset: 0;\n  pointer-events: none;\n}\n.account-wait-sparks i {\n  position: absolute;\n  width: 5px;\n  height: 5px;\n  border-radius: 50%;\n  background: #bae6fd;\n  box-shadow: 0 0 10px rgba(186, 230, 253, 0.9);\n  animation: chatdog-bark-spark 2.1s ease-in-out infinite;\n}\n.account-wait-sparks i:nth-child(1) { left: 16%; top: 28%; animation-delay: 0s; }\n.account-wait-sparks i:nth-child(2) { left: 38%; top: 54%; animation-delay: 0.35s; background: #e9d5ff; }\n.account-wait-sparks i:nth-child(3) { left: 56%; top: 24%; animation-delay: 0.7s; }\n.account-wait-sparks i:nth-child(4) { left: 74%; top: 48%; animation-delay: 1.05s; background: #fbcfe8; }\n.account-wait-sparks i:nth-child(5) { left: 26%; top: 68%; animation-delay: 1.4s; }\n.account-wait-sparks i:nth-child(6) { left: 82%; top: 26%; animation-delay: 1.75s; background: #c4b5fd; }\n.account-wait-artfoot {\n  position: relative;\n  z-index: 2;\n  display: grid;\n  gap: 6px;\n}\n.account-wait-artchip {\n  font: 700 10px/1 var(--mono);\n  letter-spacing: 0.08em;\n  color: rgba(226, 232, 240, 0.88);\n  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);\n}\n.account-wait-artbar {\n  position: relative;\n  display: block;\n  height: 5px;\n  border-radius: 999px;\n  background: rgba(148, 163, 184, 0.2);\n  overflow: hidden;\n}\n.account-wait-artbar::after {\n  content: \"\";\n  position: absolute;\n  inset: 0 auto 0 -46%;\n  width: 46%;\n  border-radius: 999px;\n  background: linear-gradient(90deg, #38bdf8, #c084fc, #f472b6);\n  animation: chatdog-wait-sweep 1.55s ease-in-out infinite;\n}\n@keyframes chatdog-bark-orb-a {\n  0% { transform: translate3d(0, 0, 0) scale(0.95); }\n  100% { transform: translate3d(90px, 42px, 0) scale(1.22); }\n}\n@keyframes chatdog-bark-orb-b {\n  0% { transform: translate3d(0, 0, 0) scale(1.05); }\n  100% { transform: translate3d(-84px, 50px, 0) scale(0.88); }\n}\n@keyframes chatdog-bark-orb-c {\n  0% { transform: translate3d(-24px, 0, 0) scale(0.92); }\n  100% { transform: translate3d(40px, -48px, 0) scale(1.18); }\n}\n@keyframes chatdog-bark-scan {\n  0% { transform: translate3d(0, 0, 0); opacity: 0; }\n  12% { opacity: 1; }\n  88% { opacity: 1; }\n  100% { transform: translate3d(0, 188px, 0); opacity: 0; }\n}\n@keyframes chatdog-bark-spark {\n  0%, 100% { transform: scale(0.5); opacity: 0.25; }\n  50% { transform: scale(1.35); opacity: 1; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .account-wait-palette::before,\n  .account-wait-palette i,\n  .account-wait-orb,\n  .account-wait-scan,\n  .account-wait-sparks i,\n  .account-wait-artbar::after {\n    animation: none !important;\n  }\n}\n.account-gen-images {\n  display: grid;\n  gap: 10px;\n  max-width: 520px;\n}\n.account-gen-image-card {\n  border-radius: 16px;\n  overflow: hidden;\n  border: 1px solid rgba(148, 163, 184, 0.24);\n  background: rgba(10, 15, 28, 0.72);\n  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);\n}\n.account-gen-img-btn {\n  display: block;\n  width: 100%;\n  padding: 0;\n  border: 0;\n  background: rgba(15, 23, 42, 0.7);\n  cursor: zoom-in;\n}\n.account-gen-img {\n  display: block;\n  width: 100%;\n  max-height: 440px;\n  object-fit: cover;\n  aspect-ratio: 1 / 1;\n  transition: transform 0.22s ease;\n}\n.account-gen-img-btn:hover .account-gen-img {\n  transform: scale(1.015);\n}\n.account-gen-meta {\n  display: grid;\n  gap: 8px;\n  padding: 10px 12px;\n  border-top: 1px solid rgba(148, 163, 184, 0.14);\n}\n.account-gen-prompt {\n  margin: 0;\n  color: #94a3b8;\n  font: 400 12px/1.45 var(--sans);\n  word-break: break-word;\n}\n.account-gen-actions {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n.account-gen-act {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  padding: 5px 10px;\n  border-radius: 999px;\n  border: 1px solid rgba(148, 163, 184, 0.25);\n  background: rgba(255, 255, 255, 0.05);\n  color: #e2e8f0;\n  text-decoration: none;\n  font: 500 12px/1.1 var(--sans);\n  cursor: pointer;\n  transition: background 0.15s ease, border-color 0.15s ease;\n}\n.account-gen-act:hover {\n  background: rgba(129, 140, 248, 0.22);\n  border-color: rgba(129, 140, 248, 0.48);\n}\n.account-lightbox-dialog {\n  max-width: min(94vw, 880px);\n  max-height: 92vh;\n  padding: 0;\n  border: 1px solid rgba(148, 163, 184, 0.28);\n  border-radius: 18px;\n  background: rgba(8, 12, 24, 0.96);\n  color: #f8fafc;\n  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);\n}\n.account-lightbox-dialog::backdrop {\n  background: rgba(2, 6, 23, 0.8);\n}\n.account-lightbox-card {\n  display: grid;\n  gap: 12px;\n  padding: 14px;\n}\n.account-lightbox-img {\n  display: block;\n  max-width: 100%;\n  max-height: 72vh;\n  margin: 0 auto;\n  border-radius: 12px;\n  object-fit: contain;\n}\n.account-lightbox-foot {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n}\n.account-lightbox-caption {\n  flex: 1 1 260px;\n  margin: 0;\n  color: #cbd5e1;\n  font: 400 13px/1.45 var(--sans);\n}\n@media (prefers-color-scheme: light) {\n  .account-gen-image-card {\n    background: #ffffff;\n    border-color: #d6dfd2;\n    box-shadow: 0 10px 26px rgba(24, 36, 24, 0.08);\n  }\n  .account-gen-meta {\n    border-top-color: #e4eae0;\n  }\n  .account-gen-prompt {\n    color: #5b675b;\n  }\n  .account-gen-act {\n    background: #f3f6f0;\n    border-color: #d4ddd0;\n    color: #1f2820;\n  }\n  .account-gen-act:hover {\n    background: #e7eee2;\n    border-color: #98b448;\n  }\n  .account-wait-card[data-effort=\"image\"] {\n    background: linear-gradient(155deg, #f3f8ff, #f5f0ff);\n    border-color: #c4b5fd;\n    box-shadow: 0 12px 28px rgba(79, 70, 229, 0.12);\n  }\n  .account-wait-card[data-effort=\"image\"] .account-wait-badge {\n    background: linear-gradient(135deg, #e0f2fe, #f3e8ff);\n    border-color: #a5b4fc;\n    color: #4c1d95;\n  }\n  .account-wait-card[data-effort=\"image\"] .account-wait-label {\n    background-image: linear-gradient(90deg, #0369a1 0%, #6d28d9 50%, #0369a1 100%);\n  }\n  .account-wait-artframe {\n    background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.18), rgba(241, 245, 249, 0.94) 70%);\n    border-color: #cbd5e1;\n  }\n  .account-wait-artchip {\n    color: #334155;\n    text-shadow: none;\n  }\n}\nhtml[data-theme=\"light\"] .account-wait-card[data-effort=\"image\"] {\n  background: linear-gradient(155deg, #f3f8ff, #f5f0ff);\n  border-color: #c4b5fd;\n}\nhtml[data-theme=\"light\"] .account-wait-card[data-effort=\"image\"] .account-wait-label {\n  background-image: linear-gradient(90deg, #0369a1 0%, #6d28d9 50%, #0369a1 100%);\n}\nhtml[data-theme=\"light\"] .account-wait-artframe {\n  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.18), rgba(241, 245, 249, 0.94) 70%);\n  border-color: #cbd5e1;\n}\nhtml[data-theme=\"light\"] .account-wait-artchip {\n  color: #334155;\n  text-shadow: none;\n}\nhtml[data-theme=\"light\"] .account-gen-image-card {\n  background: #ffffff;\n  border-color: #d6dfd2;\n  box-shadow: 0 10px 26px rgba(24, 36, 24, 0.08);\n}\nhtml[data-theme=\"light\"] .account-gen-prompt {\n  color: #5b675b;\n}\nhtml[data-theme=\"light\"] .account-gen-act {\n  background: #f3f6f0;\n  border-color: #d4ddd0;\n  color: #1f2820;\n}";
+  const CHATDOG_V2_UI_CSS = "#chatdog-language-control{display:inline-flex;align-items:center;gap:7px;margin-inline:10px;white-space:nowrap;color:inherit;font-size:13px}\n  #chatdog-language-control select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;min-width:108px;cursor:pointer;color-scheme:light dark}\n  @media(prefers-color-scheme:dark){#chatdog-language-control select{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.22)}}\n  .account-sidebar-bottom{min-width:0;max-width:100%;overflow:hidden;padding:10px 0 0}\n  .account-profile{min-width:0;display:grid;grid-template-columns:32px minmax(0,1fr);align-items:center;column-gap:10px;row-gap:8px;padding:6px 0}\n  .account-sidebar-bottom>p{margin:6px 2px 0}\n  .account-profile-copy{min-width:0;display:grid;gap:2px}\n  .account-profile-copy b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;line-height:1.25}\n  .account-profile-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}\n  .account-profile-actions{grid-column:1 / -1;margin-left:0;display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;flex:none}\n  .account-profile-actions .account-signout{margin-left:0;width:100%;padding:6px 8px;border-radius:8px;border:1px solid rgba(148,163,184,.18);background:rgba(255,255,255,.04);color:#cbd5e1;font:500 12px/1.2 var(--sans);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s ease,border-color .15s ease,color .15s ease}\n  .account-profile-actions .account-signout:hover{background:rgba(129,140,248,.16);border-color:rgba(129,140,248,.38);color:#f8fafc}\n  @media(prefers-color-scheme:light){.account-profile-actions .account-signout{background:#ffffff;border-color:#d2dcd0;color:#2c3a2e}.account-profile-actions .account-signout:hover{background:#e4ece2;border-color:#9bb098;color:#18241a}}\n  .account-admin-link{display:block;margin:0 0 10px;padding:8px 10px;border:1px solid #343741;border-radius:8px;color:#d5dcff;text-decoration:none;font-size:13px;text-align:center}\n  .account-admin-link:hover{background:#1b1e25}\n  @media(prefers-color-scheme:light){.account-admin-link{border-color:#cbd4c8;color:#243c93}.account-admin-link:hover{background:#e2e8df}}\n  .account-side-brand,.account-new-chat,.account-search,.account-side-label,.account-sidebar-bottom{flex-shrink:0}\n  .account-main{grid-template-columns:minmax(0,1fr);z-index:1}\n  .account-history{flex:1 1 auto;min-height:120px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch}\n  .account-history-row{position:relative;display:flex;align-items:center;gap:4px;width:100%;min-width:0;flex:0 0 auto;overflow:hidden}\n  .account-history .account-history-open{flex:1 1 auto;width:auto;min-width:0;padding:7px 8px;gap:6px;touch-action:manipulation}\n  .account-history .account-history-open:disabled,.account-history .account-history-delete:disabled,.account-send:disabled{opacity:.45;cursor:not-allowed}\n  .account-history .account-history-delete{flex:0 0 28px;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:15px;cursor:pointer;opacity:.75;touch-action:manipulation}\n  .account-history .account-history-delete:hover{background:#2a2d36;color:#ff9e9e;opacity:1}\n  @media(prefers-color-scheme:light){.account-history .account-history-delete:hover{background:#dce3d8;color:#b42318}}\n  .account-reply pre{white-space:pre-wrap;overflow-wrap:anywhere}\n  .account-stream-cursor{display:inline-block;width:2px;height:1.05em;margin-left:3px;vertical-align:-.15em;border-radius:1px;background:currentColor;opacity:.85;animation:chatdog-cursor-blink .85s steps(1,end) infinite}\n  @keyframes chatdog-cursor-blink{0%,50%{opacity:.9}50.01%,100%{opacity:0}}\n  .account-composer-position{position:relative;left:auto;right:auto;bottom:auto;z-index:12;width:min(680px,calc(100% - 24px))}\n  .account-composer-shell{position:relative;padding:5px;border-radius:26px;background:#0e0f13;border:1px solid rgba(255,255,255,.08);box-shadow:0 16px 42px rgba(0,0,0,.52);transition:border-color .18s ease,box-shadow .18s ease}\n  .account-composer-shell:focus-within{border-color:rgba(255,255,255,.16);box-shadow:0 18px 46px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.05)}\n  .account-composer-shell.is-dragover{border-color:rgba(147,197,253,.7);box-shadow:0 0 0 2px rgba(96,165,250,.28),0 18px 46px rgba(0,0,0,.6)}\n  .account-composer{position:relative;border-radius:21px;background:#1a1b1f;border:1px solid rgba(255,255,255,.11);padding:13px 14px 10px;box-shadow:none;display:grid;gap:8px;transition:border-color .18s ease,background-color .18s ease}\n  .account-composer:focus-within{border-color:rgba(255,255,255,.2);box-shadow:none}\n  .account-composer .account-composer-context{display:none}\n  .account-composer textarea{min-height:28px;max-height:150px;padding:2px 4px;font:400 16px/1.5 var(--sans);color:#eef0f4;background:transparent;border:0;resize:none}\n  .account-composer textarea::placeholder{color:#8f949e;opacity:1}\n  .account-drop-hint{position:absolute;inset:0;z-index:8;border-radius:20px;background:rgba(22,25,34,.92);border:1.5px dashed rgba(147,197,253,.75);display:grid;place-items:center;font:600 14px var(--sans);color:#dbeafe;pointer-events:none;backdrop-filter:blur(4px)}\n  .account-drop-hint[hidden]{display:none}\n  .account-attachments{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:2px 2px 4px;scrollbar-width:thin}\n  .account-attachments[hidden]{display:none}\n  .account-att-chip{position:relative;flex:none;display:inline-flex;align-items:center;gap:8px;max-width:210px;padding:6px 28px 6px 8px;border-radius:12px;background:#24262d;border:1px solid rgba(255,255,255,.1);color:#e5e7eb;font:500 12px/1.25 var(--sans)}\n  .account-att-chip--image{padding:0;width:58px;height:58px;overflow:hidden;border-radius:12px;background:#141519}\n  .account-att-chip--image img{width:100%;height:100%;object-fit:cover;display:block}\n  .account-att-badge{flex:none;padding:3px 6px;border-radius:6px;background:rgba(129,140,248,.18);color:#c7d2fe;font:700 10px/1 var(--mono);text-transform:uppercase}\n  .account-att-info{min-width:0;display:grid;gap:2px}\n  .account-att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:#f3f4f6}\n  .account-att-size{font:10px var(--mono);color:#9ca3af}\n  .account-att-remove{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(10,11,15,.78);color:#f3f4f6;font-size:13px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .15s ease,transform .12s ease}\n  .account-att-remove:hover{background:#ef4444;color:#fff;transform:scale(1.06)}\n  .account-voice-banner{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:12px;background:rgba(239,68,68,.12);border:1px solid rgba(248,113,113,.32);color:#fecaca;font:500 12px/1.3 var(--sans)}\n  .account-voice-banner[hidden]{display:none}\n  .account-voice-banner.is-transcribing{background:rgba(129,140,248,.14);border-color:rgba(165,180,252,.36);color:#e0e7ff}\n  .account-voice-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;flex:none;animation:chatdog-voice-pulse 1.1s ease-in-out infinite}\n  .account-voice-banner.is-transcribing .account-voice-dot{background:#818cf8}\n  @keyframes chatdog-voice-pulse{0%,100%{transform:scale(.85);opacity:.6}50%{transform:scale(1.25);opacity:1}}\n  .account-voice-text{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-voice-timer{font:600 11px var(--mono);color:#fca5a5;flex:none}\n  .account-voice-cancel{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:inherit;border-radius:999px;padding:3px 9px;font:600 11px var(--sans);cursor:pointer;flex:none}\n  .account-voice-cancel:hover{background:rgba(255,255,255,.15)}\n  .account-composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;min-width:0}\n  .account-composer-left,.account-composer-right{display:flex;align-items:center;gap:6px;min-width:0}\n  .account-composer-left{flex:1 1 auto}\n  .account-composer-right{flex:none}\n  .account-pop-wrap{position:static;flex:none}\n  .account-effort-wrap{min-width:0;flex:0 1 auto}\n  .account-tool-btn{width:34px;height:34px;border-radius:50%;border:0;background:transparent;color:#9da2ac;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .16s ease,color .16s ease,transform .12s ease}\n  .account-tool-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#f3f4f6}\n  .account-tool-btn:active:not(:disabled){transform:scale(.94)}\n  .account-tool-btn:disabled{opacity:.4;cursor:not-allowed}\n  .account-voice-btn[aria-pressed=\"true\"]{color:#fca5a5;background:rgba(239,68,68,.2);box-shadow:0 0 0 2px rgba(239,68,68,.28)}\n  .account-effort-trigger{display:inline-flex;align-items:center;gap:7px;max-width:100%;height:34px;padding:0 10px 0 8px;border-radius:999px;border:0;background:transparent;color:#c8ccd4;font:500 14px/1 var(--sans);cursor:pointer;transition:background .16s ease,color .16s ease}\n  .account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:rgba(255,255,255,.08);color:#f5f6f8}\n  .account-effort-trigger:disabled{opacity:.45;cursor:not-allowed}\n  .account-sparkle-icon{width:20px;height:20px;border-radius:50%;object-fit:cover;object-position:50% 36%;border:1.5px solid rgba(217,241,108,.75);box-shadow:0 0 0 1px rgba(0,0,0,.35);display:block;flex:none}\n  .account-chevron-icon{flex:none}\n  .account-effort-trigger-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}\n  .account-chevron-icon{opacity:.75;transition:transform .18s ease}\n  .account-effort-trigger[aria-expanded=\"true\"] .account-chevron-icon{transform:rotate(180deg)}\n  .account-popover{position:absolute;left:0;bottom:calc(100% + 12px);z-index:30;min-width:248px;padding:6px;border-radius:16px;background:#1f2128;border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 46px rgba(0,0,0,.62);display:grid;gap:3px;transform-origin:bottom left;animation:chatdog-pop-in .16s cubic-bezier(.22,1,.36,1)}\n  .account-effort-menu{left:48px}\n  .account-popover[hidden]{display:none}\n  @keyframes chatdog-pop-in{from{opacity:0;transform:translateY(6px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}\n  .account-pop-head{padding:6px 10px 4px;font:600 11px var(--mono);letter-spacing:.04em;color:#8e95a3}\n  .account-pop-foot{padding:6px 10px 4px;margin-top:2px;border-top:1px solid rgba(255,255,255,.08);font:500 11px var(--sans);color:#8a919f}\n  .account-pop-item,.account-effort-btn{width:100%;display:flex;align-items:center;gap:10px;padding:9px 10px;border:0;border-radius:11px;background:transparent;color:#e5e7eb;text-align:left;cursor:pointer;font:500 13px/1.3 var(--sans);transition:background .14s ease,color .14s ease}\n  .account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:rgba(255,255,255,.08);color:#fff}\n  .account-pop-item:disabled,.account-effort-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-pop-icon{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);display:grid;place-items:center;color:#d1d5db;flex:none}\n  .account-pop-copy,.account-effort-copy{min-width:0;flex:1;display:grid;gap:2px}\n  .account-pop-copy b,.account-effort-name{font:600 13px/1.2 var(--sans);color:#f3f4f6}\n  .account-pop-copy small,.account-effort-sub{font:400 11px/1.3 var(--sans);color:#9ca3af}\n  .account-effort-dot{width:8px;height:8px;border-radius:50%;flex:none}\n  .account-effort-btn[data-effort=\"low\"] .account-effort-dot{background:#d9f16c}\n  .account-effort-btn[data-effort=\"medium\"] .account-effort-dot{background:#c084fc}\n  .account-effort-btn[data-effort=\"high\"] .account-effort-dot{background:#fb923c}\n  .account-effort-btn[data-effort=\"image\"] .account-effort-dot{background:linear-gradient(135deg,#38bdf8,#c084fc)}\n  .account-effort-check{opacity:0;font-weight:700;color:#e4f88a;margin-left:auto;flex:none}\n  .account-effort-btn[aria-checked=\"true\"]{background:rgba(255,255,255,.09)}\n  .account-effort-btn[aria-checked=\"true\"] .account-effort-check{opacity:1}\n  .account-ai-voice-btn{width:36px;height:36px;border-radius:50%;border:0;background:#ffffff;color:#111317;display:grid;place-items:center;cursor:pointer;flex:none;box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .14s ease,background .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-ai-voice-btn:hover:not(:disabled){transform:scale(1.04);background:#f3f4f6}\n  .account-ai-voice-btn:active:not(:disabled){transform:scale(.94)}\n  .account-ai-voice-btn:disabled{opacity:.48;cursor:not-allowed;transform:none}\n  .account-ai-voice-btn[aria-pressed=\"true\"]{background:#ef4444;color:#ffffff;box-shadow:0 0 0 4px rgba(239,68,68,.28)}\n  .account-ai-voice-btn.is-transcribing{background:#818cf8;color:#ffffff}\n  .account-composer-bottom .account-send{width:36px;height:36px;border-radius:50%;border:0;background:#2a2c32;color:#a0a5b1;display:grid;place-items:center;cursor:pointer;flex:none;padding:0;transition:background .16s ease,color .16s ease,transform .14s ease,box-shadow .16s ease}\n  .account-composer-bottom .account-send.is-ready{background:#eef0f4;color:#111317;box-shadow:0 4px 14px rgba(0,0,0,.3)}\n  .account-composer-bottom .account-send.is-ready:hover{background:#ffffff;transform:scale(1.04)}\n  .account-composer-bottom .account-send.is-stopping{background:#2b2c31;color:#ef5350;opacity:1;cursor:pointer}\n  .account-composer-bottom .account-send.is-stopping:hover{background:#373840}\n  .account-stop-square{display:none;width:12px;height:12px;border-radius:3px;background:#ef5350}\n  .account-composer-bottom .account-send.is-stopping .account-send-arrow{display:none}\n  .account-composer-bottom .account-send.is-stopping .account-stop-square{display:block}\n  .account-composer-meta{display:flex;align-items:center;justify-content:center;padding:5px 8px 0;min-height:18px}\n  .account-composer-meta #account-chat-status{font:500 11px/1.3 var(--sans);color:#7c8391;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}\n  .account-user-message{display:flex;flex-direction:column;gap:8px}\n  .account-msg-attachments{display:flex;flex-wrap:wrap;gap:8px}\n  .account-msg-photo{max-width:220px;max-height:170px;border-radius:12px;object-fit:cover;border:1px solid rgba(255,255,255,.12);display:block}\n  .account-msg-file-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);font:500 12px/1.2 var(--sans);color:inherit;max-width:100%}\n  .account-msg-file-pill span:not(.account-att-badge){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}\n  .account-msg-text{white-space:pre-wrap;overflow-wrap:anywhere}\n  @media(max-width:520px){.account-composer-shell{border-radius:23px;padding:4px}.account-composer{border-radius:19px;padding:11px 11px 9px}.account-composer-left,.account-composer-right{gap:4px}.account-effort-trigger{padding:0 7px 0 6px;font-size:13px;gap:5px}.account-effort-trigger-text{max-width:108px}.account-tool-btn{width:32px;height:32px}.account-ai-voice-btn,.account-composer-bottom .account-send{width:34px;height:34px}.account-popover{min-width:220px;max-width:calc(100vw - 32px);left:0}.account-effort-menu{left:0}}\n  @media(prefers-color-scheme:light){.account-sparkle-icon{border-color:#98b448;box-shadow:0 1px 3px rgba(0,0,0,.14)}.account-composer-shell{background:#ecefe8;border-color:#d8e0d4;box-shadow:0 12px 30px rgba(32,44,32,.1)}.account-composer{background:#ffffff;border-color:#d6dfd2}.account-composer:focus-within{border-color:#5e782c}.account-composer textarea{color:#1f2820}.account-composer textarea::placeholder{color:#626e62}.account-drop-hint{background:rgba(247,248,243,.94);color:#1f3a8a;border-color:#2563eb}.account-att-chip{background:#f2f5ef;border-color:#d5ded1;color:#222c23}.account-att-name{color:#1f2820}.account-att-size{color:#5b675b}.account-att-badge{background:#e3e8fc;color:#243c93}.account-tool-btn{color:#4d5b4e}.account-tool-btn:hover:not(:disabled){background:#edf2ea;color:#1d261e}.account-effort-trigger{color:#323e33}.account-effort-trigger:hover:not(:disabled),.account-effort-trigger[aria-expanded=\"true\"]{background:#edf2ea;color:#1b241c}.account-popover{background:#ffffff;border-color:#d4ddd0;box-shadow:0 16px 40px rgba(24,36,24,.15)}.account-pop-head,.account-pop-foot{color:#5c685d;border-color:#e4eae0}.account-pop-item,.account-effort-btn{color:#263228}.account-pop-item:hover:not(:disabled),.account-effort-btn:hover:not(:disabled){background:#eef3eb;color:#1a241b}.account-pop-icon{background:#f3f6f0;border-color:#dce4d8;color:#3d4b3f}.account-pop-copy b,.account-effort-name{color:#1e2920}.account-pop-copy small,.account-effort-sub{color:#5c685d}.account-effort-btn[aria-checked=\"true\"]{background:#ebf1e6}.account-effort-check{color:#35691a}.account-ai-voice-btn{background:#1c251d;color:#ffffff;box-shadow:0 4px 12px rgba(24,36,24,.2)}.account-ai-voice-btn:hover:not(:disabled){background:#2d3b2f}.account-composer-bottom .account-send{background:#e7ece4;color:#5c685d}.account-composer-bottom .account-send.is-ready{background:#1c2b22;color:#ffffff}.account-composer-bottom .account-send.is-stopping{background:#e7ece4;color:#dc2626}.account-composer-meta #account-chat-status{color:#5b675b}.account-msg-file-pill{background:rgba(0,0,0,.05);border-color:#cfd8cc}.account-voice-banner{background:#fef2f2;border-color:#fecaca;color:#991b1b}.account-voice-banner.is-transcribing{background:#eef2ff;border-color:#c7d2fe;color:#312e81}.account-voice-timer{color:#b91c1c}.account-voice-cancel{border-color:rgba(0,0,0,.18);background:rgba(0,0,0,.04)}.account-voice-cancel:hover{background:rgba(0,0,0,.08)}}\n  .account-message{font-size:12px;line-height:1.45}\n  .account-forgot-btn{display:block;margin:8px auto 0;padding:4px 8px;border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer;font-size:12px}\n  .account-forgot-help{margin:6px 0 0;text-align:center;font-size:11px;color:#5b675b;line-height:1.5}\n  @media(pointer:coarse),(max-width:720px){\n    .composer textarea,.account-field input,.account-search input,.account-reset-form input,.account-reset-form textarea,#account-security-form input,#chatdog-language-control select{font-size:16px!important}\n  }\n  .account-retry{display:inline-block;margin-top:8px;border:1px solid #53596b;border-radius:8px;padding:6px 12px;color:inherit;background:#20232d;cursor:pointer;font-size:13px}\n  @media(prefers-color-scheme:light){.account-retry{background:#edf1ea;border-color:#c6d0c3;color:#202820}}\n  #account-security-dialog{color-scheme:light dark;width:min(92vw,440px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0005}\n  #account-security-dialog::backdrop{background:#0008}\n  #account-security-dialog h2{margin:0 0 14px;font-size:20px}\n  #account-security-form{display:grid;gap:12px}\n  #account-security-form label{display:grid;gap:6px;font:inherit;font-size:14px}\n  #account-security-form input{box-sizing:border-box;width:100%;padding:11px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit}\n  #account-security-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}\n  #account-security-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;cursor:pointer}\n  #account-security-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  #account-security-status{min-height:1.4em;margin:0;font-size:13px;color:inherit}\n  #account-reset-dialog{color-scheme:light dark;width:min(92vw,460px);max-width:92vw;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:18px;padding:24px;background:Canvas;color:CanvasText;box-shadow:0 20px 70px #0006}\n  #account-reset-dialog::backdrop{background:#0008}\n  #account-reset-dialog h2{margin:0 0 8px;font-size:20px}\n  .account-reset-desc{margin:0 0 14px;font-size:13px;opacity:.78;line-height:1.55}\n  .account-reset-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:0 0 16px;border-radius:10px;background:color-mix(in srgb,CanvasText 8%,transparent)}\n  .account-reset-tab{border:0;border-radius:8px;padding:9px 8px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;opacity:.75}\n  .account-reset-tab[aria-selected=\"true\"]{background:Canvas;opacity:1;box-shadow:0 1px 4px #0002}\n  .account-reset-form{display:grid;gap:12px}\n  .account-reset-form label{display:grid;gap:6px;font:inherit;font-size:13px;font-weight:600}\n  .account-reset-form input,.account-reset-form textarea{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid color-mix(in srgb,CanvasText 22%,transparent);border-radius:10px;background:Canvas;color:CanvasText;font:inherit;font-weight:400}\n  .account-reset-form textarea{min-height:70px;resize:vertical}\n  .account-reset-code-input{font-family:var(--mono),monospace!important;letter-spacing:.08em;text-transform:uppercase}\n  .account-reset-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px;flex-wrap:wrap}\n  .account-reset-actions button{padding:10px 14px;border-radius:10px;border:1px solid color-mix(in srgb,CanvasText 20%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}\n  .account-reset-actions button[type=\"submit\"]{background:#243c93;border-color:#243c93;color:#fff}\n  .account-reset-actions button:disabled{opacity:.55;cursor:not-allowed}\n  #account-reset-status{min-height:1.4em;margin:10px 0 0;font-size:13px;line-height:1.5;color:inherit}\n  #account-delete-dialog{color-scheme:light dark;padding:0;border:0;background:transparent;color:#f3f4f4;width:min(92vw,430px);max-width:92vw;overflow:visible;opacity:0;transform:translateY(10px) scale(.96);transition:opacity .22s cubic-bezier(.22,1,.36,1),transform .24s cubic-bezier(.22,1,.36,1)}\n  #account-delete-dialog[open].is-open{opacity:1;transform:translateY(0) scale(1)}\n  #account-delete-dialog::backdrop{background:rgba(4,6,12,.68);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);opacity:0;transition:opacity .22s ease}\n  #account-delete-dialog[open].is-open::backdrop{opacity:1}\n  .account-delete-card{position:relative;overflow:hidden;padding:24px;border-radius:22px;background:linear-gradient(165deg,#151925 0%,#0d1018 100%);border:1px solid rgba(248,113,113,.26);box-shadow:0 28px 80px rgba(0,0,0,.68),0 0 0 1px rgba(255,255,255,.05) inset;color:#f3f4f4}\n  .account-delete-card::before{content:\"\";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,transparent,rgba(248,113,113,.75),rgba(239,68,68,.9),transparent)}\n  .account-delete-head{display:flex;align-items:flex-start;gap:14px}\n  .account-delete-icon{width:44px;height:44px;border-radius:14px;flex:none;display:grid;place-items:center;background:rgba(239,68,68,.14);border:1px solid rgba(248,113,113,.3);color:#fca5a5}\n  .account-delete-titles{min-width:0;flex:1;padding-right:28px}\n  .account-delete-tag{font:600 10px var(--mono);letter-spacing:.1em;color:#fca5a5;text-transform:uppercase;margin:0 0 4px}\n  #account-delete-title{margin:0;font:700 19px/1.25 var(--display);letter-spacing:-.03em;color:#f7f8fa}\n  .account-delete-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#9ca3af;font-size:18px;line-height:1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}\n  .account-delete-close:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.22);color:#fff}\n  .account-delete-close:disabled{opacity:.45;cursor:not-allowed}\n  .account-delete-preview{margin:18px 0 14px;padding:14px 15px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);display:grid;gap:7px}\n  .account-delete-preview-top{display:flex;align-items:center;gap:8px}\n  .account-delete-mode-pill{font:600 11px var(--mono);padding:3px 9px;border-radius:999px;border:1px solid transparent}\n  .account-delete-mode-pill[data-mode=\"chat\"]{color:#a5b4fc;background:rgba(99,102,241,.16);border-color:rgba(129,140,248,.32)}\n  .account-delete-mode-pill[data-mode=\"task\"]{color:#ddd6fe;background:rgba(139,92,246,.16);border-color:rgba(167,139,250,.36)}\n  .account-delete-meta{margin-left:auto;font:11px var(--mono);color:#8f98a8}\n  .account-delete-preview-title{font:600 14px/1.45 var(--sans);color:#eef0f4;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}\n  #account-delete-desc{margin:0;font-size:13px;line-height:1.6;color:#a1a9b8}\n  #account-delete-error{min-height:0;margin:10px 0 0;font-size:12px;line-height:1.5;color:#fca5a5}\n  #account-delete-error:empty{display:none}\n  .account-delete-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}\n  .account-delete-actions button{min-height:42px;padding:10px 16px;border-radius:12px;font:600 13px var(--sans);cursor:pointer;transition:transform .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease,opacity .16s ease}\n  .account-delete-cancel{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#e5e7eb}\n  .account-delete-cancel:hover:not(:disabled){background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.24)}\n  .account-delete-confirm{border:1px solid rgba(248,113,113,.45);background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;box-shadow:0 8px 22px rgba(220,38,38,.32)}\n  .account-delete-confirm:hover:not(:disabled){background:linear-gradient(135deg,#f87171,#dc2626);transform:translateY(-1px);box-shadow:0 12px 26px rgba(220,38,38,.4)}\n  .account-delete-confirm:active:not(:disabled){transform:scale(.98)}\n  .account-delete-close:focus-visible,.account-delete-actions button:focus-visible{outline:2px solid #fca5a5;outline-offset:2px}\n  .account-delete-actions button:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}\n  @media(max-width:480px){.account-delete-card{padding:20px 18px;border-radius:20px}.account-delete-actions{display:grid;grid-template-columns:1fr 1fr}}\n  @media(prefers-color-scheme:light){#account-delete-dialog::backdrop{background:rgba(18,28,20,.42)}.account-delete-card{background:linear-gradient(165deg,#ffffff 0%,#f8faf6 100%);border-color:#ecd2d2;box-shadow:0 24px 64px rgba(24,34,24,.18);color:#202820}.account-delete-icon{background:#fef2f2;border-color:#fecaca;color:#dc2626}.account-delete-tag{color:#b91c1c}#account-delete-title{color:#1b241c}.account-delete-close{border-color:#dde3da;background:#f3f6f0;color:#5c675d}.account-delete-close:hover:not(:disabled){background:#e6ece2;color:#202820}.account-delete-preview{background:#f3f6f0;border-color:#dfe6db}.account-delete-mode-pill[data-mode=\"chat\"]{background:#e7ecfc;border-color:#c5d1f8;color:#2b449e}.account-delete-mode-pill[data-mode=\"task\"]{background:#ede9fe;border-color:#c4b5fd;color:#5b21b6}.account-delete-meta{color:#6c776d}.account-delete-preview-title{color:#1f2a20}#account-delete-desc{color:#566357}#account-delete-error{color:#b91c1c}.account-delete-cancel{border-color:#d3dcd0;background:#eef2ea;color:#263228}.account-delete-cancel:hover:not(:disabled){background:#e3e9de}}\n  .account-workspace{grid-template-columns:304px minmax(0,1fr);transition:grid-template-columns .3s cubic-bezier(.22,1,.36,1)}\n  .account-workspace .account-sidebar{width:304px;min-width:304px;overflow-y:auto;overflow-x:hidden;visibility:visible;opacity:1;transform:translateX(0);transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n  .account-workspace.sidebar-collapsed{grid-template-columns:0px minmax(0,1fr)}\n  .account-workspace.sidebar-collapsed .account-sidebar{transform:translateX(-100%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .22s ease,visibility 0s linear .3s}\n  .account-icon-button{transition:transform .22s cubic-bezier(.22,1,.36,1),background-color .18s ease,border-color .18s ease,opacity .24s ease}\n  .account-icon-button:active{transform:scale(.93)}\n  .account-menu-icon i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(1){transform:translateY(4.5px) rotate(45deg)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(2){opacity:0;transform:scaleX(.2)}\n  .account-icon-button[aria-expanded=\"true\"] .account-menu-icon i:nth-child(3){transform:translateY(-4.5px) rotate(-45deg)}\n  .account-workspace .account-top-left .account-icon-button{display:grid;flex:none;overflow:hidden}\n  @media(min-width:721px){\n    .account-workspace:not(.sidebar-collapsed) .account-top-left .account-icon-button{width:0;min-width:0;padding:0;margin-right:-11px;border-width:0;opacity:0;visibility:hidden;pointer-events:none;transform:scale(.72);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .2s ease,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear .3s}\n    .account-workspace.sidebar-collapsed .account-top-left .account-icon-button{width:34px;margin-right:0;border-width:1px;opacity:1;visibility:visible;pointer-events:auto;transform:scale(1);transition:width .3s cubic-bezier(.22,1,.36,1),margin-right .3s cubic-bezier(.22,1,.36,1),border-width .24s ease,opacity .24s ease .06s,transform .3s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n  }\n  @media(max-width:720px){\n    .account-workspace{display:block;transition:none}\n    .account-workspace .account-side-brand #account-sidebar-toggle{display:grid}\n    .account-workspace .account-sidebar{width:min(290px,84vw);min-width:0;transform:translateX(-105%);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear .3s}\n    .account-workspace.sidebar-open .account-sidebar{transform:translateX(0);opacity:1;visibility:visible;pointer-events:auto;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .24s ease,visibility 0s linear 0s}\n    .account-workspace .account-sidebar-backdrop{display:block;position:absolute;z-index:2;inset:0;background:#0009;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .26s ease,visibility 0s linear .26s}\n    .account-workspace.sidebar-open .account-sidebar-backdrop{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .26s ease,visibility 0s linear 0s}\n  }\n  .nav-wrap{position:relative}\n  .menu{cursor:pointer;border-radius:8px;transition:background .2s ease}\n  .menu:hover{background:color-mix(in srgb,currentColor 8%,transparent)}\n  .menu:focus-visible{outline:2px solid var(--lime);outline-offset:2px}\n  .menu i{transform-origin:center;transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n  .nav-wrap.open .menu i:first-child{transform:translateY(3.25px) rotate(45deg)}\n  .nav-wrap.open .menu i:last-child{transform:translateY(-3.25px) rotate(-45deg)}\n  @media(max-width:650px){\n    .nav-wrap .links{display:flex;flex-direction:column;gap:14px;position:absolute;z-index:20;top:100%;left:0;right:0;padding:18px 20px 22px;background:var(--paper);border-bottom:1px solid var(--line);box-shadow:0 18px 40px rgba(0,0,0,.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-12px);clip-path:inset(0 0 100% 0);transition:transform .36s cubic-bezier(.22,1,.36,1),opacity .28s ease .08s,clip-path .36s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}\n    .nav-wrap.open .links{top:100%;opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0);clip-path:inset(0 0 -60px 0);transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .26s ease 0s,clip-path .38s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}\n    .nav-wrap .links>*{opacity:0;transform:translateY(-8px);transition:transform .24s cubic-bezier(.22,1,.36,1),opacity .2s ease}\n    .nav-wrap .links>:nth-child(1){transition-delay:.10s}\n    .nav-wrap .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap .links>:nth-child(3){transition-delay:.06s}\n    .nav-wrap .links>:nth-child(4){transition-delay:.04s}\n    .nav-wrap .links>:nth-child(5){transition-delay:.02s}\n    .nav-wrap .links>:nth-child(6){transition-delay:0s}\n    .nav-wrap.open .links>*{opacity:1;transform:translateY(0);transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .24s ease}\n    .nav-wrap.open .links>:nth-child(1){transition-delay:.04s}\n    .nav-wrap.open .links>:nth-child(2){transition-delay:.08s}\n    .nav-wrap.open .links>:nth-child(3){transition-delay:.12s}\n    .nav-wrap.open .links>:nth-child(4){transition-delay:.16s}\n    .nav-wrap.open .links>:nth-child(5){transition-delay:.20s}\n    .nav-wrap.open .links>:nth-child(6){transition-delay:.24s}\n    .nav-wrap .links #chatdog-language-control{margin-inline:0}\n  }\n  @media(max-width:650px) and (prefers-color-scheme:dark){\n    .nav-wrap .links{box-shadow:0 22px 48px rgba(0,0,0,.55)}\n  }\n  .account-assistant-message.is-waiting .account-assistant-avatar{transition:box-shadow .24s ease,border-color .24s ease}\n  .account-assistant-message.is-waiting[data-effort=\"low\"] .account-assistant-avatar{border-color:#d9f16c;animation:chatdog-avatar-lite 1.15s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"medium\"] .account-assistant-avatar{border-color:#c084fc;animation:chatdog-avatar-pro 1.65s ease-in-out infinite}\n  .account-assistant-message.is-waiting[data-effort=\"high\"] .account-assistant-avatar{border-color:#fb923c;animation:chatdog-avatar-ultra 2.1s ease-in-out infinite}\n  @keyframes chatdog-avatar-lite{0%,100%{box-shadow:0 0 0 0 rgba(217,241,108,.48)}50%{box-shadow:0 0 0 6px rgba(217,241,108,0)}}\n  @keyframes chatdog-avatar-pro{0%,100%{box-shadow:0 0 0 1px rgba(192,132,252,.35),0 0 12px rgba(96,165,250,.2)}50%{box-shadow:0 0 0 5px rgba(192,132,252,.12),0 0 18px rgba(192,132,252,.42)}}\n  @keyframes chatdog-avatar-ultra{0%,100%{box-shadow:0 0 0 1.5px rgba(251,146,60,.45),0 0 14px rgba(168,85,247,.25)}50%{box-shadow:0 0 0 6px rgba(244,63,94,.16),0 0 22px rgba(251,146,60,.48)}}\n  .account-wait-card{position:relative;overflow:hidden;min-width:min(280px,calc(100vw - 96px));max-width:440px;padding:12px 15px 13px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(155deg,rgba(22,25,35,.94),rgba(13,15,22,.96));box-shadow:0 12px 30px rgba(0,0,0,.35);display:grid;gap:9px;white-space:normal}\n  .account-wait-card[data-effort=\"low\"]{border-color:rgba(217,241,108,.26);background:linear-gradient(155deg,rgba(22,29,20,.94),rgba(12,16,14,.96))}\n  .account-wait-card[data-effort=\"medium\"]{border-color:rgba(192,132,252,.28);background:linear-gradient(155deg,rgba(24,20,38,.94),rgba(13,15,24,.96))}\n  .account-wait-card[data-effort=\"high\"]{border-color:rgba(251,146,60,.34);background:linear-gradient(155deg,rgba(35,20,28,.95),rgba(16,14,26,.97));box-shadow:0 14px 36px rgba(0,0,0,.42),0 0 24px rgba(251,146,60,.08)}\n  .account-wait-rail{position:absolute;top:0;left:0;right:0;height:2px;background:rgba(255,255,255,.06);overflow:hidden}\n  .account-wait-rail::after{content:\"\";position:absolute;top:0;bottom:0;width:44%;left:-44%;border-radius:999px}\n  .account-wait-card[data-effort=\"low\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#a3e635,#d9f16c,transparent);animation:chatdog-wait-sweep 1.05s cubic-bezier(.4,0,.2,1) infinite}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-rail::after{background:linear-gradient(90deg,transparent,#60a5fa,#c084fc,transparent);animation:chatdog-wait-sweep 1.55s ease-in-out infinite}\n  .account-wait-card[data-effort=\"high\"] .account-wait-rail::after{width:56%;left:-56%;background:linear-gradient(90deg,transparent,#fb923c,#f43f5e,#a855f7,transparent);animation:chatdog-wait-sweep 2.1s ease-in-out infinite}\n  @keyframes chatdog-wait-sweep{0%{transform:translateX(0)}100%{transform:translateX(330%)}}\n  .account-wait-head{display:flex;align-items:center;gap:9px;min-width:0}\n  .account-wait-emblem{width:22px;height:22px;flex:none;display:grid;place-items:center;position:relative}\n  .account-wait-bars{display:flex;align-items:flex-end;justify-content:center;gap:2.5px;height:15px}\n  .account-wait-bars i{display:block;width:3px;height:15px;transform-origin:bottom;border-radius:999px;background:#d9f16c;animation:chatdog-wait-bar .72s ease-in-out infinite}\n  .account-wait-bars i:nth-child(2){animation-delay:.12s;background:#bef264}\n  .account-wait-bars i:nth-child(3){animation-delay:.24s;background:#86efac}\n  .account-wait-bars i:nth-child(4){animation-delay:.36s;background:#d9f16c}\n  @keyframes chatdog-wait-bar{0%,100%{transform:scaleY(.34);opacity:.45}50%{transform:scaleY(1);opacity:1}}\n  .account-wait-orbit{position:relative;width:20px;height:20px;display:grid;place-items:center}\n  .account-wait-orbit::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(192,132,252,.2);border-top-color:#c084fc;border-right-color:#60a5fa;animation:chatdog-wait-spin 1.25s linear infinite}\n  .account-wait-orbit i{width:6px;height:6px;border-radius:50%;background:linear-gradient(135deg,#c084fc,#60a5fa);animation:chatdog-wait-core 1.25s ease-in-out infinite}\n  @keyframes chatdog-wait-spin{to{transform:rotate(360deg)}}\n  @keyframes chatdog-wait-core{0%,100%{transform:scale(.78);opacity:.65}50%{transform:scale(1.22);opacity:1}}\n  .account-wait-ultra{position:relative;width:22px;height:22px;display:grid;place-items:center}\n  .account-wait-ultra::before{content:\"\";position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:#fb923c;border-right-color:#f43f5e;animation:chatdog-wait-spin 1.8s linear infinite}\n  .account-wait-ultra::after{content:\"\";position:absolute;inset:3px;border-radius:50%;border:1.5px solid transparent;border-bottom-color:#a855f7;border-left-color:#fbbf24;animation:chatdog-wait-spin 1.25s linear infinite reverse}\n  .account-wait-ultra i{width:5.5px;height:5.5px;border-radius:50%;background:radial-gradient(circle,#fde047 0%,#fb923c 55%,#f43f5e 100%);box-shadow:0 0 10px rgba(251,146,60,.8);animation:chatdog-wait-core 1.6s ease-in-out infinite}\n  .account-wait-badge{flex:none;padding:2px 7px;border-radius:999px;font:700 10px/1.3 var(--mono);letter-spacing:.03em}\n  .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:rgba(217,241,108,.16);color:#e4f88a;border:1px solid rgba(217,241,108,.3)}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:rgba(192,132,252,.16);color:#e2c6ff;border:1px solid rgba(192,132,252,.32)}\n  .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,rgba(251,146,60,.22),rgba(168,85,247,.22));color:#fed7aa;border:1px solid rgba(251,146,60,.36)}\n  .account-wait-label{min-width:0;flex:1;font:500 13px/1.35 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:chatdog-text-shimmer 2.1s linear infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#aeb8a6 0%,#f0fcd0 50%,#aeb8a6 100%);animation-duration:1.45s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#b7b0d6 0%,#f3e8ff 48%,#bae6fd 62%,#b7b0d6 100%);animation-duration:1.95s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#d4a998 0%,#ffedd5 45%,#f5d0fe 65%,#d4a998 100%);animation-duration:2.35s}\n  @keyframes chatdog-text-shimmer{0%{background-position:100% 0}100%{background-position:-120% 0}}\n  .account-wait-timer{flex:none;font:600 11px/1 var(--mono);color:#8f96a6;font-variant-numeric:tabular-nums}\n  .account-wait-lines{display:grid;gap:6px}\n  .account-wait-line{height:6px;border-radius:999px;background-size:240% 100%;animation:chatdog-line-shimmer 1.6s ease-in-out infinite}\n  .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(217,241,108,.08) 0%,rgba(217,241,108,.24) 50%,rgba(217,241,108,.08) 100%);animation-duration:1.2s}\n  .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(192,132,252,.09) 0%,rgba(192,132,252,.26) 50%,rgba(96,165,250,.12) 75%,rgba(192,132,252,.09) 100%);animation-duration:1.65s}\n  .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(251,146,60,.1) 0%,rgba(244,63,94,.24) 45%,rgba(168,85,247,.26) 70%,rgba(251,146,60,.1) 100%);animation-duration:2.1s}\n  .account-wait-line:nth-child(2){animation-delay:.18s}\n  .account-wait-line:nth-child(3){animation-delay:.36s}\n  @keyframes chatdog-line-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}\n  @media(prefers-color-scheme:light){\n    .account-wait-card{box-shadow:0 8px 22px rgba(24,36,24,.08)}\n    .account-wait-card[data-effort=\"low\"]{background:linear-gradient(155deg,#f8fcf0,#eef5e3);border-color:#c6dca0}\n    .account-wait-card[data-effort=\"medium\"]{background:linear-gradient(155deg,#faf6ff,#f0ebfc);border-color:#d8c4f7}\n    .account-wait-card[data-effort=\"high\"]{background:linear-gradient(155deg,#fff8f3,#fdf0f5);border-color:#f6c5a3;box-shadow:0 10px 26px rgba(194,65,12,.09)}\n    .account-wait-rail{background:rgba(0,0,0,.04)}\n    .account-wait-bars i{background:#4d7c0f}\n    .account-wait-bars i:nth-child(2){background:#65a30d}\n    .account-wait-bars i:nth-child(3){background:#15803d}\n    .account-wait-bars i:nth-child(4){background:#4d7c0f}\n    .account-wait-orbit::before{border-color:rgba(124,58,237,.16);border-top-color:#7c3aed;border-right-color:#2563eb}\n    .account-wait-orbit i{background:linear-gradient(135deg,#7c3aed,#2563eb)}\n    .account-wait-ultra::before{border-top-color:#ea580c;border-right-color:#e11d48}\n    .account-wait-ultra::after{border-bottom-color:#9333ea;border-left-color:#d97706}\n    .account-wait-card[data-effort=\"low\"] .account-wait-badge{background:#e7f3cf;color:#365314;border-color:#bfd692}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-badge{background:#ede4ff;color:#5b21b6;border-color:#d4bdfb}\n    .account-wait-card[data-effort=\"high\"] .account-wait-badge{background:linear-gradient(135deg,#ffedd5,#f3e8ff);color:#9a3412;border-color:#fdba74}\n    .account-wait-card[data-effort=\"low\"] .account-wait-label{background-image:linear-gradient(90deg,#3f6212 0%,#1a2e05 50%,#3f6212 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-label{background-image:linear-gradient(90deg,#5b21b6 0%,#1e3a8a 50%,#5b21b6 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-label{background-image:linear-gradient(90deg,#9a3412 0%,#6b21a8 50%,#9a3412 100%)}\n    .account-wait-timer{color:#5b675b}\n    .account-wait-card[data-effort=\"low\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(77,124,15,.1) 0%,rgba(77,124,15,.26) 50%,rgba(77,124,15,.1) 100%)}\n    .account-wait-card[data-effort=\"medium\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(124,58,237,.1) 0%,rgba(124,58,237,.25) 50%,rgba(37,99,235,.14) 75%,rgba(124,58,237,.1) 100%)}\n    .account-wait-card[data-effort=\"high\"] .account-wait-line{background-image:linear-gradient(90deg,rgba(234,88,12,.11) 0%,rgba(225,29,72,.22) 48%,rgba(147,51,234,.22) 72%,rgba(234,88,12,.11) 100%)}\n  }\n  @media(prefers-reduced-motion:reduce){\n    #account-delete-dialog,#account-delete-dialog::backdrop,.account-workspace,.account-workspace .account-sidebar,.account-workspace .account-sidebar-backdrop,.account-icon-button,.account-menu-icon i,.menu i,.nav-wrap .links,.nav-wrap .links>*{transition:none!important;transition-delay:0s!important}\n    .account-stream-cursor,.account-assistant-message.is-waiting .account-assistant-avatar,.account-wait-rail::after,.account-wait-bars i,.account-wait-orbit::before,.account-wait-orbit i,.account-wait-ultra::before,.account-wait-ultra::after,.account-wait-ultra i,.account-wait-label,.account-wait-line,.scifi-nebula,.scifi-orbital,.scifi-holo-grid,.scifi-scan-beam,.scifi-task-aurora,.scifi-transition-sweep,.scifi-mode-hud,.scifi-hud-bracket,.scifi-hud-bar i,.account-effort-trigger.is-lock-sheen::after,.account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread,.account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread,.account-main.is-entering-chat .account-composer-shell{animation:none!important}\n    .scifi-mode-hud{display:none!important}\n    .scifi-layer{transition:none!important}\n    .account-wait-label{background-image:none!important;color:inherit!important;-webkit-background-clip:border-box!important;background-clip:border-box!important}\n    .account-stream-cursor{opacity:.6}\n  }\n  /* Dual-Mode Dynamic Backgrounds (Chat: Volumetric Aurora Silk / Task: Astral Violet Meadow) */\n  .account-main{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;transition:background .7s ease}\n  .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#1b153c 0%,#0c0c24 52%,#050714 100%)!important}\n  .account-main>:not(.account-scifi-bg){z-index:2}\n  .account-scifi-bg{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;user-select:none;contain:strict}\n  .scifi-layer{position:absolute;inset:0;opacity:0;transform:scale(1.03);transition:opacity .75s cubic-bezier(.22,1,.36,1),transform .85s cubic-bezier(.22,1,.36,1);will-change:opacity,transform}\n  .account-workspace:not([data-mode=\"task\"]) .scifi-chat-layer,.account-workspace[data-mode=\"chat\"] .scifi-chat-layer{opacity:1;transform:scale(1)}\n  .account-workspace[data-mode=\"task\"] .scifi-task-layer{opacity:1;transform:scale(1)}\n  .scifi-gl-canvas,.scifi-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}\n  .account-scifi-bg.has-webgl .scifi-nebula,.account-scifi-bg.has-webgl .scifi-orbital,.account-scifi-bg.has-webgl .scifi-horizon-glow,.account-scifi-bg.has-webgl .scifi-task-aurora,.account-scifi-bg.has-webgl .scifi-holo-grid,.account-scifi-bg.has-webgl .scifi-scan-beam,.account-scifi-bg.has-webgl .scifi-hud-brackets,.scifi-task-layer .scifi-hud-brackets,.scifi-task-layer .scifi-holo-grid,.scifi-task-layer .scifi-scan-beam{display:none}\n  .scifi-nebula{position:absolute;border-radius:50%;filter:blur(72px);mix-blend-mode:screen;opacity:.58;will-change:transform}\n  .scifi-nebula--a{width:min(76vw,840px);height:min(48vh,420px);top:-12%;left:-10%;background:radial-gradient(ellipse at 42% 48%,rgba(14,165,233,.46) 0%,rgba(45,212,191,.24) 44%,transparent 72%);animation:chatdog-nebula-a 22s ease-in-out infinite alternate}\n  .scifi-nebula--b{width:min(72vw,780px);height:min(46vh,420px);top:4%;right:-12%;background:radial-gradient(ellipse at 55% 48%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.22) 48%,transparent 72%);animation:chatdog-nebula-b 26s ease-in-out infinite alternate}\n  .scifi-nebula--c{width:min(78vw,860px);height:min(38vh,340px);bottom:-16%;left:12%;background:radial-gradient(ellipse at 50% 55%,rgba(45,212,191,.34) 0%,rgba(14,165,233,.20) 48%,transparent 76%);animation:chatdog-nebula-c 19s ease-in-out infinite alternate}\n  @keyframes chatdog-nebula-a{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(6%,7%,0) scale(1.12)}}\n  @keyframes chatdog-nebula-b{0%{transform:translate3d(0,0,0) scale(1.04)}100%{transform:translate3d(-7%,5%,0) scale(.94)}}\n  @keyframes chatdog-nebula-c{0%{transform:translate3d(-3%,0,0) scale(1)}100%{transform:translate3d(5%,-5%,0) scale(1.08)}}\n  .scifi-orbital{position:absolute;left:50%;top:46%;border-radius:50%;border:1px solid rgba(129,140,248,.14);box-shadow:0 0 36px rgba(99,102,241,.08) inset;transform-origin:center}\n  .scifi-orbital--outer{width:min(82vw,840px);height:min(82vw,840px);margin-left:calc(min(82vw,840px)/-2);margin-top:calc(min(82vw,840px)/-2);border-top-color:rgba(56,189,248,.34);border-right-color:rgba(192,132,252,.24);animation:chatdog-orbit-spin 48s linear infinite}\n  .scifi-orbital--inner{width:min(54vw,540px);height:min(54vw,540px);margin-left:calc(min(54vw,540px)/-2);margin-top:calc(min(54vw,540px)/-2);border-style:dashed;border-color:rgba(168,85,247,.16);border-bottom-color:rgba(56,189,248,.32);animation:chatdog-orbit-spin 34s linear infinite reverse}\n  @keyframes chatdog-orbit-spin{from{transform:rotate(0deg) scaleY(.58)}to{transform:rotate(360deg) scaleY(.58)}}\n  .scifi-horizon-glow{position:absolute;left:-10%;right:-10%;bottom:-14%;height:38%;filter:blur(54px);opacity:.78}\n  .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(56,189,248,.30) 0%,rgba(45,212,191,.18) 42%,transparent 72%)}\n  .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(167,139,250,.34) 0%,rgba(124,58,237,.22) 44%,transparent 72%)}\n  .scifi-task-aurora{position:absolute;inset:-8% -6% auto -6%;height:58%;background:radial-gradient(ellipse at 26% 24%,rgba(139,92,246,.28) 0%,transparent 52%),radial-gradient(ellipse at 76% 26%,rgba(196,181,253,.20) 0%,transparent 50%),radial-gradient(ellipse at 50% 48%,rgba(168,85,247,.16) 0%,transparent 55%);filter:blur(56px);animation:chatdog-task-breathe 14s ease-in-out infinite alternate}\n  @keyframes chatdog-task-breathe{0%{opacity:.72;transform:scale(1)}100%{opacity:1;transform:scale(1.06)}}\n  .scifi-holo-grid{position:absolute;left:-32%;right:-32%;bottom:-14%;height:60%;transform-origin:50% 100%;transform:perspective(560px) rotateX(68deg);background-image:linear-gradient(to right,rgba(167,139,250,.22) 1px,transparent 1px),linear-gradient(to bottom,rgba(139,92,246,.26) 1px,transparent 1px);background-size:60px 60px;mask-image:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.58) 52%,transparent 94%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,.92) 0%,rgba(0,0,0,.58) 52%,transparent 94%);animation:chatdog-grid-scroll 5.8s linear infinite;opacity:.82}\n  @keyframes chatdog-grid-scroll{from{background-position:0 0}to{background-position:0 60px}}\n  .scifi-scan-beam{position:absolute;left:0;right:0;top:-12%;height:140px;background:linear-gradient(to bottom,transparent 0%,rgba(167,139,250,.05) 55%,rgba(196,181,253,.18) 97%,rgba(253,230,138,.36) 100%);opacity:.42;animation:chatdog-scan-beam 9s cubic-bezier(.4,0,.2,1) infinite}\n  @keyframes chatdog-scan-beam{0%{transform:translateY(-15vh);opacity:0}12%{opacity:.55}82%{opacity:.45}100%{transform:translateY(112vh);opacity:0}}\n  .scifi-hud-brackets{position:absolute;inset:14px;pointer-events:none;opacity:.46}\n  .scifi-hud-brackets i{position:absolute;width:22px;height:22px;border-color:rgba(196,181,253,.46);border-style:solid;border-width:0}\n  .scifi-hud-brackets i:nth-child(1){top:0;left:0;border-top-width:1.5px;border-left-width:1.5px;border-top-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(2){top:0;right:0;border-top-width:1.5px;border-right-width:1.5px;border-top-right-radius:4px}\n  .scifi-hud-brackets i:nth-child(3){bottom:0;left:0;border-bottom-width:1.5px;border-left-width:1.5px;border-bottom-left-radius:4px}\n  .scifi-hud-brackets i:nth-child(4){bottom:0;right:0;border-bottom-width:1.5px;border-right-width:1.5px;border-bottom-right-radius:4px}\n  .scifi-transition-sweep{position:absolute;inset:0;opacity:0;pointer-events:none;background:linear-gradient(112deg,transparent 28%,rgba(56,189,248,.16) 45%,rgba(94,234,212,.18) 51%,rgba(129,140,248,.14) 57%,transparent 74%);transform:translateX(-110%)}\n  .account-workspace[data-mode=\"task\"] .scifi-transition-sweep{background:linear-gradient(112deg,transparent 28%,rgba(167,139,250,.18) 45%,rgba(221,214,254,.16) 51%,rgba(253,230,138,.12) 57%,transparent 74%)}\n  .scifi-transition-sweep.is-sweeping{animation:chatdog-phase-sweep .82s cubic-bezier(.22,1,.36,1) forwards}\n  @keyframes chatdog-phase-sweep{0%{opacity:0;transform:translateX(-105%)}24%{opacity:1}100%{opacity:0;transform:translateX(105%)}}\n  .scifi-readability-vignette{position:absolute;inset:0;background:radial-gradient(ellipse 62% 58% at 50% 44%,rgba(4,10,24,.30) 0%,rgba(4,10,24,.10) 58%,transparent 100%),linear-gradient(to top,rgba(4,10,24,.48) 0%,transparent 18%)}\n  .account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 62% 58% at 50% 44%,rgba(14,7,32,.30) 0%,rgba(14,7,32,.10) 58%,transparent 100%),linear-gradient(to top,rgba(10,5,24,.50) 0%,transparent 18%)}\n  .account-home p{color:#b6c0d4;text-shadow:0 1px 10px rgba(0,0,0,.65)}\n  .account-composer-meta,.account-workspace-note{color:#9aa6be;text-shadow:0 1px 8px rgba(0,0,0,.8)}\n  .account-composer-shell{background:rgba(7,14,28,.92);border-color:rgba(125,211,252,.22);box-shadow:0 18px 46px rgba(0,0,0,.55),0 0 28px rgba(56,189,248,.10),inset 0 1px 0 rgba(224,242,254,.08)}\n  .account-composer-shell:focus-within{border-color:rgba(125,211,252,.48);box-shadow:0 20px 50px rgba(0,0,0,.62),0 0 34px rgba(56,189,248,.20),inset 0 1px 0 rgba(224,242,254,.14)}\n  .account-composer{background:rgba(11,20,38,.92);border-color:rgba(186,230,253,.11)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(16,8,34,.90);border-color:rgba(196,181,253,.30);box-shadow:0 18px 46px rgba(4,2,14,.56),0 0 30px rgba(139,92,246,.16),inset 0 1px 0 rgba(237,233,254,.12)}\n  .account-workspace[data-mode=\"task\"] .account-composer-shell:focus-within{border-color:rgba(216,180,254,.54);box-shadow:0 20px 50px rgba(4,2,14,.64),0 0 36px rgba(167,139,250,.24),inset 0 1px 0 rgba(245,243,255,.16)}\n  .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(22,12,44,.92);border-color:rgba(196,181,253,.16)}\n  .account-workspace[data-mode=\"task\"] .account-composer-bottom .account-send{background:#6d28d9;color:#faf5ff;box-shadow:0 4px 16px rgba(109,40,217,.36)}\n  .account-workspace[data-mode=\"task\"] .account-composer-bottom .account-send:hover:not(:disabled){background:#7c3aed}\n  .account-workspace[data-mode=\"task\"] .account-composer-bottom .account-send.is-ready{background:linear-gradient(135deg,#8b5cf6,#6d28d9);color:#fff;box-shadow:0 4px 18px rgba(139,92,246,.48)}\n  .account-user-message{background:rgba(18,32,60,.93);border-color:rgba(125,211,252,.30);color:#f0f9ff;box-shadow:0 8px 24px rgba(0,0,0,.32),inset 0 1px 0 rgba(224,242,254,.08)}\n  .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(42,22,74,.93);border-color:rgba(196,181,253,.34);color:#f5f3ff}\n  .account-assistant-message{padding:13px 16px;border-radius:18px;background:rgba(7,14,28,.90);border:1px solid rgba(148,163,184,.18);color:#eef2f8;box-shadow:0 12px 32px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.06);text-shadow:none}\n  .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(14,8,30,.91);border-color:rgba(167,139,250,.24);color:#f3effe}\n  .account-home-mode{letter-spacing:.14em;padding-inline-start:.14em;text-shadow:0 0 18px rgba(125,211,252,.42)}\n  .account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:0 0 18px rgba(196,181,253,.50)}\n  .account-home-avatar{box-shadow:0 0 0 1px rgba(125,211,252,.38),0 0 34px rgba(56,189,248,.26)}\n  .account-workspace[data-mode=\"task\"] .account-home-avatar{box-shadow:0 0 0 1px rgba(196,181,253,.46),0 0 36px rgba(139,92,246,.32)}\n  .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{position:relative;overflow:hidden;cursor:default;pointer-events:none;opacity:1!important;padding:0 11px 0 7px;background:rgba(167,139,250,.15);border:1px solid rgba(196,181,253,.38);color:#f5f3ff;box-shadow:0 0 16px rgba(167,139,250,.18)}\n  .account-effort-trigger.is-lock-sheen{animation:chatdog-lock-pulse .85s cubic-bezier(.16,1,.3,1)}\n  .account-effort-trigger.is-lock-sheen::after{content:\"\";position:absolute;inset:0;background:linear-gradient(110deg,transparent 20%,rgba(237,233,254,.58) 48%,rgba(253,230,138,.44) 56%,transparent 80%);transform:translateX(-120%);animation:chatdog-lock-sheen .72s cubic-bezier(.22,1,.36,1) .14s forwards}\n  @keyframes chatdog-lock-pulse{0%{box-shadow:0 0 0 0 rgba(167,139,250,.68),0 0 28px rgba(253,230,138,.42)}45%{box-shadow:0 0 0 7px rgba(167,139,250,0),0 0 22px rgba(196,181,253,.34)}100%{box-shadow:0 0 16px rgba(167,139,250,.18)}}\n  @keyframes chatdog-lock-sheen{0%{transform:translateX(-120%)}100%{transform:translateX(140%)}}\n  /* Dual-Mode Cinematic Entry HUD & Stage Materialization */\n  .scifi-mode-hud{position:absolute;top:60px;left:50%;z-index:6;transform:translateX(-50%);display:grid;grid-template-columns:8px minmax(0,1fr) 8px;align-items:center;column-gap:12px;padding:7px 16px;border-radius:14px;overflow:hidden;isolation:isolate;-webkit-mask-image:-webkit-radial-gradient(white,black);pointer-events:none;opacity:0;visibility:hidden;max-width:calc(100% - 32px)}\n  @media(max-width:720px){.scifi-mode-hud{top:56px;padding:6px 12px;column-gap:10px}}\n  .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(26,12,50,.88),rgba(40,18,72,.84));border:1px solid rgba(196,181,253,.48);box-shadow:0 12px 38px rgba(8,3,22,.60),0 0 34px rgba(167,139,250,.26),inset 0 1px 0 rgba(245,243,255,.32)}\n  .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(10,18,44,.86),rgba(16,28,60,.82));border:1px solid rgba(125,211,252,.42);box-shadow:0 12px 38px rgba(2,8,22,.56),0 0 34px rgba(99,102,241,.22),inset 0 1px 0 rgba(224,242,254,.30)}\n  .scifi-mode-hud.is-playing{visibility:visible;animation:chatdog-aaa-hud 1.14s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-aaa-hud{0%{opacity:0;transform:translateX(-50%) translateY(-10px) scale(.94)}16%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}76%{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}100%{opacity:0;transform:translateX(-50%) translateY(-6px) scale(1.02)}}\n  .scifi-hud-bracket{width:8px;align-self:stretch;min-height:32px;margin-block:1px;border-style:solid;border-width:0;opacity:.92}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#c4b5fd;filter:drop-shadow(0 0 7px rgba(167,139,250,.78))}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#93c5fd;filter:drop-shadow(0 0 7px rgba(129,140,248,.72))}\n  .scifi-hud-bracket--l{border-top-width:1.75px;border-left-width:1.75px;border-bottom-width:1.75px;border-radius:5px 0 0 5px}\n  .scifi-hud-bracket--r{border-top-width:1.75px;border-right-width:1.75px;border-bottom-width:1.75px;border-radius:0 5px 5px 0}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--l{animation:chatdog-bracket-l .50s cubic-bezier(.16,1,.3,1) forwards}\n  .scifi-mode-hud.is-playing .scifi-hud-bracket--r{animation:chatdog-bracket-r .50s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-bracket-l{0%{transform:translateX(-14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  @keyframes chatdog-bracket-r{0%{transform:translateX(14px);opacity:0}100%{transform:translateX(0);opacity:1}}\n  .scifi-hud-core{display:grid;justify-items:stretch;gap:3px;text-align:center;min-width:0}\n  .scifi-hud-kicker{font:700 9.5px/1.1 var(--mono);letter-spacing:.22em;text-indent:.22em;text-transform:uppercase;opacity:.88;white-space:nowrap}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#ddd6fe}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#a5b4fc}\n  .scifi-hud-title{font:700 12.5px/1.25 var(--sans);letter-spacing:.12em;text-indent:.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#faf5ff;text-shadow:0 0 14px rgba(196,181,253,.62)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#f0f9ff;text-shadow:0 0 14px rgba(125,211,252,.52)}\n  .scifi-mode-hud.is-playing .scifi-hud-title{animation:chatdog-hud-track .48s cubic-bezier(.16,1,.3,1) forwards}\n  @keyframes chatdog-hud-track{0%{opacity:.35;transform:scale(.96)}100%{opacity:1;transform:scale(1)}}\n  .scifi-hud-bar{width:100%;height:2px;margin-top:2px;border-radius:999px;background:rgba(224,242,254,.14);overflow:hidden}\n  .scifi-hud-bar i{display:block;height:100%;width:100%;transform-origin:center center;transform:scaleX(0)}\n  .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bar i{background:linear-gradient(90deg,#a78bfa,#e9d5ff,#fde68a)}\n  .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bar i{background:linear-gradient(90deg,#818cf8,#38bdf8,#5eead4)}\n  .scifi-mode-hud.is-playing .scifi-hud-bar i{animation:chatdog-hud-charge .66s cubic-bezier(.22,1,.36,1) .04s forwards}\n  @keyframes chatdog-hud-charge{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}\n  .account-main.is-entering-task .account-home,.account-main.is-entering-task .account-thread{animation:chatdog-stage-in-task .56s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-chat .account-home,.account-main.is-entering-chat .account-thread{animation:chatdog-stage-in-chat .52s cubic-bezier(.16,1,.3,1)}\n  .account-main.is-entering-task .account-composer-shell,.account-main.is-entering-chat .account-composer-shell{animation:chatdog-composer-snap .50s cubic-bezier(.16,1,.3,1)}\n  @keyframes chatdog-stage-in-task{0%{opacity:.28;transform:scale(.975) translateY(10px);filter:brightness(1.18)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-stage-in-chat{0%{opacity:.32;transform:scale(1.02) translateY(-8px);filter:brightness(1.14)}100%{opacity:1;transform:scale(1) translateY(0);filter:brightness(1)}}\n  @keyframes chatdog-composer-snap{0%{transform:translateY(6px) scale(.988)}100%{transform:translateY(0) scale(1)}}\n  .account-effort-trigger.is-locked .account-chevron-icon,.account-workspace[data-mode=\"task\"] .account-effort-trigger .account-chevron-icon{display:none}\n  .account-workspace[data-mode=\"task\"] #account-effort-bar{display:none!important}\n  @media(prefers-color-scheme:light){\n    .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important}\n    .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#e5dcfa 0%,#f2ecfd 46%,#f9f6ff 100%)!important}\n    .scifi-nebula{mix-blend-mode:multiply;opacity:.34;filter:blur(68px)}\n    .scifi-nebula--a{background:radial-gradient(circle at 42% 45%,rgba(99,102,241,.42) 0%,rgba(56,189,248,.24) 45%,transparent 72%)}\n    .scifi-nebula--b{background:radial-gradient(circle at 55% 48%,rgba(168,85,247,.34) 0%,rgba(236,72,153,.14) 46%,transparent 72%)}\n    .scifi-nebula--c{background:radial-gradient(circle at 50% 55%,rgba(14,165,233,.28) 0%,rgba(99,102,241,.16) 48%,transparent 76%)}\n    .scifi-orbital{border-color:rgba(79,70,229,.16);box-shadow:none}\n    .scifi-orbital--outer{border-top-color:rgba(14,165,233,.38);border-right-color:rgba(147,51,234,.28)}\n    .scifi-orbital--inner{border-color:rgba(124,58,237,.16);border-bottom-color:rgba(14,165,233,.32)}\n    .scifi-horizon-glow--chat{background:radial-gradient(ellipse at 50% 85%,rgba(99,102,241,.22) 0%,rgba(56,189,248,.14) 40%,transparent 72%)}\n    .scifi-horizon-glow--task{background:radial-gradient(ellipse at 50% 85%,rgba(124,58,237,.22) 0%,rgba(167,139,250,.14) 42%,transparent 72%)}\n    .scifi-task-aurora{background:radial-gradient(ellipse at 24% 18%,rgba(124,58,237,.18) 0%,transparent 52%),radial-gradient(ellipse at 78% 24%,rgba(168,85,247,.16) 0%,transparent 50%)}\n    .scifi-holo-grid{background-image:linear-gradient(to right,rgba(124,58,237,.20) 1px,transparent 1px),linear-gradient(to bottom,rgba(109,40,217,.22) 1px,transparent 1px);opacity:.56}\n    .scifi-scan-beam{background:linear-gradient(to bottom,transparent 0%,rgba(124,58,237,.05) 55%,rgba(139,92,246,.16) 97%,rgba(167,139,250,.32) 100%)}\n    .scifi-hud-brackets i{border-color:rgba(124,58,237,.38)}\n    .scifi-readability-vignette,.account-workspace[data-mode=\"task\"] .scifi-readability-vignette{background:radial-gradient(ellipse 64% 68% at 50% 48%,rgba(248,250,253,.46) 0%,rgba(248,250,253,.12) 62%,transparent 100%)}\n    .account-home p{color:#4b5870;text-shadow:none}\n    .account-composer-meta,.account-workspace-note{color:#566378;text-shadow:none}\n    .account-composer-shell{background:rgba(244,247,253,.82);border-color:rgba(99,102,241,.22);box-shadow:0 12px 32px rgba(30,41,82,.1)}\n    .account-composer{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.18)}\n    .account-workspace[data-mode=\"task\"] .account-composer-shell{background:rgba(245,240,255,.86);border-color:rgba(124,58,237,.24);box-shadow:0 12px 32px rgba(76,29,149,.10)}\n    .account-workspace[data-mode=\"task\"] .account-composer{background:rgba(255,255,255,.92);border-color:rgba(124,58,237,.18)}\n    .account-user-message{background:rgba(234,240,252,.92);border-color:rgba(99,102,241,.24);color:#182036;box-shadow:0 6px 18px rgba(30,41,82,.06)}\n    .account-workspace[data-mode=\"task\"] .account-user-message{background:rgba(237,233,254,.92);border-color:rgba(124,58,237,.26);color:#2e1065}\n    .account-assistant-message{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.16);color:#182032;box-shadow:0 8px 24px rgba(15,23,42,.06);text-shadow:none}\n    .account-workspace[data-mode=\"task\"] .account-assistant-message{background:rgba(252,250,255,.92);border-color:rgba(124,58,237,.18);color:#23144a}\n    .account-home-mode,.account-workspace[data-mode=\"task\"] .account-home-mode{text-shadow:none}\n    .account-effort-trigger.is-locked,.account-workspace[data-mode=\"task\"] .account-effort-trigger{background:rgba(124,58,237,.10);border-color:rgba(124,58,237,.30);color:#5b21b6;box-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"]{background:linear-gradient(135deg,rgba(245,243,255,.94),rgba(237,233,254,.92));border-color:rgba(124,58,237,.40);box-shadow:0 12px 30px rgba(76,29,149,.14)}\n    .scifi-mode-hud[data-dir=\"chat\"]{background:linear-gradient(135deg,rgba(240,246,255,.94),rgba(238,242,255,.92));border-color:rgba(99,102,241,.36);box-shadow:0 12px 30px rgba(49,46,129,.12)}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-kicker{color:#6d28d9}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-kicker{color:#4338ca}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-title{color:#2e1065;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-title{color:#1e293b;text-shadow:none}\n    .scifi-mode-hud[data-dir=\"task\"] .scifi-hud-bracket{border-color:#7c3aed;filter:none}\n    .scifi-mode-hud[data-dir=\"chat\"] .scifi-hud-bracket{border-color:#6366f1;filter:none}\n    .scifi-hud-bar{background:rgba(0,0,0,.08)}\n  }\n\n  /* =========================================================================\n     ChatDOG v2.1.0 — Tier 1/2/3 Workspace UX, Syntax/Math/Tables, Task Board,\n     Grounding Citations, Quick Settings, Manual Theme & Battery-Saver Modes\n     ========================================================================= */\n  .account-top-action{width:34px;height:34px;border-radius:10px;border:1px solid rgba(148,163,184,.22);background:rgba(13,19,35,.82);color:#cbd5e1;display:grid;place-items:center;cursor:pointer;transition:background .16s ease,border-color .16s ease,color .16s ease,transform .12s ease}\n  .account-top-action:hover{background:rgba(99,102,241,.22);border-color:rgba(129,140,248,.48);color:#f8fafc}\n  .account-top-action:active{transform:scale(.94)}\n  .account-top-action[hidden]{display:none}\n\n  .account-websearch-btn,.account-imggen-btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;border-radius:999px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);color:#9ca3af;font:500 12.5px/1 var(--sans);cursor:pointer;flex:none;transition:background .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease}\n  .account-websearch-btn:hover:not(:disabled),.account-imggen-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:#e5e7eb}\n  .account-websearch-btn:disabled,.account-imggen-btn:disabled{opacity:.45;cursor:not-allowed}\n  .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.18);border-color:rgba(56,189,248,.58);color:#bae6fd;box-shadow:0 0 16px rgba(56,189,248,.22)}\n  .account-imggen-btn[aria-pressed=\"true\"]{background:linear-gradient(135deg,rgba(56,189,248,.22),rgba(192,132,252,.22));border-color:rgba(167,139,250,.68);color:#f3e8ff;box-shadow:0 0 18px rgba(167,139,250,.28)}\n  @media(max-width:560px){.account-websearch-btn span,.account-imggen-btn span{display:none}.account-websearch-btn,.account-imggen-btn{padding:0 9px}}\n\n  .account-assistant-body{min-width:0;flex:1;display:grid;gap:10px}\n  .account-msg-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:6px;padding-top:6px}\n  .account-msg-act-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.03);color:#a1a1aa;font:500 12.5px/1 var(--sans);cursor:pointer;transition:background-color .18s ease,border-color .18s ease,color .18s ease,transform .18s ease}\n  .account-msg-act-btn:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16);color:#f4f4f5;transform:translateY(-1px)}\n  .account-msg-act-btn:active{transform:translateY(0)}\n  .account-msg-act-btn.is-active{background:rgba(16,185,129,.15);border-color:rgba(16,185,129,.4);color:#6ee7b7}\n  .account-msg-act-btn svg{flex-shrink:0;opacity:.85}\n\n  .account-user-message{position:relative}\n  .account-user-edit-btn{align-self:flex-end;width:fit-content;max-width:max-content;flex:none;display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:3px 10px;border-radius:999px;border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#cbd5e1;font:500 11.5px/1.25 var(--sans);cursor:pointer;opacity:.82;transition:opacity .15s ease,background .15s ease,border-color .15s ease,color .15s ease}\n  .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{opacity:1;background:rgba(129,140,248,.22);border-color:rgba(129,140,248,.46);color:#eef2ff}\n  .account-truncated-banner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:9px 12px;border-radius:12px;background:rgba(245,158,11,.12);border:1px solid rgba(251,191,36,.36);color:#fde68a;font:500 12.5px/1.4 var(--sans)}\n  .account-continue-btn{flex:none;display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border-radius:999px;border:1px solid rgba(251,191,36,.56);background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));color:#fef3c7;font:600 12px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,transform .12s ease,box-shadow .15s ease}\n  .account-continue-btn:hover{background:linear-gradient(135deg,rgba(245,158,11,.46),rgba(234,88,12,.42));transform:translateY(-1px);box-shadow:0 4px 12px rgba(245,158,11,.24)}\n  .account-user-message.is-editing{max-width:100%;width:min(560px,100%)}\n  .account-user-edit-box{display:grid;gap:8px;width:100%}\n  .account-user-edit-input{width:100%;min-height:66px;padding:9px 11px;border-radius:10px;border:1px solid rgba(129,140,248,.45);background:rgba(8,12,24,.78);color:#f8fafc;font:400 14.5px/1.5 var(--sans);resize:vertical}\n  .account-user-edit-actions{display:flex;justify-content:flex-end;gap:8px}\n  .account-user-edit-cancel,.account-user-edit-save{padding:6px 12px;border-radius:8px;font:600 12px/1 var(--sans);cursor:pointer;border:1px solid transparent}\n  .account-user-edit-cancel{background:rgba(255,255,255,.08);color:#cbd5e1;border-color:rgba(148,163,184,.22)}\n  .account-user-edit-save{background:linear-gradient(135deg,#6366f1,#38bdf8);color:#ffffff}\n\n  /* Upgraded Code Blocks with Language Header + Syntax Highlighting */\n  .account-code-block{margin:10px 0;border-radius:13px;overflow:hidden;border:1px solid rgba(148,163,184,.2);background:rgba(7,10,20,.92);box-shadow:0 8px 22px rgba(0,0,0,.32)}\n  .account-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;background:rgba(255,255,255,.04);border-bottom:1px solid rgba(148,163,184,.14)}\n  .account-code-lang{font:600 10.5px/1 var(--mono);letter-spacing:.09em;color:#94a3b8}\n  .account-code-copy{padding:4px 9px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:rgba(255,255,255,.05);color:#cbd5e1;font:500 11.5px/1 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease}\n  .account-code-copy:hover{background:rgba(129,140,248,.22);color:#ffffff}\n  .account-code-copy.is-copied{background:rgba(16,185,129,.22);border-color:rgba(52,211,153,.5);color:#a7f3d0}\n  .account-code-block pre{margin:0!important;padding:12px 14px!important;border:0!important;border-radius:0!important;background:transparent!important;overflow-x:auto;font:400 13px/1.6 var(--mono);color:#e2e8f0}\n  .tok-kw{color:#c084fc;font-weight:600}\n  .tok-str{color:#86efac}\n  .tok-com{color:#64748b;font-style:italic}\n  .tok-num{color:#fbbf24}\n  .tok-fn{color:#38bdf8}\n  .tok-lit{color:#fb7185}\n  .tok-tag{color:#7dd3fc}\n\n  /* Responsive Markdown Tables */\n  .account-md-table-wrap{margin:10px 0;overflow-x:auto;border-radius:12px;border:1px solid rgba(148,163,184,.2);background:rgba(8,12,24,.64)}\n  .account-md-table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.45}\n  .account-md-table th,.account-md-table td{padding:9px 12px;border-bottom:1px solid rgba(148,163,184,.14);text-align:left}\n  .account-md-table th{background:rgba(99,102,241,.14);color:#e0e7ff;font-weight:700;white-space:nowrap}\n  .account-md-table tr:last-child td{border-bottom:0}\n  .account-md-table tbody tr:hover{background:rgba(255,255,255,.03)}\n\n  /* Zero-Dependency Safe LaTeX Math Styling */\n  .account-math-block{margin:10px 0;padding:12px 16px;border-radius:12px;background:rgba(15,23,42,.56);border:1px solid rgba(129,140,248,.22);font:500 17px/1.55 Georgia,\"Times New Roman\",serif;text-align:center;overflow-x:auto;color:#f1f5f9}\n  .account-math-inline{font:500 1.03em/1.2 Georgia,\"Times New Roman\",serif;padding:0 2px;color:#e0e7ff}\n  .math-frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 4px;line-height:1.15;font-size:.88em}\n  .math-num{padding:0 4px 2px;border-bottom:1px solid currentColor}\n  .math-den{padding:2px 4px 0}\n  .math-sqrt{display:inline-flex;align-items:baseline;margin:0 2px}\n  .math-sqrt-sign{font-size:1.12em;margin-right:1px}\n  .math-rad{border-top:1px solid currentColor;padding:0 3px}\n  .math-bf{font-weight:700}\n  .math-rm{font-family:var(--sans);font-style:normal}\n\n  /* Grounding Source Citation Chips */\n  .account-sources-bar{display:grid;gap:6px;padding-top:8px;border-top:1px solid rgba(148,163,184,.12)}\n  .account-sources-label{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc}\n  .account-sources-list{display:flex;flex-wrap:wrap;gap:6px}\n  .account-source-chip{display:inline-flex;align-items:center;gap:6px;max-width:260px;padding:5px 10px;border-radius:999px;border:1px solid rgba(56,189,248,.26);background:rgba(14,165,233,.1);color:#e0f2fe;text-decoration:none;font:500 12px/1.2 var(--sans);transition:background .15s ease,border-color .15s ease,transform .12s ease}\n  .account-source-chip:hover{background:rgba(14,165,233,.22);border-color:rgba(56,189,248,.58);transform:translateY(-1px)}\n  .account-source-dot{width:6px;height:6px;border-radius:50%;background:#38bdf8;flex:none}\n  .account-source-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-source-host{color:#7dd3fc;font:400 10.5px var(--mono);flex:none}\n\n  /* Interactive Task Mode Checklist Board & Progress Bar */\n  .account-task-progress{margin:8px 0 10px;padding:10px 12px;border-radius:12px;background:rgba(16,185,129,.1);border:1px solid rgba(52,211,153,.28);display:grid;gap:7px}\n  .account-task-progress.is-complete{background:rgba(139,92,246,.20);border-color:rgba(196,181,253,.58)}\n  .account-task-progress-head{display:flex;align-items:center;justify-content:space-between;font:600 12px/1 var(--sans);color:#e9d5ff}\n  .account-task-progress-pct{font-family:var(--mono);color:#fde68a}\n  .account-task-progress-track{height:6px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}\n  .account-task-progress-fill{height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#8b5cf6,#c4b5fd,#fde68a);transition:width .28s cubic-bezier(.22,1,.36,1)}\n  .account-task-list{list-style:none!important;padding-left:0!important;display:grid;gap:7px;margin:6px 0}\n  .account-task-item{padding:9px 11px;border-radius:11px;border:1px solid rgba(167,139,250,.22);background:rgba(18,10,36,.58);transition:border-color .16s ease,background .16s ease,opacity .16s ease}\n  .account-task-item.is-done{background:rgba(139,92,246,.10);border-color:rgba(196,181,253,.36)}\n  .account-task-item.is-done .account-task-step-body{text-decoration:line-through;opacity:.62}\n  .account-task-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}\n  .account-task-check-label{display:flex;align-items:flex-start;gap:9px;flex:1;min-width:0;cursor:pointer}\n  .account-task-check{width:17px;height:17px;margin-top:2px;flex:none;accent-color:#a78bfa;cursor:pointer}\n  .account-task-step-body{min-width:0;flex:1}\n  .account-task-ask-btn{flex:none;padding:4px 9px;border-radius:8px;border:1px solid rgba(167,139,250,.32);background:rgba(139,92,246,.14);color:#e9d5ff;font:600 11px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,border-color .15s ease}\n  .account-task-ask-btn:hover{background:rgba(139,92,246,.28);border-color:rgba(216,180,254,.64);color:#faf5ff}\n\n  /* Sidebar Pin, Rename, Inline Input & Search Snippet */\n  .account-history-row.is-pinned .account-history-open{border-left:2px solid #facc15;padding-left:8px}\n  .account-history-copy{display:grid;gap:2px;min-width:0;flex:1;text-align:left}\n  .account-history-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-snippet{font:400 11px/1.25 var(--sans);font-style:normal;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n  .account-history-actions{display:flex;align-items:center;gap:1px;flex:none}\n  @media(hover:hover) and (pointer:fine){\n    .account-history-actions{position:absolute;right:4px;top:50%;transform:translateY(-50%);padding:2px 3px;border-radius:8px;background:rgba(20,22,28,.95);border:1px solid rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(8,9,12,.92);opacity:0;pointer-events:none;transition:opacity .14s ease}\n    .account-history-row:hover .account-history-actions,.account-history-row:focus-within .account-history-actions{opacity:1;pointer-events:auto}\n    .account-history-row:hover .account-history-open small,.account-history-row:focus-within .account-history-open small{opacity:0}\n  }\n  .account-history-pin,.account-history-rename{flex:0 0 24px;width:24px;height:26px;padding:0;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#78808b;font-size:13px;cursor:pointer;opacity:.65;transition:background .14s ease,color .14s ease,opacity .14s ease}\n  .account-history-pin.is-pinned{color:#facc15;opacity:1}\n  .account-history-row:hover .account-history-pin,.account-history-row:hover .account-history-rename{opacity:1}\n  .account-history-pin:hover,.account-history-rename:hover{background:#2a2d36;color:#e2e8f0}\n  .account-history-rename-form{display:flex;align-items:center;gap:4px;width:100%;padding:2px 0}\n  .account-history-rename-input{flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid rgba(129,140,248,.55);background:#121520;color:#f8fafc;font:500 13px/1.2 var(--sans)}\n  .account-history-act-btn{width:26px;height:26px;border-radius:7px;border:1px solid rgba(148,163,184,.22);background:#1f2433;color:#e2e8f0;cursor:pointer;display:grid;place-items:center;font-size:13px;flex:none}\n  .account-history-act-btn.is-save{background:#4f46e5;border-color:#6366f1;color:#fff}\n\n  /* In-Workspace Quick Settings Dialog */\n  .account-settings-dialog{padding:0;border:0;background:transparent;max-width:min(500px,calc(100vw - 24px));width:100%;color:#f1f5f9;overflow:visible}\n  .account-settings-dialog::backdrop{background:rgba(3,6,15,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}\n  .account-settings-card{display:grid;gap:16px;padding:22px;border-radius:20px;background:rgba(13,17,30,.96);border:1px solid rgba(129,140,248,.26);box-shadow:0 24px 64px rgba(0,0,0,.65)}\n  .account-settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}\n  .account-settings-head h2{margin:0;font:700 18px/1.25 var(--display);color:#f8fafc}\n  .account-settings-desc{margin:4px 0 0;font:400 12.5px/1.45 var(--sans);color:#94a3b8}\n  .account-settings-group{display:grid;gap:7px}\n  .account-settings-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px}\n  .account-settings-label{font:600 12.5px/1.2 var(--sans);color:#cbd5e1}\n  .account-settings-count{font:500 11px/1 var(--mono);color:#94a3b8}\n  .account-seg-row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(148,163,184,.16)}\n  .account-seg-btn{padding:8px 8px;border:0;border-radius:9px;background:transparent;color:#94a3b8;font:600 12.5px/1.2 var(--sans);cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}\n  .account-seg-btn:hover{color:#e2e8f0;background:rgba(255,255,255,.05)}\n  .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,rgba(99,102,241,.4),rgba(14,165,233,.34));color:#ffffff;box-shadow:0 2px 10px rgba(79,70,229,.28)}\n  .account-settings-textarea{width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(148,163,184,.24);background:rgba(7,10,20,.82);color:#f1f5f9;font:400 13.5px/1.5 var(--sans);resize:vertical;min-height:76px}\n  .account-settings-textarea:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.22)}\n  .account-settings-hint{margin:0;font:400 11.5px/1.4 var(--sans);color:#94a3b8}\n  .account-settings-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px}\n  .account-settings-status{font:500 12px/1 var(--sans);color:#6ee7b7}\n  .account-settings-done{padding:9px 18px;border:0;border-radius:10px;background:linear-gradient(135deg,#6366f1,#0ea5e9);color:#ffffff;font:700 13px/1 var(--sans);cursor:pointer}\n  .account-settings-done:hover{filter:brightness(1.08)}\n\n  /* Floating Undo / Status Toast */\n  .account-toast{position:fixed;left:50%;bottom:26px;z-index:160;transform:translate(-50%,14px);opacity:0;display:inline-flex;align-items:center;gap:10px;max-width:min(460px,calc(100vw - 24px));padding:10px 14px;border-radius:14px;background:rgba(15,23,42,.95);border:1px solid rgba(129,140,248,.38);box-shadow:0 16px 40px rgba(0,0,0,.55);color:#f1f5f9;font:500 13px/1.35 var(--sans);transition:opacity .18s ease,transform .2s cubic-bezier(.22,1,.36,1)}\n  .account-toast.is-visible{opacity:1;transform:translate(-50%,0)}\n  .account-toast[hidden]{display:none}\n  .account-toast-action{padding:5px 11px;border-radius:8px;border:0;background:linear-gradient(135deg,#6366f1,#38bdf8);color:#fff;font:700 12px/1 var(--sans);cursor:pointer;flex:none}\n  .account-toast-close{border:0;background:transparent;color:#94a3b8;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px}\n\n  /* Static Battery-Saver Background Mode */\n  html[data-bg-quality=\"minimal\"] .scifi-gl-canvas,html[data-bg-quality=\"minimal\"] .scifi-canvas,html[data-bg-quality=\"minimal\"] .scifi-layer{display:none!important}\n  html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#0f1526 0%,#070911 58%,#04060c 100%)!important}\n  html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#241142 0%,#120826 58%,#070411 100%)!important}\n\n  /* Light Mode styling for v2.1 components (System Light OR Manual Light override) */\n  @media(prefers-color-scheme:light){\n    .account-top-action{background:rgba(255,255,255,.82);border-color:rgba(99,102,241,.2);color:#334155}\n    .account-top-action:hover{background:#e0e7ff;color:#1e1b4b}\n    .account-websearch-btn,.account-imggen-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.14);color:#475569}\n    .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1;box-shadow:none}\n    .account-imggen-btn[aria-pressed=\"true\"]{background:rgba(124,58,237,.12);border-color:rgba(124,58,237,.45);color:#6d28d9;box-shadow:none}\n    .account-msg-actions{border-top-color:rgba(15,23,42,.09)}\n    .account-msg-act-btn{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.1);color:#64748b}\n    .account-msg-act-btn:hover{background:rgba(99,102,241,.1);border-color:rgba(99,102,241,.3);color:#1e1b4b}\n    .account-msg-act-btn.is-active{background:rgba(16,185,129,.12);border-color:rgba(5,150,105,.35);color:#047857}\n    .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n    .account-user-message:hover .account-user-edit-btn,.account-user-edit-btn:focus-visible{background:rgba(99,102,241,.14);border-color:rgba(99,102,241,.36);color:#1e1b4b}\n    .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n    .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n    .account-continue-btn:hover{background:linear-gradient(135deg,#d97706,#b45309);box-shadow:0 4px 12px rgba(217,119,6,.28)}\n    .account-user-edit-input{background:#ffffff;color:#0f172a;border-color:#6366f1}\n    .account-code-block{background:#0f172a;border-color:#cbd5e1;box-shadow:0 6px 18px rgba(15,23,42,.08)}\n    .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n    .account-md-table th{background:#eef2ff;color:#1e1b4b}\n    .account-md-table td{color:#1e293b;border-bottom-color:#e2e8f0}\n    .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-math-inline{color:#1e1b4b}\n    .account-sources-label{color:#0369a1}\n    .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n    .account-source-host{color:#0284c7}\n    .account-task-progress{background:rgba(139,92,246,.08);border-color:rgba(124,58,237,.26)}\n    .account-task-progress-head{color:#5b21b6}\n    .account-task-progress-pct{color:#6d28d9}\n    .account-task-progress-track{background:rgba(15,23,42,.09)}\n    .account-task-item{background:rgba(255,255,255,.88);border-color:rgba(124,58,237,.22)}\n    .account-task-ask-btn{background:rgba(124,58,237,.10);border-color:rgba(124,58,237,.28);color:#5b21b6}\n    .account-history-pin:hover,.account-history-rename:hover{background:#dce3d8;color:#1e293b}\n    .account-history-rename-input{background:#ffffff;color:#0f172a}\n    .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a;box-shadow:0 24px 60px rgba(15,23,42,.18)}\n    .account-settings-head h2,.account-settings-label{color:#0f172a}\n    .account-settings-desc,.account-settings-hint,.account-settings-count{color:#64748b}\n    .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n    .account-seg-btn{color:#475569}\n    .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n    .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n    .account-settings-status{color:#059669}\n    html[data-bg-quality=\"minimal\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#e8eefb 0%,#f4f7fc 60%,#f8fafd 100%)!important}\n    html[data-bg-quality=\"minimal\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 0%,#ebe3fc 0%,#f5f0ff 60%,#faf8ff 100%)!important}\n  }\n  @media(prefers-color-scheme:light) and (hover:hover) and (pointer:fine){\n    .account-history-actions{background:rgba(232,237,229,.96);border-color:#cfd8cc;box-shadow:-12px 0 14px rgba(238,241,233,.94)}\n  }\n\n  /* Explicit Manual Light Override (works even when OS is in Dark mode) */\n  html[data-theme=\"light\"]{color-scheme:light}\n  html[data-theme=\"light\"] .account-workspace{background:#f7f8f3!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-sidebar{background:#eef2f7!important;border-right-color:#dbe3ee!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#dde7fb 0%,#eef3fb 46%,#f7f9fd 100%)!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#e5dcfa 0%,#f2ecfd 46%,#f9f6ff 100%)!important}\n  html[data-theme=\"light\"] .account-topbar,html[data-theme=\"light\"] .account-home-title,html[data-theme=\"light\"] .account-app-name{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-home p,html[data-theme=\"light\"] .account-composer-meta,html[data-theme=\"light\"] .account-workspace-note{color:#475569!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-new-chat,html[data-theme=\"light\"] .account-search,html[data-theme=\"light\"] .account-mode-item{background:#ffffff!important;border-color:#d8e1ec!important;color:#1e293b!important}\n  html[data-theme=\"light\"] .account-mode-item.active{background:#e0e7ff!important;border-color:#818cf8!important;color:#1e1b4b!important}\n  html[data-theme=\"light\"] .account-search input{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-history-open{color:#1e293b!important}\n  html[data-theme=\"light\"] .account-history-open[aria-current=\"true\"]{background:#dfe8f6!important;color:#0f172a!important}\n  html[data-theme=\"light\"] .account-composer-shell{background:rgba(244,247,253,.88)!important;border-color:rgba(99,102,241,.24)!important;box-shadow:0 12px 32px rgba(30,41,82,.1)!important}\n  html[data-theme=\"light\"] .account-composer{background:#ffffff!important;border-color:rgba(99,102,241,.2)!important}\n  html[data-theme=\"light\"] .account-composer textarea{color:#0f172a!important}\n  html[data-theme=\"light\"] .account-effort-trigger{color:#334155!important}\n  html[data-theme=\"light\"] .account-user-message{background:rgba(234,240,252,.94)!important;border-color:rgba(99,102,241,.26)!important;color:#182036!important}\n  html[data-theme=\"light\"] .account-assistant-message{background:rgba(255,255,255,.92)!important;border-color:rgba(99,102,241,.18)!important;color:#182032!important;text-shadow:none!important}\n  html[data-theme=\"light\"] .account-top-action{background:rgba(255,255,255,.88);border-color:rgba(99,102,241,.22);color:#334155}\n  html[data-theme=\"light\"] .account-websearch-btn,html[data-theme=\"light\"] .account-imggen-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.15);color:#475569}\n  html[data-theme=\"light\"] .account-websearch-btn[aria-pressed=\"true\"]{background:rgba(14,165,233,.14);border-color:rgba(2,132,199,.45);color:#0369a1}\n  html[data-theme=\"light\"] .account-imggen-btn[aria-pressed=\"true\"]{background:rgba(124,58,237,.12);border-color:rgba(124,58,237,.45);color:#6d28d9}\n  html[data-theme=\"light\"] .account-msg-act-btn{background:rgba(15,23,42,.04);border-color:rgba(15,23,42,.12);color:#475569}\n  html[data-theme=\"light\"] .account-settings-card{background:#ffffff;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-settings-head h2,html[data-theme=\"light\"] .account-settings-label{color:#0f172a}\n  html[data-theme=\"light\"] .account-seg-row{background:#f1f5f9;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-seg-btn{color:#475569}\n  html[data-theme=\"light\"] .account-seg-btn[aria-checked=\"true\"]{background:linear-gradient(135deg,#4f46e5,#0284c7);color:#ffffff}\n  html[data-theme=\"light\"] .account-settings-textarea{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-md-table-wrap{background:#ffffff;border-color:#cbd5e1}\n  html[data-theme=\"light\"] .account-md-table th{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-md-table td{color:#1e293b}\n  html[data-theme=\"light\"] .account-math-block{background:#f8fafc;border-color:#cbd5e1;color:#0f172a}\n  html[data-theme=\"light\"] .account-math-inline{color:#1e1b4b}\n  html[data-theme=\"light\"] .account-task-item{background:rgba(255,255,255,.90);border-color:rgba(124,58,237,.24)}\n  html[data-theme=\"light\"] .account-task-progress-head{color:#5b21b6}\n  html[data-theme=\"light\"] .account-source-chip{background:#f0f9ff;border-color:#bae6fd;color:#0c4a6e}\n  html[data-theme=\"light\"] .account-user-edit-btn{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#475569}\n  html[data-theme=\"light\"] .account-truncated-banner{background:#fffbeb;border-color:#fcd34d;color:#92400e}\n  html[data-theme=\"light\"] .account-continue-btn{background:linear-gradient(135deg,#f59e0b,#d97706);border-color:#d97706;color:#ffffff}\n  html[data-theme=\"light\"] .account-popover{background:#ffffff;border-color:#cbd5e1;box-shadow:0 16px 40px rgba(15,23,42,.16)}\n  html[data-theme=\"light\"] .account-pop-head,html[data-theme=\"light\"] .account-pop-foot{color:#475569;border-color:#e2e8f0}\n  html[data-theme=\"light\"] .account-pop-item,html[data-theme=\"light\"] .account-effort-btn{color:#1e293b}\n  html[data-theme=\"light\"] .account-pop-copy b,html[data-theme=\"light\"] .account-effort-name{color:#0f172a}\n  html[data-theme=\"light\"] .account-pop-copy small,html[data-theme=\"light\"] .account-effort-sub{color:#475569}\n  html[data-theme=\"light\"] .account-pop-item:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn:hover:not(:disabled),html[data-theme=\"light\"] .account-effort-btn[aria-checked=\"true\"]{background:#eef2ff;color:#1e1b4b}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout{background:#ffffff;border-color:#cbd5e1;color:#334155}\n  html[data-theme=\"light\"] .account-profile-actions .account-signout:hover{background:#e0e7ff;border-color:#818cf8;color:#1e1b4b}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"light\"] .account-history-actions{background:rgba(238,242,247,.96);border-color:#cbd5e1;box-shadow:-12px 0 14px rgba(238,242,247,.95)}}\n\n  /* Explicit Manual Dark Override (works even when OS is in Light mode) */\n  html[data-theme=\"dark\"]{color-scheme:dark}\n  html[data-theme=\"dark\"] .account-workspace{background:#050609!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-sidebar{background:#0e1017!important;border-right-color:#202534!important;color:#e2e8f0!important}\n  html[data-theme=\"dark\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#0d2544 0%,#071228 46%,#030816 100%)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-workspace[data-mode=\"task\"] .account-main{background:radial-gradient(ellipse at 50% 108%,#1b153c 0%,#0c0c24 52%,#050714 100%)!important}\n  html[data-theme=\"dark\"] .account-topbar,html[data-theme=\"dark\"] .account-home-title,html[data-theme=\"dark\"] .account-app-name{color:#f8fafc!important}\n  html[data-theme=\"dark\"] .account-composer-shell{background:rgba(8,10,20,.82)!important;border-color:rgba(129,140,248,.22)!important}\n  html[data-theme=\"dark\"] .account-composer{background:rgba(16,19,32,.88)!important;border-color:rgba(148,163,184,.18)!important}\n  html[data-theme=\"dark\"] .account-composer textarea{color:#eef2ff!important}\n  html[data-theme=\"dark\"] .account-user-message{background:rgba(18,24,44,.88)!important;border-color:rgba(129,140,248,.28)!important;color:#f1f5f9!important}\n  html[data-theme=\"dark\"] .account-assistant-message{background:rgba(10,13,24,.78)!important;border-color:rgba(148,163,184,.18)!important;color:#eef2f8!important}\n  html[data-theme=\"dark\"] .account-settings-card{background:rgba(13,17,30,.96);border-color:rgba(129,140,248,.28);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-settings-head h2,html[data-theme=\"dark\"] .account-settings-label{color:#f8fafc}\n  html[data-theme=\"dark\"] .account-seg-row{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.16)}\n  html[data-theme=\"dark\"] .account-seg-btn{color:#94a3b8}\n  html[data-theme=\"dark\"] .account-settings-textarea{background:rgba(7,10,20,.82);border-color:rgba(148,163,184,.24);color:#f1f5f9}\n  html[data-theme=\"dark\"] .account-user-edit-btn{background:rgba(255,255,255,.06);border-color:rgba(148,163,184,.24);color:#cbd5e1}\n  html[data-theme=\"dark\"] .account-truncated-banner{background:rgba(245,158,11,.12);border-color:rgba(251,191,36,.36);color:#fde68a}\n  html[data-theme=\"dark\"] .account-continue-btn{background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.28));border-color:rgba(251,191,36,.56);color:#fef3c7}\n  html[data-theme=\"dark\"] .account-profile-actions .account-signout{background:rgba(255,255,255,.04);border-color:rgba(148,163,184,.18);color:#cbd5e1}\n  @media(hover:hover) and (pointer:fine){html[data-theme=\"dark\"] .account-history-actions{background:rgba(20,22,28,.95);border-color:rgba(148,163,184,.16);box-shadow:-12px 0 14px rgba(14,16,23,.94)}}\n\n/* ========== Optimized Interface Animations (v2.4) ========== */\n@media (prefers-reduced-motion: no-preference) {\n  .message-enter {\n    animation: chatdog-msg-enter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;\n  }\n  .account-user-message.message-enter {\n    animation-name: chatdog-msg-enter-user;\n  }\n  .account-assistant-message.message-enter {\n    animation-name: chatdog-msg-enter-assistant;\n  }\n}\n\n@keyframes chatdog-msg-enter-user {\n  from { opacity: 0; transform: translate3d(12px, 8px, 0) scale(0.97); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n@keyframes chatdog-msg-enter-assistant {\n  from { opacity: 0; transform: translate3d(-8px, 6px, 0) scale(0.98); }\n  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }\n}\n\n/* Smooth hover & interaction polish (zero permanent GPU layer bloat) */\n.account-msg-act-btn,\n.account-user-edit-btn,\n.account-send,\n.account-tool-btn,\n.account-history button,\n.account-new-chat {\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;\n}\n/* Mobile visualViewport height sync */\n.account-workspace {\n  height: var(--chatdog-vvh, 100dvh);\n}\n/* Minimal / Static battery-saver mode disables glass backdrop blur compositing */\nhtml[data-bg-quality=\"minimal\"] .account-user-message,\nhtml[data-bg-quality=\"minimal\"] .account-assistant-message,\nhtml[data-bg-quality=\"minimal\"] .account-composer-shell {\n  backdrop-filter: none !important;\n  -webkit-backdrop-filter: none !important;\n}\n.account-msg-act-btn:hover,\n.account-user-edit-btn:hover {\n  transform: translateY(-1px);\n}\n.account-send.is-ready:hover,\n.account-tool-btn:hover {\n  transform: scale(1.05);\n}\n.account-send:active,\n.account-msg-act-btn:active,\n.account-user-edit-btn:active {\n  transform: scale(0.96);\n}\n\n/* Composer focus glow */\n.account-composer-shell {\n  transition: border-color 0.22s ease, box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1);\n}\n.account-composer-shell:focus-within {\n  border-color: rgba(129, 140, 248, 0.45);\n  box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15), 0 16px 42px rgba(0, 0, 0, 0.52);\n}\n\n/* Sidebar & dialog polish */\n.account-sidebar {\n  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;\n}\n#account-delete-dialog,\n.account-popover,\n.account-effort-menu {\n  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);\n}\n\n/* Reduced motion fallback */\n@media (prefers-reduced-motion: reduce) {\n  .message-enter,\n  .account-msg-act-btn,\n  .account-send,\n  .account-sidebar,\n  #account-delete-dialog {\n    animation: none !important;\n    transition: none !important;\n  }\n}\n\n/* Zero-reload in-page Shadow DOM Admin overlay host */\n#chatdog-admin-host {\n  position: fixed;\n  inset: 0;\n  z-index: 9800;\n  overflow-y: auto;\n  overflow-x: hidden;\n  overscroll-behavior: contain;\n  background: #050812;\n}\n#chatdog-admin-host[hidden] {\n  display: none !important;\n}\nhtml.chatdog-admin-open #account-workspace {\n  visibility: hidden;\n  pointer-events: none;\n}\n\n/* Shared cinema-video slide transition between ChatDOG and the admin studio. */\n#chatdog-route-transition {\n  position: fixed;\n  inset: 0;\n  z-index: 12000;\n  display: none;\n  place-items: center;\n  overflow: hidden;\n  color: #f8fafc;\n  background: #050812;\n  pointer-events: auto;\n  will-change: transform;\n}\n.chatdog-route-transition__video {\n  position: absolute;\n  inset: 0;\n  z-index: 0;\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n  object-position: center 26%;\n  filter: saturate(1.12) contrast(1.05) brightness(0.92);\n  transform: scale(1.02);\n  pointer-events: none;\n}\n.chatdog-route-transition__scrim {\n  position: absolute;\n  inset: 0;\n  z-index: 1;\n  background:\n    radial-gradient(ellipse at 50% 38%, rgba(5, 9, 20, .06) 0%, rgba(5, 9, 20, .34) 68%, rgba(4, 7, 15, .64) 100%),\n    linear-gradient(180deg, rgba(5, 8, 18, .22) 0%, rgba(5, 8, 18, .04) 44%, rgba(5, 8, 18, .66) 100%);\n  pointer-events: none;\n}\n#chatdog-route-transition::before {\n  content: \"\";\n  position: absolute;\n  inset: -22%;\n  z-index: 1;\n  background: radial-gradient(ellipse at 28% 38%, rgba(99, 102, 241, .1), transparent 48%), radial-gradient(ellipse at 72% 66%, rgba(34, 211, 238, .08), transparent 46%);\n  pointer-events: none;\n}\n.chatdog-route-transition__card {\n  position: relative;\n  z-index: 2;\n  align-self: end;\n  justify-self: center;\n  margin-bottom: clamp(26px, 6vh, 62px);\n  width: min(352px, calc(100% - 32px));\n  min-height: 92px;\n  padding: 16px 22px 16px 96px;\n  border: 1px solid rgba(203, 213, 225, .24);\n  border-radius: 24px;\n  background: rgba(7, 11, 22, .64);\n  backdrop-filter: blur(14px) saturate(1.3);\n  -webkit-backdrop-filter: blur(14px) saturate(1.3);\n  box-shadow: 0 22px 64px rgba(0, 0, 0, .56), inset 0 1px 0 rgba(255, 255, 255, .14);\n}\n.chatdog-route-transition__eyebrow {\n  margin: 0 0 14px;\n  color: #96dfff;\n  font: 600 10px/1.3 var(--mono);\n  letter-spacing: .23em;\n  text-shadow: 0 2px 10px rgba(0, 0, 0, .55);\n}\n.chatdog-route-transition__title {\n  margin: 0;\n  color: #f8fafc;\n  font-size: 20px;\n  font-weight: 650;\n  letter-spacing: -.025em;\n  text-shadow: 0 2px 14px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__detail {\n  margin: 6px 0 18px;\n  color: #d6e2f5;\n  font-size: 13px;\n  text-shadow: 0 1px 10px rgba(0, 0, 0, .6);\n}\n.chatdog-route-transition__track {\n  height: 2px;\n  overflow: hidden;\n  border-radius: 999px;\n  background: rgba(148, 163, 184, .18);\n}\n.chatdog-route-transition__track span {\n  display: block;\n  width: 38%;\n  height: 100%;\n  border-radius: inherit;\n  background: linear-gradient(90deg, #818cf8, #38bdf8, #34d399);\n  animation: chatdogRouteProgress 1.35s cubic-bezier(.45, 0, .55, 1) infinite;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  display: grid;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] #chatdog-route-transition,\nhtml[data-chatdog-route-transition=\"admin-entering\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverIn .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOutLeft .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-exiting\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverInLeft .42s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-return\"] #chatdog-route-transition {\n  animation: chatdogRouteFailsafe 6.8s cubic-bezier(.22, 1, .36, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] #chatdog-route-transition {\n  animation: chatdogRouteCoverOut .44s cubic-bezier(.22, 1, .36, 1) both;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__card {\n  animation: studioEnterRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__card {\n  animation: studioReturnRelease .32s cubic-bezier(.4, 0, .2, 1) both;\n}\n@keyframes studioEnterRelease {\n  to { opacity: 0; transform: translate3d(0, -12px, 0) scale(1.04); }\n}\n@keyframes studioReturnRelease {\n  to { opacity: 0; transform: translate3d(0, 12px, 0) scale(.9); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n  transform: translate3d(-6%, 0, 0) scale(.98);\n  opacity: .72;\n  transition: transform .42s cubic-bezier(.22, 1, .36, 1), opacity .36s ease;\n  will-change: transform, opacity;\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-entered-reveal\"] .chatdog-route-transition__return,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-exited-reveal\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return\"] .chatdog-route-transition__enter,\nhtml[data-chatdog-route-transition=\"admin-return-ready\"] .chatdog-route-transition__enter {\n  display: none;\n}\n@keyframes chatdogRouteProgress {\n  from { transform: translateX(-110%); }\n  to { transform: translateX(370%); }\n}\n@keyframes chatdogRouteCoverIn {\n  from { transform: translate3d(100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\n@keyframes chatdogRouteCoverInLeft {\n  from { transform: translate3d(-100%, 0, 0); }\n  to { transform: translate3d(0, 0, 0); }\n}\nhtml[data-chatdog-route-transition=\"admin-leaving\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-entering\"] .chatdog-route-transition__card,\nhtml[data-chatdog-route-transition=\"admin-exiting\"] .chatdog-route-transition__card {\n  animation: studioFocus .3s cubic-bezier(.22, 1, .36, 1) both;\n}\n@keyframes studioFocus {\n  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.94); }\n  to { opacity: 1; transform: none; }\n}\n@keyframes chatdogRouteCoverOut {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(100%, 0, 0); }\n}\n@keyframes chatdogRouteCoverOutLeft {\n  from { transform: translate3d(0, 0, 0); }\n  to { transform: translate3d(-100%, 0, 0); }\n}\n@keyframes chatdogRouteFailsafe {\n  0%, 82% { opacity: 1; }\n  100% { opacity: 0; visibility: hidden; }\n}\n@media (prefers-reduced-motion: reduce) {\n  #chatdog-route-transition,\n  #chatdog-route-transition * {\n    animation: none !important;\n    transition: none !important;\n  }\n  html[data-chatdog-route-transition=\"admin-leaving\"] .account-workspace,\n  html[data-chatdog-route-transition=\"admin-entering\"] .account-workspace {\n    transform: none;\n    opacity: 1;\n    transition: none !important;\n  }\n}\n\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card {\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  text-align: left;\n  padding: 16px 22px 16px 96px;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before,\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  content: \"\";\n  display: block;\n  border-radius: 50%;\n  pointer-events: none;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n  position: absolute;\n  left: 16px;\n  top: 50%;\n  margin-top: -32px;\n  width: 64px;\n  height: 64px;\n  background: conic-gradient(from 30deg, #5af5ff, #666bff 27%, #ff65cd 48%, #754aff 65%, #3fffc2 88%, #5af5ff);\n  box-shadow: 0 0 0 1px #ffffff24, 0 0 16px #37caff55, 0 0 38px #8761ff60;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__card::after {\n  position: absolute;\n  left: 19px;\n  top: 50%;\n  margin-top: -29px;\n  width: 58px;\n  height: 58px;\n  box-sizing: border-box;\n  border: 3px solid #0c1221;\n  background:\n    linear-gradient(160deg, #fff2, transparent 35%, transparent 74%, #0a102433),\n    #0c1221 url(\"/chatdog-mark.png\") center/cover no-repeat;\n  background-clip: padding-box;\n  box-shadow: inset 0 0 0 1px #ffffff80, inset 0 -3px 7px #070b1326, 0 0 0 1px #ffffff36;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__eyebrow {\n  color: #96dfff;\n  letter-spacing: .2em;\n  margin: 0 0 3px;\n  font: 600 9.5px/1.25 ui-monospace, monospace;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__title {\n  font: 650 18px/1.3 system-ui, sans-serif;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__detail {\n  margin: 3px 0 0;\n  font: 400 12.5px/1.4 system-ui, sans-serif;\n  color: #d6e2f5;\n}\nhtml[data-chatdog-route-transition] .chatdog-route-transition__track {\n  display: none;\n}\n@media (prefers-reduced-motion: no-preference) {\n  html[data-chatdog-route-transition] .chatdog-route-transition__card::before {\n    animation: studioOrbit 1.8s linear var(--orbit-offset, 0ms) infinite;\n  }\n  html[data-studio-static] .chatdog-route-transition__card::before {\n    animation: none;\n  }\n}\n@keyframes studioOrbit {\n  to { transform: rotate(1turn); }\n}\n\n/* =========================================================================\n   ChatDOG v2.9.0 — Flagship UX: Live Char Counter, Floating Scroll-to-Bottom\n   Pill, Topbar Command Trigger & Spotlight Cmd/Ctrl+K Command Palette\n   ========================================================================= */\n.account-composer-meta {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n}\n.account-char-counter {\n  margin-left: auto;\n  flex: none;\n  font: 500 11px/1 var(--mono);\n  font-variant-numeric: tabular-nums;\n  color: rgba(148, 163, 184, 0.72);\n  letter-spacing: 0.02em;\n  pointer-events: none;\n  user-select: none;\n  transition: color 0.16s ease;\n}\n.account-char-counter.is-warn {\n  color: #fb7185;\n  font-weight: 700;\n}\n\n/* Topbar Quick Command Trigger Pill */\n.account-cmd-trigger {\n  height: 34px;\n  padding: 0 10px;\n  border-radius: 10px;\n  border: 1px solid rgba(148, 163, 184, 0.22);\n  background: rgba(15, 23, 42, 0.56);\n  color: #cbd5e1;\n  display: inline-flex;\n  align-items: center;\n  gap: 7px;\n  font: 500 12px/1 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;\n}\n.account-cmd-trigger:hover {\n  background: rgba(99, 102, 241, 0.22);\n  border-color: rgba(129, 140, 248, 0.52);\n  color: #f8fafc;\n}\n.account-cmd-trigger:active {\n  transform: scale(0.96);\n}\n.account-cmd-kbd {\n  font: 600 10.5px/1 var(--mono);\n  padding: 2px 5px;\n  border-radius: 5px;\n  background: rgba(255, 255, 255, 0.08);\n  border: 1px solid rgba(255, 255, 255, 0.14);\n  color: #e2e8f0;\n  letter-spacing: 0.03em;\n}\n@media (max-width: 560px) {\n  .account-cmd-kbd {\n    display: none;\n  }\n  .account-cmd-trigger {\n    width: 34px;\n    padding: 0;\n    justify-content: center;\n  }\n}\n\n/* Floating Scroll-to-Bottom Pill */\n.account-scroll-bottom-btn {\n  grid-area: 2 / 1;\n  align-self: end;\n  justify-self: center;\n  margin-bottom: 14px;\n  z-index: 15;\n  display: inline-flex;\n  align-items: center;\n  gap: 7px;\n  height: 36px;\n  padding: 0 11px;\n  border-radius: 999px;\n  border: 1px solid rgba(129, 140, 248, 0.42);\n  background: rgba(12, 16, 32, 0.94);\n  color: #eef2ff;\n  font: 600 12px/1 var(--sans);\n  cursor: pointer;\n  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 18px rgba(99, 102, 241, 0.22);\n  opacity: 0;\n  transform: translateY(8px) scale(0.94);\n  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, border-color 0.16s ease;\n}\n.account-scroll-bottom-btn.is-visible {\n  opacity: 1;\n  transform: translateY(0) scale(1);\n}\n.account-scroll-bottom-btn:hover {\n  background: rgba(30, 41, 78, 0.94);\n  border-color: rgba(165, 180, 252, 0.68);\n  transform: translateY(-2px) scale(1.02);\n}\n.account-scroll-bottom-btn.has-new {\n  border-color: rgba(52, 211, 153, 0.66);\n  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(14, 165, 233, 0.26)), rgba(10, 18, 28, 0.92);\n  color: #ecfdf5;\n  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 22px rgba(52, 211, 153, 0.32);\n}\n.account-scroll-bottom-label {\n  padding-right: 3px;\n  white-space: nowrap;\n}\n.account-scroll-bottom-btn[hidden] {\n  display: none !important;\n}\n\n/* Spotlight Cmd/Ctrl+K Command Palette */\n.account-cmd-dialog {\n  padding: 0;\n  margin: min(12vh, 96px) auto auto;\n  width: min(580px, calc(100vw - 24px));\n  max-height: min(72vh, 520px);\n  border: 0;\n  background: transparent;\n  overflow: visible;\n  color: #f1f5f9;\n}\n.account-cmd-dialog::backdrop {\n  background: rgba(3, 6, 16, 0.64);\n  backdrop-filter: blur(8px);\n  -webkit-backdrop-filter: blur(8px);\n}\n.account-cmd-card {\n  display: flex;\n  flex-direction: column;\n  max-height: min(72vh, 520px);\n  border-radius: 18px;\n  overflow: hidden;\n  background: rgba(13, 17, 30, 0.96);\n  border: 1px solid rgba(129, 140, 248, 0.34);\n  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;\n}\n.account-cmd-head {\n  display: flex;\n  align-items: center;\n  gap: 11px;\n  padding: 13px 16px;\n  border-bottom: 1px solid rgba(148, 163, 184, 0.16);\n  color: #94a3b8;\n}\n.account-cmd-input {\n  flex: 1;\n  min-width: 0;\n  border: 0;\n  outline: 0;\n  background: transparent;\n  color: #f8fafc;\n  font: 500 15px/1.4 var(--sans);\n}\n.account-cmd-input::placeholder {\n  color: #7c879c;\n}\n.account-cmd-esc {\n  flex: none;\n  padding: 3px 6px;\n  border-radius: 6px;\n  border: 1px solid rgba(148, 163, 184, 0.24);\n  background: rgba(255, 255, 255, 0.05);\n  color: #94a3b8;\n  font: 600 10px/1 var(--mono);\n}\n.account-cmd-list {\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n  padding: 8px;\n  display: grid;\n  gap: 2px;\n  overscroll-behavior: contain;\n}\n.account-cmd-group {\n  padding: 8px 10px 4px;\n  font: 600 10.5px/1.2 var(--mono);\n  letter-spacing: 0.09em;\n  text-transform: uppercase;\n  color: #7c8aa3;\n}\n.account-cmd-item {\n  width: 100%;\n  display: flex;\n  align-items: center;\n  gap: 11px;\n  padding: 9px 11px;\n  border: 1px solid transparent;\n  border-radius: 11px;\n  background: transparent;\n  color: #e2e8f0;\n  text-align: left;\n  font: 500 13.5px/1.35 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;\n}\n.account-cmd-item.is-active,\n.account-cmd-item:hover:not(:disabled) {\n  background: rgba(99, 102, 241, 0.18);\n  border-color: rgba(129, 140, 248, 0.36);\n  color: #ffffff;\n}\n.account-cmd-item:disabled {\n  opacity: 0.45;\n  cursor: not-allowed;\n}\n.account-cmd-item-icon {\n  width: 24px;\n  height: 24px;\n  flex: none;\n  display: grid;\n  place-items: center;\n  border-radius: 7px;\n  background: rgba(255, 255, 255, 0.06);\n  font-size: 13px;\n}\n.account-cmd-item-copy {\n  flex: 1;\n  min-width: 0;\n  display: grid;\n  gap: 2px;\n}\n.account-cmd-item-title {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.account-cmd-item-sub {\n  font-size: 11.5px;\n  color: #94a3b8;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.account-cmd-item-badge {\n  flex: none;\n  padding: 3px 7px;\n  border-radius: 7px;\n  background: rgba(255, 255, 255, 0.06);\n  border: 1px solid rgba(148, 163, 184, 0.2);\n  color: #a5b4fc;\n  font: 600 10.5px/1 var(--mono);\n  white-space: nowrap;\n}\n.account-cmd-empty {\n  padding: 28px 16px;\n  text-align: center;\n  color: #8b96ab;\n  font: 500 13px/1.4 var(--sans);\n}\n.account-cmd-footer {\n  padding: 9px 16px;\n  border-top: 1px solid rgba(148, 163, 184, 0.14);\n  background: rgba(255, 255, 255, 0.02);\n  color: #7c8aa3;\n  font: 500 11px/1.2 var(--mono);\n}\n\n/* Light theme support (system & manual override) */\n@media (prefers-color-scheme: light) {\n  .account-char-counter { color: #64748b; }\n  .account-char-counter.is-warn { color: #dc2626; }\n  .account-cmd-trigger { background: rgba(255, 255, 255, 0.88); border-color: rgba(99, 102, 241, 0.22); color: #334155; }\n  .account-cmd-trigger:hover { background: #eef2ff; border-color: #818cf8; color: #1e1b4b; }\n  .account-cmd-kbd { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }\n  .account-scroll-bottom-btn { background: rgba(255, 255, 255, 0.94); border-color: rgba(99, 102, 241, 0.32); color: #1e293b; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); }\n  .account-scroll-bottom-btn:hover { background: #eef2ff; border-color: #6366f1; }\n  .account-scroll-bottom-btn.has-new { background: linear-gradient(135deg, #ecfdf5, #e0f2fe); border-color: #10b981; color: #065f46; }\n  .account-cmd-card { background: #ffffff; border-color: #cbd5e1; color: #0f172a; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2); }\n  .account-cmd-head { border-bottom-color: #e2e8f0; color: #64748b; }\n  .account-cmd-input { color: #0f172a; }\n  .account-cmd-esc { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }\n  .account-cmd-item { color: #1e293b; }\n  .account-cmd-item.is-active, .account-cmd-item:hover:not(:disabled) { background: #eef2ff; border-color: #a5b4fc; color: #1e1b4b; }\n  .account-cmd-item-icon { background: #f1f5f9; }\n  .account-cmd-item-badge { background: #f1f5f9; border-color: #cbd5e1; color: #4338ca; }\n  .account-cmd-footer { border-top-color: #e2e8f0; background: #f8fafc; color: #64748b; }\n}\nhtml[data-theme=\"light\"] .account-char-counter { color: #64748b; }\nhtml[data-theme=\"light\"] .account-char-counter.is-warn { color: #dc2626; }\nhtml[data-theme=\"light\"] .account-cmd-trigger { background: rgba(255, 255, 255, 0.9); border-color: rgba(99, 102, 241, 0.24); color: #334155; }\nhtml[data-theme=\"light\"] .account-cmd-kbd { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }\nhtml[data-theme=\"light\"] .account-scroll-bottom-btn { background: rgba(255, 255, 255, 0.95); border-color: rgba(99, 102, 241, 0.34); color: #1e293b; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14); }\nhtml[data-theme=\"light\"] .account-scroll-bottom-btn.has-new { background: linear-gradient(135deg, #ecfdf5, #e0f2fe); border-color: #10b981; color: #065f46; }\nhtml[data-theme=\"light\"] .account-cmd-card { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }\nhtml[data-theme=\"light\"] .account-cmd-head { border-bottom-color: #e2e8f0; color: #64748b; }\nhtml[data-theme=\"light\"] .account-cmd-input { color: #0f172a; }\nhtml[data-theme=\"light\"] .account-cmd-esc { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }\nhtml[data-theme=\"light\"] .account-cmd-item { color: #1e293b; }\nhtml[data-theme=\"light\"] .account-cmd-item.is-active, html[data-theme=\"light\"] .account-cmd-item:hover:not(:disabled) { background: #eef2ff; border-color: #a5b4fc; color: #1e1b4b; }\nhtml[data-theme=\"light\"] .account-cmd-item-icon { background: #f1f5f9; }\nhtml[data-theme=\"light\"] .account-cmd-item-badge { background: #f1f5f9; border-color: #cbd5e1; color: #4338ca; }\nhtml[data-theme=\"light\"] .account-cmd-footer { border-top-color: #e2e8f0; background: #f8fafc; color: #64748b; }\n\nhtml[data-theme=\"dark\"] .account-cmd-card { background: rgba(13, 17, 30, 0.96); border-color: rgba(129, 140, 248, 0.34); color: #f1f5f9; }\nhtml[data-theme=\"dark\"] .account-cmd-head { border-bottom-color: rgba(148, 163, 184, 0.16); color: #94a3b8; }\nhtml[data-theme=\"dark\"] .account-cmd-input { color: #f8fafc; }\nhtml[data-theme=\"dark\"] .account-cmd-item { color: #e2e8f0; }\nhtml[data-theme=\"dark\"] .account-cmd-item.is-active, html[data-theme=\"dark\"] .account-cmd-item:hover:not(:disabled) { background: rgba(99, 102, 241, 0.22); border-color: rgba(129, 140, 248, 0.42); color: #ffffff; }\nhtml[data-theme=\"dark\"] .account-cmd-footer { border-top-color: rgba(148, 163, 184, 0.14); background: rgba(255, 255, 255, 0.02); color: #7c8aa3; }\nhtml[data-theme=\"dark\"] .account-scroll-bottom-btn { background: rgba(12, 16, 32, 0.9); border-color: rgba(129, 140, 248, 0.44); color: #eef2ff; }\nhtml[data-theme=\"dark\"] .account-cmd-trigger { background: rgba(15, 23, 42, 0.62); border-color: rgba(148, 163, 184, 0.24); color: #cbd5e1; }\nhtml[data-theme=\"dark\"] .account-cmd-kbd { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); color: #e2e8f0; }\n\n/* =========================================================================\n   ChatDOG v2.9.2 — Cloudflare Turnstile Anti-Bot Verification Container\n   ========================================================================= */\n.account-turnstile-field {\n  display: grid;\n  gap: 7px;\n  padding: 10px 12px;\n  border-radius: 13px;\n  border: 1px solid rgba(148, 163, 184, 0.2);\n  background: rgba(15, 23, 42, 0.56);\n  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;\n}\n.account-turnstile-field[hidden] {\n  display: none !important;\n}\n.account-turnstile-field.is-attention {\n  border-color: rgba(251, 113, 133, 0.72);\n  box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.18);\n}\n.account-turnstile-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n}\n.account-turnstile-label {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: 600 11.5px/1.3 var(--sans);\n  letter-spacing: 0.02em;\n  color: #cbd5e1;\n}\n.account-turnstile-label::before {\n  content: \"\";\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n  background: #34d399;\n  box-shadow: 0 0 8px rgba(52, 211, 153, 0.75);\n  flex: none;\n}\n.account-turnstile-retry {\n  padding: 3px 9px;\n  border-radius: 999px;\n  border: 1px solid rgba(129, 140, 248, 0.36);\n  background: rgba(99, 102, 241, 0.16);\n  color: #c7d2fe;\n  font: 600 11px/1.2 var(--sans);\n  cursor: pointer;\n  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;\n}\n.account-turnstile-retry:hover {\n  background: rgba(99, 102, 241, 0.3);\n  border-color: rgba(165, 180, 252, 0.65);\n  color: #ffffff;\n}\n.account-turnstile-retry[hidden] {\n  display: none !important;\n}\n.account-turnstile-host {\n  min-height: 65px;\n  width: 100%;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  overflow-x: auto;\n}\n.account-turnstile-host > div,\n.account-turnstile-host iframe {\n  max-width: 100% !important;\n}\n.account-turnstile-hint {\n  margin: 0;\n  font: 500 11.5px/1.45 var(--sans);\n  color: #94a3b8;\n}\n.account-turnstile-hint.is-error {\n  color: #fda4af;\n}\n.account-turnstile-hint[hidden] {\n  display: none !important;\n}\n@media (prefers-color-scheme: light) {\n  .account-turnstile-field {\n    background: #f8faff;\n    border-color: #dbe4f3;\n  }\n  .account-turnstile-label {\n    color: #334155;\n  }\n  .account-turnstile-retry {\n    background: #eef2ff;\n    border-color: #c7d2fe;\n    color: #4338ca;\n  }\n  .account-turnstile-retry:hover {\n    background: #e0e7ff;\n    border-color: #818cf8;\n    color: #1e1b4b;\n  }\n  .account-turnstile-hint {\n    color: #64748b;\n  }\n  .account-turnstile-hint.is-error {\n    color: #be123c;\n  }\n}\nhtml[data-theme=\"light\"] .account-turnstile-field {\n  background: #f8faff;\n  border-color: #dbe4f3;\n}\nhtml[data-theme=\"light\"] .account-turnstile-label {\n  color: #334155;\n}\nhtml[data-theme=\"light\"] .account-turnstile-retry {\n  background: #eef2ff;\n  border-color: #c7d2fe;\n  color: #4338ca;\n}\nhtml[data-theme=\"light\"] .account-turnstile-hint {\n  color: #64748b;\n}\nhtml[data-theme=\"light\"] .account-turnstile-hint.is-error {\n  color: #be123c;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-field {\n  background: rgba(15, 23, 42, 0.56);\n  border-color: rgba(148, 163, 184, 0.2);\n}\nhtml[data-theme=\"dark\"] .account-turnstile-label {\n  color: #cbd5e1;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-retry {\n  background: rgba(99, 102, 241, 0.16);\n  border-color: rgba(129, 140, 248, 0.36);\n  color: #c7d2fe;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-hint {\n  color: #94a3b8;\n}\nhtml[data-theme=\"dark\"] .account-turnstile-hint.is-error {\n  color: #fda4af;\n}\n\n/* =========================================================================\n   ChatDOG v2.9.3 — Mobile / iPad Soft-Keyboard & Touch Drawer Polish\n   ========================================================================= */\n.account-thread,\n.account-history {\n  touch-action: pan-y;\n  -webkit-overflow-scrolling: touch;\n}\n.account-sidebar,\n.account-sidebar-backdrop {\n  overscroll-behavior: contain;\n}\n@media (max-width: 720px) {\n  .account-workspace {\n    height: 100dvh;\n    min-height: 0;\n  }\n  .account-composer-position {\n    padding-bottom: env(safe-area-inset-bottom, 0px);\n  }\n}\n\n/* =========================================================================\n   ChatDOG v2.9.6 — Extreme FPS GPU Containment, Off-Screen Virtualization\n   & Live Real-Time FPS / DRS Telemetry Pill\n   ========================================================================= */\n.account-thread {\n  contain: layout style;\n}\n.account-thread > .account-user-message,\n.account-thread > .account-assistant-message:not([data-streaming-bubble=\"true\"]) {\n  content-visibility: auto;\n  contain-intrinsic-size: auto 96px;\n}\n.account-scifi-bg .scifi-gl-canvas,\n.account-scifi-bg .scifi-canvas {\n  transform: translateZ(0);\n}\n.account-fps-pill {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 9px;\n  border-radius: 999px;\n  border: 1px solid rgba(52, 211, 153, 0.36);\n  background: rgba(8, 18, 28, 0.88);\n  color: #a7f3d0;\n  font: 700 10.5px/1 var(--mono);\n  font-variant-numeric: tabular-nums;\n  letter-spacing: 0.03em;\n  white-space: nowrap;\n  user-select: none;\n}\n.account-fps-pill[hidden] {\n  display: none !important;\n}\n.account-fps-pill[data-tier=\"mid\"] {\n  border-color: rgba(251, 191, 36, 0.42);\n  color: #fde68a;\n}\n.account-fps-pill[data-tier=\"low\"] {\n  border-color: rgba(251, 113, 133, 0.48);\n  color: #fecdd3;\n}\n@media (prefers-color-scheme: light) {\n  .account-fps-pill {\n    background: rgba(240, 253, 244, 0.94);\n    border-color: #6ee7b7;\n    color: #065f46;\n  }\n  .account-fps-pill[data-tier=\"mid\"] {\n    background: #fffbeb;\n    border-color: #fcd34d;\n    color: #92400e;\n  }\n  .account-fps-pill[data-tier=\"low\"] {\n    background: #fff1f2;\n    border-color: #fda4af;\n    color: #9f1239;\n  }\n}\nhtml[data-theme=\"light\"] .account-fps-pill {\n  background: rgba(240, 253, 244, 0.94);\n  border-color: #6ee7b7;\n  color: #065f46;\n}\nhtml[data-theme=\"dark\"] .account-fps-pill {\n  background: rgba(8, 18, 28, 0.88);\n  border-color: rgba(52, 211, 153, 0.36);\n  color: #a7f3d0;\n}\n\n/* ChatDOG v2.10.2 — DOG Bark Image Cards, Diffusion Stage Animation & Lightbox */\n.account-wait-card[data-effort=\"image\"] {\n  min-width: min(320px, calc(100vw - 88px));\n  max-width: 480px;\n  border-color: rgba(129, 140, 248, 0.36);\n  background: linear-gradient(155deg, rgba(16, 22, 42, 0.96), rgba(14, 12, 30, 0.98));\n  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 0 28px rgba(56, 189, 248, 0.12);\n}\n.account-wait-card[data-effort=\"image\"] .account-wait-rail::after {\n  width: 58%;\n  left: -58%;\n  background: linear-gradient(90deg, transparent, #38bdf8, #c084fc, #f472b6, transparent);\n  animation: chatdog-wait-sweep 1.45s ease-in-out infinite;\n}\n.account-wait-card[data-effort=\"image\"] .account-wait-badge {\n  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.24));\n  border-color: rgba(167, 139, 250, 0.5);\n  color: #e9d5ff;\n}\n.account-wait-card[data-effort=\"image\"] .account-wait-label {\n  background-image: linear-gradient(90deg, #93c5fd 0%, #f5d0fe 48%, #ffffff 62%, #93c5fd 100%);\n  animation-duration: 1.75s;\n}\n.account-wait-palette {\n  position: relative;\n  width: 22px;\n  height: 22px;\n  display: grid;\n  place-items: center;\n}\n.account-wait-palette::before {\n  content: \"\";\n  position: absolute;\n  inset: 0;\n  border-radius: 50%;\n  background: conic-gradient(#38bdf8, #818cf8, #c084fc, #f472b6, #38bdf8);\n  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));\n  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));\n  animation: chatdog-wait-spin 1.15s linear infinite;\n}\n.account-wait-palette i {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: radial-gradient(circle, #ffffff 0%, #38bdf8 55%, #a855f7 100%);\n  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);\n  animation: chatdog-wait-core 1.25s ease-in-out infinite;\n}\n.account-wait-artframe {\n  position: relative;\n  height: 158px;\n  border-radius: 13px;\n  overflow: hidden;\n  border: 1px solid rgba(148, 163, 184, 0.2);\n  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.14), rgba(10, 14, 28, 0.92) 70%);\n  display: flex;\n  flex-direction: column;\n  justify-content: flex-end;\n  padding: 10px 12px;\n}\n.account-wait-artframe-grid {\n  position: absolute;\n  inset: 0;\n  background-image:\n    linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),\n    linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);\n  background-size: 24px 24px;\n  mask-image: radial-gradient(ellipse at center, #000 40%, transparent 95%);\n}\n.account-wait-orb {\n  position: absolute;\n  border-radius: 50%;\n  filter: blur(22px);\n  opacity: 0.72;\n  will-change: transform, opacity;\n}\n.account-wait-orb.is-a {\n  width: 140px;\n  height: 140px;\n  left: -18px;\n  top: -22px;\n  background: radial-gradient(circle, rgba(56, 189, 248, 0.72), rgba(56, 189, 248, 0));\n  animation: chatdog-bark-orb-a 3.2s ease-in-out infinite alternate;\n}\n.account-wait-orb.is-b {\n  width: 156px;\n  height: 156px;\n  right: -24px;\n  top: -12px;\n  background: radial-gradient(circle, rgba(192, 132, 252, 0.68), rgba(192, 132, 252, 0));\n  animation: chatdog-bark-orb-b 3.8s ease-in-out infinite alternate;\n}\n.account-wait-orb.is-c {\n  width: 132px;\n  height: 132px;\n  left: 34%;\n  bottom: -36px;\n  background: radial-gradient(circle, rgba(244, 114, 182, 0.6), rgba(244, 114, 182, 0));\n  animation: chatdog-bark-orb-c 2.9s ease-in-out infinite alternate;\n}\n.account-wait-scan {\n  position: absolute;\n  left: 0;\n  right: 0;\n  top: -28px;\n  height: 44px;\n  background: linear-gradient(180deg, transparent 0%, rgba(56, 189, 248, 0.24) 55%, rgba(232, 121, 249, 0.45) 94%, rgba(255, 255, 255, 0.8) 100%);\n  border-bottom: 1.5px solid rgba(186, 230, 253, 0.85);\n  box-shadow: 0 4px 16px rgba(56, 189, 248, 0.35);\n  will-change: transform;\n  animation: chatdog-bark-scan 2.2s cubic-bezier(0.42, 0, 0.58, 1) infinite;\n}\n.account-wait-sparks {\n  position: absolute;\n  inset: 0;\n  pointer-events: none;\n}\n.account-wait-sparks i {\n  position: absolute;\n  width: 5px;\n  height: 5px;\n  border-radius: 50%;\n  background: #bae6fd;\n  box-shadow: 0 0 10px rgba(186, 230, 253, 0.9);\n  animation: chatdog-bark-spark 2.1s ease-in-out infinite;\n}\n.account-wait-sparks i:nth-child(1) { left: 16%; top: 28%; animation-delay: 0s; }\n.account-wait-sparks i:nth-child(2) { left: 38%; top: 54%; animation-delay: 0.35s; background: #e9d5ff; }\n.account-wait-sparks i:nth-child(3) { left: 56%; top: 24%; animation-delay: 0.7s; }\n.account-wait-sparks i:nth-child(4) { left: 74%; top: 48%; animation-delay: 1.05s; background: #fbcfe8; }\n.account-wait-sparks i:nth-child(5) { left: 26%; top: 68%; animation-delay: 1.4s; }\n.account-wait-sparks i:nth-child(6) { left: 82%; top: 26%; animation-delay: 1.75s; background: #c4b5fd; }\n.account-wait-artfoot {\n  position: relative;\n  z-index: 2;\n  display: grid;\n  gap: 6px;\n}\n.account-wait-artchip {\n  font: 700 10px/1 var(--mono);\n  letter-spacing: 0.08em;\n  color: rgba(226, 232, 240, 0.88);\n  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);\n}\n.account-wait-artbar {\n  position: relative;\n  display: block;\n  height: 5px;\n  border-radius: 999px;\n  background: rgba(148, 163, 184, 0.2);\n  overflow: hidden;\n}\n.account-wait-artbar::after {\n  content: \"\";\n  position: absolute;\n  inset: 0 auto 0 -46%;\n  width: 46%;\n  border-radius: 999px;\n  background: linear-gradient(90deg, #38bdf8, #c084fc, #f472b6);\n  animation: chatdog-wait-sweep 1.55s ease-in-out infinite;\n}\n@keyframes chatdog-bark-orb-a {\n  0% { transform: translate3d(0, 0, 0) scale(0.95); }\n  100% { transform: translate3d(90px, 42px, 0) scale(1.22); }\n}\n@keyframes chatdog-bark-orb-b {\n  0% { transform: translate3d(0, 0, 0) scale(1.05); }\n  100% { transform: translate3d(-84px, 50px, 0) scale(0.88); }\n}\n@keyframes chatdog-bark-orb-c {\n  0% { transform: translate3d(-24px, 0, 0) scale(0.92); }\n  100% { transform: translate3d(40px, -48px, 0) scale(1.18); }\n}\n@keyframes chatdog-bark-scan {\n  0% { transform: translate3d(0, 0, 0); opacity: 0; }\n  12% { opacity: 1; }\n  88% { opacity: 1; }\n  100% { transform: translate3d(0, 188px, 0); opacity: 0; }\n}\n@keyframes chatdog-bark-spark {\n  0%, 100% { transform: scale(0.5); opacity: 0.25; }\n  50% { transform: scale(1.35); opacity: 1; }\n}\n@media (prefers-reduced-motion: reduce) {\n  .account-wait-palette::before,\n  .account-wait-palette i,\n  .account-wait-orb,\n  .account-wait-scan,\n  .account-wait-sparks i,\n  .account-wait-artbar::after {\n    animation: none !important;\n  }\n}\n.account-gen-images {\n  display: grid;\n  gap: 10px;\n  max-width: 520px;\n}\n.account-gen-image-card {\n  border-radius: 16px;\n  overflow: hidden;\n  border: 1px solid rgba(148, 163, 184, 0.24);\n  background: rgba(10, 15, 28, 0.72);\n  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);\n}\n.account-gen-img-btn {\n  display: block;\n  width: 100%;\n  padding: 0;\n  border: 0;\n  background: rgba(15, 23, 42, 0.7);\n  cursor: zoom-in;\n}\n.account-gen-img {\n  display: block;\n  width: 100%;\n  max-height: 440px;\n  object-fit: cover;\n  aspect-ratio: 1 / 1;\n  transition: transform 0.22s ease;\n}\n.account-gen-img-btn:hover .account-gen-img {\n  transform: scale(1.015);\n}\n.account-gen-meta {\n  display: grid;\n  gap: 8px;\n  padding: 10px 12px;\n  border-top: 1px solid rgba(148, 163, 184, 0.14);\n}\n.account-gen-prompt {\n  margin: 0;\n  color: #94a3b8;\n  font: 400 12px/1.45 var(--sans);\n  word-break: break-word;\n}\n.account-gen-actions {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n.account-gen-act {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  padding: 5px 10px;\n  border-radius: 999px;\n  border: 1px solid rgba(148, 163, 184, 0.25);\n  background: rgba(255, 255, 255, 0.05);\n  color: #e2e8f0;\n  text-decoration: none;\n  font: 500 12px/1.1 var(--sans);\n  cursor: pointer;\n  transition: background 0.15s ease, border-color 0.15s ease;\n}\n.account-gen-act:hover {\n  background: rgba(129, 140, 248, 0.22);\n  border-color: rgba(129, 140, 248, 0.48);\n}\n.account-lightbox-dialog {\n  max-width: min(94vw, 880px);\n  max-height: 92vh;\n  padding: 0;\n  border: 1px solid rgba(148, 163, 184, 0.28);\n  border-radius: 18px;\n  background: rgba(8, 12, 24, 0.96);\n  color: #f8fafc;\n  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);\n}\n.account-lightbox-dialog::backdrop {\n  background: rgba(2, 6, 23, 0.8);\n}\n.account-lightbox-card {\n  display: grid;\n  gap: 12px;\n  padding: 14px;\n}\n.account-lightbox-img {\n  display: block;\n  max-width: 100%;\n  max-height: 72vh;\n  margin: 0 auto;\n  border-radius: 12px;\n  object-fit: contain;\n}\n.account-lightbox-foot {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n}\n.account-lightbox-caption {\n  flex: 1 1 260px;\n  margin: 0;\n  color: #cbd5e1;\n  font: 400 13px/1.45 var(--sans);\n}\n@media (prefers-color-scheme: light) {\n  .account-gen-image-card {\n    background: #ffffff;\n    border-color: #d6dfd2;\n    box-shadow: 0 10px 26px rgba(24, 36, 24, 0.08);\n  }\n  .account-gen-meta {\n    border-top-color: #e4eae0;\n  }\n  .account-gen-prompt {\n    color: #5b675b;\n  }\n  .account-gen-act {\n    background: #f3f6f0;\n    border-color: #d4ddd0;\n    color: #1f2820;\n  }\n  .account-gen-act:hover {\n    background: #e7eee2;\n    border-color: #98b448;\n  }\n  .account-wait-card[data-effort=\"image\"] {\n    background: linear-gradient(155deg, #f3f8ff, #f5f0ff);\n    border-color: #c4b5fd;\n    box-shadow: 0 12px 28px rgba(79, 70, 229, 0.12);\n  }\n  .account-wait-card[data-effort=\"image\"] .account-wait-badge {\n    background: linear-gradient(135deg, #e0f2fe, #f3e8ff);\n    border-color: #a5b4fc;\n    color: #4c1d95;\n  }\n  .account-wait-card[data-effort=\"image\"] .account-wait-label {\n    background-image: linear-gradient(90deg, #0369a1 0%, #6d28d9 50%, #0369a1 100%);\n  }\n  .account-wait-artframe {\n    background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.18), rgba(241, 245, 249, 0.94) 70%);\n    border-color: #cbd5e1;\n  }\n  .account-wait-artchip {\n    color: #334155;\n    text-shadow: none;\n  }\n}\nhtml[data-theme=\"light\"] .account-wait-card[data-effort=\"image\"] {\n  background: linear-gradient(155deg, #f3f8ff, #f5f0ff);\n  border-color: #c4b5fd;\n}\nhtml[data-theme=\"light\"] .account-wait-card[data-effort=\"image\"] .account-wait-label {\n  background-image: linear-gradient(90deg, #0369a1 0%, #6d28d9 50%, #0369a1 100%);\n}\nhtml[data-theme=\"light\"] .account-wait-artframe {\n  background: radial-gradient(circle at 30% 25%, rgba(56, 189, 248, 0.18), rgba(241, 245, 249, 0.94) 70%);\n  border-color: #cbd5e1;\n}\nhtml[data-theme=\"light\"] .account-wait-artchip {\n  color: #334155;\n  text-shadow: none;\n}\nhtml[data-theme=\"light\"] .account-gen-image-card {\n  background: #ffffff;\n  border-color: #d6dfd2;\n  box-shadow: 0 10px 26px rgba(24, 36, 24, 0.08);\n}\nhtml[data-theme=\"light\"] .account-gen-prompt {\n  color: #5b675b;\n}\nhtml[data-theme=\"light\"] .account-gen-act {\n  background: #f3f6f0;\n  border-color: #d4ddd0;\n  color: #1f2820;\n}";
   if (!document.getElementById("chatdog-v2-ui")) {
     const style = document.createElement("style");
     style.id = "chatdog-v2-ui";
@@ -10952,110 +11055,7 @@ function createChatdogAdminConsole(opts) {
     refreshHistory();
     workspace.scrollTop = 0;
   }
-  // =========================================================================
-  // 11b. Ultimate Dual-Mode Polar Aurora Canvas & WebGL2 Engine
-  //      Chat ("chat"): Volumetric Aurora Silk (layered borealis curtains, polar stardust, calm center)
-  //      Task ("task"): Polar Crystal Meridian (3D glacial contour horizon, meridian lattice, scan pulse)
-  // =========================================================================
-  const sciFiEngine = (() => {
-    const mainEl = q(".account-main", workspace);
-    if (!mainEl) return { sync() {} };
-
-    let bgRoot = q("#account-scifi-bg", mainEl);
-    if (!bgRoot) {
-      bgRoot = document.createElement("div");
-      bgRoot.className = "account-scifi-bg";
-      bgRoot.id = "account-scifi-bg";
-      bgRoot.setAttribute("aria-hidden", "true");
-
-      const chatLayer = document.createElement("div");
-      chatLayer.className = "scifi-layer scifi-chat-layer";
-      ["scifi-nebula scifi-nebula--a", "scifi-nebula scifi-nebula--b", "scifi-nebula scifi-nebula--c", "scifi-orbital scifi-orbital--outer", "scifi-orbital scifi-orbital--inner", "scifi-horizon-glow scifi-horizon-glow--chat"].forEach(cls => {
-        const d = document.createElement("div");
-        d.className = cls;
-        chatLayer.append(d);
-      });
-
-      const taskLayer = document.createElement("div");
-      taskLayer.className = "scifi-layer scifi-task-layer";
-      const aurora = document.createElement("div");
-      aurora.className = "scifi-task-aurora";
-      const grid = document.createElement("div");
-      grid.className = "scifi-holo-grid";
-      const brackets = document.createElement("div");
-      brackets.className = "scifi-hud-brackets";
-      brackets.append(document.createElement("i"), document.createElement("i"), document.createElement("i"), document.createElement("i"));
-      const beam = document.createElement("div");
-      beam.className = "scifi-scan-beam";
-      const glow = document.createElement("div");
-      glow.className = "scifi-horizon-glow scifi-horizon-glow--task";
-      taskLayer.append(aurora, grid, brackets, beam, glow);
-
-      const glCv = document.createElement("canvas");
-      glCv.className = "scifi-gl-canvas";
-      glCv.id = "account-scifi-gl-canvas";
-      const cv = document.createElement("canvas");
-      cv.className = "scifi-canvas";
-      cv.id = "account-scifi-canvas";
-      const sw = document.createElement("div");
-      sw.className = "scifi-transition-sweep";
-      sw.id = "account-scifi-sweep";
-      const vig = document.createElement("div");
-      vig.className = "scifi-readability-vignette";
-
-      bgRoot.append(glCv, chatLayer, taskLayer, cv, sw, vig);
-      mainEl.prepend(bgRoot);
-    }
-
-    let glCanvas = q("#account-scifi-gl-canvas", bgRoot);
-    if (!glCanvas) {
-      glCanvas = document.createElement("canvas");
-      glCanvas.className = "scifi-gl-canvas";
-      glCanvas.id = "account-scifi-gl-canvas";
-      bgRoot.prepend(glCanvas);
-    }
-    const canvas = q("#account-scifi-canvas", bgRoot);
-    const sweepEl = q("#account-scifi-sweep", bgRoot);
-    let hudEl = q("#account-scifi-hud", mainEl);
-    if (!hudEl) {
-      hudEl = document.createElement("div");
-      hudEl.className = "scifi-mode-hud";
-      hudEl.id = "account-scifi-hud";
-      hudEl.setAttribute("aria-hidden", "true");
-      const bl = document.createElement("span");
-      bl.className = "scifi-hud-bracket scifi-hud-bracket--l";
-      const br = document.createElement("span");
-      br.className = "scifi-hud-bracket scifi-hud-bracket--r";
-      const core = document.createElement("div");
-      core.className = "scifi-hud-core";
-      const kicker = document.createElement("div");
-      kicker.className = "scifi-hud-kicker";
-      kicker.id = "account-scifi-hud-kicker";
-      const title = document.createElement("div");
-      title.className = "scifi-hud-title";
-      title.id = "account-scifi-hud-title";
-      const bar = document.createElement("div");
-      bar.className = "scifi-hud-bar";
-      bar.append(document.createElement("i"));
-      core.append(kicker, title, bar);
-      hudEl.append(bl, core, br);
-      bgRoot.after(hudEl);
-    }
-    const hudKickerEl = q("#account-scifi-hud-kicker", hudEl);
-    const hudTitleEl = q("#account-scifi-hud-title", hudEl);
-    const ctx = canvas?.getContext?.("2d", { alpha: true });
-    if (!canvas || !ctx) return { sync() {} };
-
-    // 4-Pass Real-Time GPU WebGL2/WebGL1 Polar Atmosphere & Multi-Pass HDR Bloom Engine
-    // Pass 1 (Scene HDR):
-    //   - World 0 (Chat): Volumetric Aurora Silk — 4 layered borealis curtains with vertical magnetic
-    //     striations, atmospheric scattering, deep polar starfield & serene center reading sanctuary
-    //   - World 1 (Task): Polar Crystal Meridian — shared polar sky & distant aurora ridge over a
-    //     3D perspective glacial topographic contour horizon, inlaid meridian lattice & scan pulse
-    // Pass 2 (Half-Res): HDR Emissive Extraction + Soft Anamorphic Horizontal Glow
-    // Pass 3 (Half-Res): Vertical Volumetric Gaussian Bloom
-    // Pass 4 (Full-Res): Subtle Optical Aberration + Bloom Composite + ACES Filmic Grading
-    const glEngine = (() => {
+  function createLandscape(glCanvas, bgRoot, quality) {
       if (!glCanvas) return { active: false, resize() {}, render() {} };
       const VERT_SRC = `
 precision highp float;
@@ -11077,6 +11077,7 @@ varying vec2 vUv;
 uniform vec2 uRes;
 uniform float uTime;
 uniform float uMode;
+uniform float uExtended;
 uniform float uEnergy;
 uniform float uWarp;
 uniform float uLight;
@@ -11091,6 +11092,7 @@ uniform vec2 uAuroraDrift;
 uniform float uScanPos;
 uniform float uScanGlow;
 uniform vec2 uTerrainOffset;
+uniform float uMesh;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -11315,240 +11317,514 @@ vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
 }
 
 // =========================================================================
-// WORLD 1 (TASK): ASTRAL VIOLET MEADOW — 3D WALKING GRASS + PURPLE STARRY SKY
+// WORLD 1 (TASK): ASTRAL VIOLET MEADOW — INSTANCED GRASS AND WILDFLOWERS
+// Low-angle FPV camera + subtle breathing sway, 3D modeled grass/weeds/wildflowers
+// with physical wind waves & cold moonlight rim light, rolling misty hills,
+// deep purple-indigo HDR night sky, slowly rotating stars, nebulae & Milky Way.
 // =========================================================================
-// Smooth meandering moonlit path center X along world depth Z.
+// Smooth natural central swale guiding the forward focal line through the meadow.
 float meadowPathCenter(float z) {
-  return sin(z * 0.145) * 1.15 + sin(z * 0.062 + 1.1) * 0.65;
+  return sin(z * 0.115) * 0.95 + sin(z * 0.048 + 1.1) * 0.55;
 }
 
-// Layered rolling hill silhouette height along the horizon angle X.
+// Multi-harmonic rolling highland ridge profile with organic FBM micro-roughness.
 float meadowHillLine(float x, float freq, float seed, float amp) {
-  float h = sin(x * freq + seed) * 0.52
-    + sin(x * freq * 2.13 - seed * 0.7) * 0.30
-    + cos(x * freq * 3.85 + seed * 1.4) * 0.18;
+  float h = sin(x * freq + seed) * 0.48
+    + sin(x * freq * 2.17 - seed * 0.7) * 0.28
+    + cos(x * freq * 3.92 + seed * 1.4) * 0.14
+    + (fbm2(vec2(x * freq * 2.6 + seed, seed * 1.7)) - 0.5) * 0.34;
   return (h * 0.5 + 0.5) * amp;
 }
 
-// Kept as helper alias for legacy perf marker contract; gently shapes flanking meadow swells.
+// Kept as helper alias for perf marker contract; models 3D undulating meadow knolls.
 float polarRidgeHeight(vec2 xz) {
-  float pathX = meadowPathCenter(xz.y);
-  float dPath = abs(xz.x - pathX);
-  float swell = smoothstep(0.9, 5.8, dPath);
-  return (fbm2(xz * 0.22 + vec2(2.4, 5.1)) * 0.65 + 0.35 * sin(xz.x * 0.32 + xz.y * 0.18)) * swell;
+  float swaleX = meadowPathCenter(xz.y);
+  float dSwale = abs(xz.x - swaleX);
+  float flankLift = smoothstep(0.55, 4.6, dSwale);
+  float knoll = fbm2(xz * 0.18 + vec2(2.4, 5.1)) * 0.68
+    + 0.32 * sin(xz.x * 0.26 + xz.y * 0.15);
+  return (knoll - 0.34) * (0.35 + 0.65 * flankLift);
 }
 
-vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
+// High-contrast 3-layer 4K pinpoint HDR starfield with Planckian colors & horizon scintillation.
+vec3 astralStarField(vec2 uv, float galDensity, float altFade, float t, float energy, float layers) {
+  vec3 stars = vec3(0.0);
+  for (int layer = 0; layer < 3; layer++) {
+    if (float(layer) >= layers) break;
+    // Fine astrophotography grid scales for razor-sharp 1-2px diamond pinpoints (no cotton-ball blobs)
+    float sc = layer == 0 ? 32.0 : (layer == 1 ? 64.0 : 118.0);
+    vec2 g = uv * sc + vec2(float(layer) * 23.7, float(layer) * 11.3);
+    vec2 gv = fract(g) - 0.5;
+    vec2 id = floor(g);
+    vec2 rnd = hash22(id);
+    float thresh = layer == 0 ? 0.66 : (layer == 1 ? mix(0.68, 0.34, galDensity) : mix(0.76, 0.22, galDensity));
+    if (rnd.x < thresh) continue;
+
+    vec2 d = gv - (rnd - 0.5) * 0.72;
+    float dist2 = dot(d, d);
+    float invD = inversesqrt(max(0.000006, dist2));
+    float dist = dist2 * invD;
+
+    float mag = clamp((rnd.x - thresh) / max(0.06, 1.0 - thresh), 0.0, 1.0);
+    float magCurve = pow(max(0.0001, mag), layer == 0 ? 3.0 : 2.3);
+    float sz = mix(0.010, layer == 0 ? 0.028 : 0.020, magCurve);
+
+    // Subtle atmospheric scintillation (steadier near zenith, livelier near horizon)
+    float scintAmp = mix(0.30, 0.12, altFade);
+    float tw = (1.0 - scintAmp) + scintAmp * sin(t * (4.0 + floor(rnd.y * 9.0)) + rnd.x * 61.0);
+
+    float core = 1.0 - smoothstep(0.0, sz, dist);
+    float halo = exp(-dist * (layer == 0 ? 58.0 : 76.0)) * (0.18 + 0.26 * magCurve);
+    float airy = 0.0;
+    if (layer == 0 && mag > 0.88) {
+      airy = (exp(-abs(d.y) * 210.0) * exp(-abs(d.x) * 32.0) + exp(-abs(d.x) * 210.0) * exp(-abs(d.y) * 32.0)) * 0.36;
+    }
+
+    // Realistic stellar Kelvin palette: O/B ice-blue, A diamond-white, soft violet, G/K warm gold
+    vec3 tint = mix(vec3(0.68, 0.84, 1.0), vec3(0.98, 0.98, 1.0), smoothstep(0.0, 0.55, rnd.y));
+    tint = mix(tint, vec3(0.88, 0.78, 1.0), smoothstep(0.55, 0.82, rnd.y) * 0.62);
+    tint = mix(tint, vec3(1.0, 0.86, 0.68), step(0.88, rnd.y) * 0.80);
+
+    float gain = layer == 0 ? (1.85 + magCurve * 1.55) : (layer == 1 ? 0.95 : 0.52);
+    stars += tint * (core * 1.45 + halo + airy) * tw * gain;
+  }
+  return stars;
+}
+
+// The nebula and stars rotate together. Bake their radiance once on first use.
+uniform sampler2D uGalaxy;
+uniform vec2 uAtlasSize;
+uniform vec2 uBake;
+vec4 galaxy(vec2 celP, float skyT, float t, float energy) {
+    // Arching Milky Way galactic plane framed gracefully across the upper sky
+    vec2 galShift = celP - vec2(0.02, 0.27);
+    vec2 galUV = rot2(-0.48) * galShift;
+    galUV.y += galUV.x * galUV.x * 0.24;
+
+    float galSpine = exp(-(galUV.y * galUV.y) * 22.0);
+    float galHalo = exp(-(galUV.y * galUV.y) * 5.8);
+    float coreBulge = exp(-((galUV.x - 0.16) * (galUV.x - 0.16)) * 2.8) * galHalo;
+
+    // Multi-octave filamentary galactic clouds & sharp ridged Great Rift dark dust lanes
+    float mwWarp = fbm2(galUV * vec2(2.6, 4.2) + vec2(3.1, 7.4));
+    float starCloud = uQuality > 0.25
+      ? fbm3(galUV * vec2(4.4, 8.6) + vec2(mwWarp * 1.35, -mwWarp * 0.95))
+      : fbm2(galUV * vec2(4.4, 8.6) + vec2(mwWarp * 1.35, -mwWarp * 0.95));
+    float riftA = vnoise(galUV * vec2(6.5, 16.0) + vec2(mwWarp * 2.1 + 5.2, 2.8));
+    float riftB = vnoise(galUV * vec2(13.5, 31.0) - vec2(mwWarp * 1.5, 4.1));
+    float sharpDust = (1.0 - abs(riftA * 2.0 - 1.0)) * 0.65 + riftB * 0.35;
+
+    float riftSpine = exp(-(galUV.y * galUV.y) * 68.0);
+    float darkRift = smoothstep(0.40, 0.78, sharpDust) * riftSpine;
+
+    // Crisp 4K unresolved micro-star granulation inside galactic star clouds
+    float fineGranule = vnoise(galUV * 95.0 + mwWarp * 3.0) * 0.5 + vnoise(galUV * 195.0) * 0.5;
+    float cloudLuma = smoothstep(0.28, 0.86, starCloud) * (0.58 + 0.68 * fineGranule);
+
+    vec3 mwCol = vec3(0.065, 0.078, 0.185) * galHalo * (0.32 + 0.68 * starCloud);
+    mwCol += vec3(0.18, 0.15, 0.34) * galSpine * cloudLuma * 0.95;
+    mwCol += vec3(0.28, 0.21, 0.38) * coreBulge * cloudLuma * 0.82;
+
+    // Subtle deep violet-rose H-alpha & cobalt reflection nebula filaments
+    float nebKnotA = smoothstep(0.52, 0.90, fbm2(galUV * vec2(4.6, 6.8) + vec2(11.4, 4.1)));
+    float nebKnotB = smoothstep(0.54, 0.90, fbm2(galUV * vec2(5.2, 7.4) + vec2(21.7, 9.3)));
+    mwCol += vec3(0.20, 0.052, 0.25) * nebKnotA * galHalo * 0.52;
+    mwCol += vec3(0.045, 0.125, 0.30) * nebKnotB * galHalo * 0.48;
+
+    // Carve high-contrast dark dust filaments through the Milky Way spine
+    mwCol *= (1.0 - darkRift * 0.86);
+
+
+
+    // 3-layer razor-sharp pinpoint HDR starfield rotating slowly with the cosmos
+    float starLayers = uQuality > 0.6 ? 3.0 : (uQuality > 0.2 ? 2.0 : 1.0);
+    vec3 stars = astralStarField(celP * 1.04, clamp(galHalo, 0.0, 1.0), skyT, t, energy, starLayers);
+    stars *= (1.0 - darkRift * 0.52);
+    return vec4(mwCol+stars,clamp(max(stars.r,max(stars.g,stars.b)),0.,1.));
+
+}
+
+vec3 renderTaskWorld(vec2 pIn, vec2 uv01, float t, float energy, float light) {
   vec2 ptr = uPointer * vec2(1.0, -1.0);
-  // Continuous forward walking stride + gentle natural rhythmic head-bobbing
+
+  // 1. Low-angle stabilized first-person camera with ultra-subtle organic breathing sway
   float walkZ = uTerrainOffset.y;
-  float bobPhase = t * (2.25 + energy * 1.1);
-  float bobY = sin(bobPhase) * 0.010;
-  float bobX = sin(bobPhase * 0.5) * 0.042;
-  float horizY = -0.145 + ptr.y * 0.036 + bobY;
+  t = walkZ * 0.2617993878;
+  ptr *= 0.0;
+  float breathY = sin(t * 6.0) * 0.0034 + sin(t * 3.0 + 0.85) * 0.0017;
+  float breathX = sin(t * 3.0) * 0.014 + cos(t * 4.0) * 0.006;
+  float breathRoll = sin(t * 2.0 + 0.4) * 0.0042;
+  vec2 p = rot2(breathRoll) * pIn;
+  float horizY = -0.082 + ptr.y * 0.026 + breathY;
   float dy = p.y - horizY;
 
-  // 1. Deep purple starry night sky (calm royal plum -> deep amethyst -> soft violet horizon mist)
-  vec3 zenith = vec3(0.032, 0.015, 0.092);
-  vec3 midSky = vec3(0.082, 0.032, 0.195);
-  vec3 horizGlow = vec3(0.215, 0.088, 0.345);
-  float skyT = clamp((p.y - horizY) * 1.55, 0.0, 1.0);
-  vec3 col = mix(horizGlow, midSky, smoothstep(0.0, 0.42, skyT));
-  col = mix(col, zenith, smoothstep(0.28, 1.0, skyT));
+  // 2. Vast Deep Purple & Midnight-Indigo HDR Night Sky (true high-contrast dark astrophotography tone)
+  vec3 zenith = vec3(0.006, 0.008, 0.030);
+  vec3 midIndigo = vec3(0.020, 0.013, 0.068);
+  vec3 lowerViolet = vec3(0.052, 0.032, 0.122);
+  vec3 horizMistCol = vec3(0.078, 0.062, 0.155);
+  float skyT = clamp((p.y - horizY) * 1.62, 0.0, 1.0);
+  vec3 col = mix(horizMistCol, lowerViolet, smoothstep(0.0, 0.24, skyT));
+  col = mix(col, midIndigo, smoothstep(0.18, 0.60, skyT));
+  col = mix(col, zenith, smoothstep(0.48, 1.0, skyT));
 
-  // Upper sky elements: Milky Way amethyst dust, stars, crescent moon, drifting night clouds
-  if (dy > -0.04) {
-    vec2 skyP = p - ptr * 0.025;
-    // Diagonal Milky Way amethyst/rose-violet nebula band
-    float bandDist = (skyP.y - 0.16) * 0.86 - skyP.x * 0.34;
-    float milkyBand = exp(-(bandDist * bandDist) * 11.5);
-    float neb = fbm2(skyP * 2.1 + vec2(t * 0.008, -t * 0.006));
-    float nebDetail = fbm2(skyP * 3.8 + vec2(neb * 1.2, -t * 0.009));
-    col += vec3(0.18, 0.075, 0.34) * milkyBand * smoothstep(0.24, 0.88, neb) * 0.58;
-    col += vec3(0.24, 0.11, 0.36) * milkyBand * smoothstep(0.42, 0.92, nebDetail) * 0.28;
+  // Subtle high-altitude cool moonlight directional airglow from upper-left zenith
+  vec2 moonOrigin = vec2(-0.46, 0.54) - ptr * 0.02;
+  float moonSkyDist = length(p - moonOrigin);
+  col += vec3(0.032, 0.052, 0.118) * exp(-moonSkyDist * 2.4) * 0.48;
 
-    // Crisp multi-depth twinkling starfield peeking cleanly across the purple zenith
-    vec3 rawStars = polarStarField(skyP * 1.08, t, energy, uQuality > 0.25 ? 2.0 : 1.0);
-    vec3 starTint = mix(rawStars, rawStars * vec3(1.06, 0.95, 1.18), 0.45);
-    col += starTint * smoothstep(-0.01, 0.22, dy) * 0.88;
+  // 3. Slowly Rotating Celestial Sphere: Crisp Filamentary Milky Way, Dark Rifts, Nebulae & Stars
+  if (dy > -0.035) {
+    vec2 skyBase = p - ptr * 0.022;
+    vec2 celPole = vec2(-0.62, 0.66);
+    vec2 celP = celPole + rot2(sin(t) * 0.015) * (skyBase - celPole);
 
-    // Soft silver-lavender crescent moon framed serenely in the upper-right sky
-    vec2 moonPos = vec2(0.45, 0.24) - ptr * 0.02;
-    float moonDist = length(p - moonPos);
-    float outerHalo = exp(-moonDist * 5.2) * 0.24;
-    float innerHalo = exp(-moonDist * 16.5) * 0.38;
-    col += vec3(0.56, 0.44, 0.88) * outerHalo + vec3(0.86, 0.80, 1.0) * innerHalo;
-    float moonDisc = 1.0 - smoothstep(0.041, 0.046, moonDist);
-    float moonCut = 1.0 - smoothstep(0.036, 0.042, length(p - (moonPos + vec2(-0.015, 0.012))));
-    float crescent = clamp(moonDisc - moonCut * 0.97, 0.0, 1.0);
-    col += vec3(0.97, 0.94, 1.0) * crescent * 1.04;
+    vec4 sky;
+    if (uAtlasSize.x > 0.) {
+      vec2 coord = celP/uAtlasSize + vec2(.5,.10);
+      sky = texture2D(uGalaxy,coord);
+      sky.rgb *= sky.rgb*4.;
+      sky.rgb *= 1. + .15*sky.a*sin(7.*t+celP.x*140.+celP.y*215.);
+    } else {
+      sky = galaxy(celP,skyT,t,energy);
+    }
+    col += sky.rgb * smoothstep(0.,.16,dy);
 
-    // Delicate drifting moonlit violet cloud wisps
+    // Subtle volumetric moonlight mist shafts near low horizon
     if (uQuality > 0.2) {
-      float cloudN = fbm2(vec2(skyP.x * 2.2 - t * 0.018, (skyP.y - 0.14) * 5.2));
-      float cloudBand = exp(-((skyP.y - 0.04) * (skyP.y - 0.04)) * 22.0);
-      float cloudMask = smoothstep(0.46, 0.88, cloudN) * cloudBand;
-      float moonLit = exp(-length(p - moonPos) * 2.8);
-      col = mix(col, mix(vec3(0.14, 0.065, 0.26), vec3(0.42, 0.30, 0.62), moonLit * 0.75), cloudMask * 0.36);
+      float shaftCoord = (p.x - moonOrigin.x) * 3.2 + (p.y - moonOrigin.y) * 1.1;
+      float shaftN = fbm2(vec2(shaftCoord * 1.8 - sin(t) * 0.08, p.y * 1.4));
+      float shaftMask = smoothstep(0.46, 0.90, shaftN) * exp(-moonSkyDist * 2.3) * (1.0 - smoothstep(0.0, 0.38, skyT));
+      col += vec3(0.065, 0.095, 0.185) * shaftMask * 0.24;
     }
   }
 
-  // 2. Two silhouetted rolling violet mountain ranges hugging the distant horizon
-  float mFar = horizY + meadowHillLine(p.x - ptr.x * 0.025, 2.05, 0.8, 0.105);
-  float mNear = horizY + meadowHillLine(p.x - ptr.x * 0.045, 3.15, 2.6, 0.062);
-  if (p.y < mFar + 0.01) {
-    float fMask = 1.0 - smoothstep(mFar - 0.008, mFar + 0.008, p.y);
-    vec3 fCol = mix(vec3(0.115, 0.052, 0.225), vec3(0.175, 0.082, 0.305), smoothstep(horizY, mFar, p.y));
-    col = mix(col, fCol, fMask * 0.92);
+  // 4. Three Layered Rolling Distant Highland Ridges Dissolving into Volumetric Mist
+  if (abs(dy) < .21) {
+  float mFar = horizY + max(0.008, meadowHillLine(p.x - ptr.x * 0.018, 1.75, 0.8, 0.092));
+  float mMid = horizY + max(0.005, meadowHillLine(p.x - ptr.x * 0.032, 2.65, 2.4, 0.060));
+  float mNear = horizY + max(0.003, meadowHillLine(p.x - ptr.x * 0.048, 3.85, 4.1, 0.036));
+
+  if (p.y < mFar + 0.010) {
+    float fMask = 1.0 - smoothstep(mFar - 0.006, mFar + 0.006, p.y);
+    vec3 fRidge = mix(vec3(0.056, 0.046, 0.118), vec3(0.074, 0.060, 0.146), smoothstep(horizY, mFar, p.y));
+    col = mix(col, fRidge, fMask * 0.88);
   }
-  if (p.y < mNear + 0.008) {
-    float nMask = 1.0 - smoothstep(mNear - 0.006, mNear + 0.006, p.y);
-    vec3 nCol = mix(vec3(0.055, 0.032, 0.132), vec3(0.095, 0.052, 0.205), smoothstep(horizY, mNear, p.y));
-    col = mix(col, nCol, nMask * 0.96);
+  float valleyMist1 = exp(-abs(p.y - (horizY + 0.024)) * 36.0) * (0.65 + 0.35 * vnoise(vec2(p.x * 4.2 - sin(t) * 0.18, 1.7)));
+  col = mix(col, vec3(0.086, 0.076, 0.168), clamp(valleyMist1 * 0.38, 0.0, 0.45));
+
+  if (p.y < mMid + 0.008) {
+    float mMask = 1.0 - smoothstep(mMid - 0.005, mMid + 0.005, p.y);
+    float mRim = exp(-max(0.0, mMid - p.y) * 150.0);
+    vec3 mRidge = mix(vec3(0.032, 0.030, 0.080), vec3(0.050, 0.046, 0.112), smoothstep(horizY, mMid, p.y));
+    mRidge += vec3(0.10, 0.14, 0.25) * mRim * 0.38;
+    col = mix(col, mRidge, mMask * 0.94);
+  }
+  float valleyMist2 = exp(-abs(p.y - (horizY + 0.005)) * 44.0) * (0.60 + 0.40 * vnoise(vec2(p.x * 5.6 + cos(t) * 0.24, 4.3)));
+  col = mix(col, vec3(0.082, 0.080, 0.165), clamp(valleyMist2 * 0.48, 0.0, 0.56));
+
+  if (p.y < mNear + 0.006) {
+    float nMask = 1.0 - smoothstep(mNear - 0.004, mNear + 0.004, p.y);
+    float nRim = exp(-max(0.0, mNear - p.y) * 180.0);
+    vec3 nRidge = mix(vec3(0.015, 0.020, 0.048), vec3(0.028, 0.036, 0.076), smoothstep(horizY - 0.01, mNear, p.y));
+    nRidge += vec3(0.11, 0.16, 0.28) * nRim * 0.34;
+    col = mix(col, nRidge, nMask * 0.97);
   }
 
-  // Soft horizon atmospheric violet mist softening the mountain feet
-  col += vec3(0.24, 0.11, 0.38) * exp(-abs(dy) * 14.0) * 0.32;
+  }
+  // 5. Procedural 3D Grass, Wispy Weeds & Perspective Wildflowers + Wind Waves & Volumetric Fog
+  float camH = 0.49; // Low-angle FPV camera gliding smoothly right through the living meadow
+  if (dy < 0.042) {
+    float groundY = max(0.0060, -dy);
+    float depth = clamp(camH / groundY, 0.34, 48.0);
+    float worldPhase = depth * 0.2617993878 + t;
+    float worldZ = sin(worldPhase)*3.82;
+    float camOffX = breathX + ptr.x * 0.92;
+    float worldX = p.x * depth + camOffX;
 
-  // 3. Continuously scrolling 3D Perspective Grassy Meadow + Winding Moonlit Path
-  if (dy < 0.018) {
-    float groundY = max(0.009, -dy);
-    float depth = clamp(0.88 / groundY, 0.45, 32.0);
-    float worldZ = depth + walkZ;
-    float camOffX = bobX + ptr.x * 1.15;
-    float worldX = p.x * depth * 1.18 + camOffX;
-    float distFade = exp(-depth * 0.095);
-
-    // Winding moonlit dirt/moss trail leading forward toward the purple mountains
-    float pathCenter = meadowPathCenter(worldZ);
-    float distToPath = abs(worldX - pathCenter);
-    float pathHalfW = 0.68 + sin(worldZ * 0.34) * 0.14;
-    float onPath = 1.0 - smoothstep(pathHalfW * 0.36, pathHalfW * 1.38, distToPath);
-
-    // Sweeping diagonal moonlight wind waves rippling across the lush nocturnal meadow
-    float windWave = sin(worldX * 0.72 + worldZ * 0.42 - t * (1.75 + energy * 1.1))
-      * cos(worldX * 0.30 - worldZ * 0.56 + t * 0.88);
-    float gust = smoothstep(-0.42, 0.92, windWave);
-    float microTex = vnoise(vec2(worldX * 4.8, worldZ * 4.2));
-    float fineBladeTex = vnoise(vec2(worldX * 14.0 + gust * 0.6, worldZ * 6.5));
     float swell = polarRidgeHeight(vec2(worldX, worldZ));
+    float distFog = 1.0 - exp(-depth * 0.075);
 
-    // Rich nocturnal moonlit grass turf (emerald-teal shadows lit by silver-violet moonlight)
-    vec3 turfShadow = vec3(0.020, 0.062, 0.072);
-    vec3 turfMid = vec3(0.044, 0.172, 0.136);
-    vec3 turfMoon = vec3(0.148, 0.325, 0.272);
-    vec3 groundCol = mix(turfShadow, turfMid, clamp(0.28 + microTex * 0.38 + fineBladeTex * 0.24 + swell * 0.28, 0.0, 1.0));
-    groundCol = mix(groundCol, turfMoon, gust * (0.40 + fineBladeTex * 0.22));
-    // Soft violet sky bounce binding the grassy ground harmoniously to the purple starry night
-    groundCol += vec3(0.048, 0.026, 0.088) * (0.42 + 0.58 * gust);
+    // Physical travelling dual-octave wind waves sweeping diagonally across the 3D grass ocean
+    float wavePhaseA = worldX * 0.44 + worldPhase * 2.0 - t * 7.0;
+    float wavePhaseB = worldX * 0.18 - worldPhase * 3.0 + t * 4.0;
+    float windMacro = sin(wavePhaseA) * 0.64 + cos(wavePhaseB) * 0.36;
+    float gustWave = smoothstep(-0.42, 0.88, windMacro);
 
-    // Soft moonlit earth/moss path with subtle pebble sheen
-    float pebble = vnoise(vec2(worldX * 7.5, worldZ * 6.5));
-    vec3 pathCol = mix(vec3(0.072, 0.056, 0.148), vec3(0.188, 0.148, 0.305), pebble * 0.58 + (1.0 - distToPath / max(0.2, pathHalfW)) * 0.42);
-    groundCol = mix(groundCol, pathCol, onPath * 0.72);
+    // Dense multi-octave undergrowth turf thatch (eliminates flat bare ground gaps!)
+    float strandA = vnoise(vec2(worldX * 22.0 + sin(worldPhase)*8.0 + gustWave * 1.1, cos(worldPhase) * 28.6));
+    float strandB = vnoise(vec2(worldX * 46.0 + cos(worldPhase)*12.0 - gustWave * 0.8, sin(worldPhase) * 57.3));
+    float thatchTex = strandA * 0.62 + strandB * 0.38;
+    float patchNoise = fbm2(vec2(worldX * 0.42, worldZ * 0.36));
 
-    // Atmospheric violet horizon fog blend — melts seamlessly into distant rolling hills
-    vec3 fogViolet = vec3(0.125, 0.058, 0.232);
-    vec3 meadowCol = mix(fogViolet, groundCol, distFade);
+    vec3 soilAO = vec3(0.007, 0.015, 0.022);
+    vec3 denseTurf = mix(vec3(0.018, 0.056, 0.048), vec3(0.032, 0.072, 0.050), patchNoise);
+    vec3 windCrestSheen = vec3(0.075, 0.138, 0.182);
 
-    // 4. LUSH 3D MULTI-SLICE WIND-SWEPT GRASS BLADES marching toward the viewer!
-    // World-anchored slices scroll continuously past the camera as walkZ advances.
-    float sliceStep = 0.44;
+    vec3 meadowCol = mix(soilAO, denseTurf, clamp(0.32 + thatchTex * 0.62 + swell * 0.22, 0.0, 1.0));
+    meadowCol += vec3(0.012, 0.015, 0.038) * (0.5 + 0.5 * patchNoise);
+    meadowCol += windCrestSheen * (gustWave * gustWave) * (0.32 + 0.46 * thatchTex);
+
+    vec3 volFogTone = mix(vec3(0.048, 0.052, 0.115), vec3(0.078, 0.072, 0.156), smoothstep(5.5, 32.0, depth));
+    meadowCol = mix(meadowCol, volFogTone, distFog * 0.93);
+
+    // Layered fallback for WebGL 1.
+    if (uMesh < 0.5) {
+    float sliceStep = 0.375;
     float baseSlice = floor(walkZ / sliceStep);
-    float grassSlices = uQuality > 0.25 ? 16.0 : 10.0;
-    for (int si = 16; si >= 1; si--) {
-      if (float(si) > grassSlices) continue;
-      float rowWorldZ = (baseSlice + float(si)) * sliceStep;
-      float dz = rowWorldZ - walkZ;
-      if (dz < 0.56) continue;
+    float maxSlices = uQuality > 0.6 ? 20.0 : (uQuality > 0.2 ? 15.0 : 10.0);
 
-      float rowBaseY = horizY - 0.88 / dz;
-      float rowScale = 1.0 / dz;
-      // Scale height softly downward with distance so blades never form a flat horizontal shelf!
-      float nearBoost = smoothstep(7.8, 1.4, dz);
-      float maxBladeH = mix(0.22, 0.52, nearBoost) * rowScale;
-      float hRel = p.y - rowBaseY;
-      if (hRel < -0.02 * rowScale || hRel > maxBladeH * 1.24) continue;
+    for (int si = 22; si >= 1; si--) {
+      if (float(si) > maxSlices) continue;
+      float rowAnchorZ = (baseSlice + float(si)) * sliceStep;
+      float dzBase = rowAnchorZ - walkZ;
+      rowAnchorZ = mod(rowAnchorZ,24.0);
+      if (dzBase < 0.42) continue;
 
-      float rowX = p.x * dz * 1.18 + camOffX;
-      // Gently taper blade height & density along the winding moonlit path edges
-      float rowPathDist = abs(rowX - meadowPathCenter(rowWorldZ));
-      float pathKeep = smoothstep(pathHalfW * 0.46, pathHalfW * 1.32, rowPathDist);
-      if (pathKeep < 0.05) continue;
+      float rowScaleBase = 1.0 / dzBase;
+      float rowXApprox = p.x * dzBase * 1.24 + camOffX;
+      float terrainElev = polarRidgeHeight(vec2(rowXApprox, rowAnchorZ)) * 0.072;
+      float rowBaseYApprox = horizY - (camH - terrainElev) * rowScaleBase;
 
-      // Macro clump undulation breaks up horizontal rows into rolling natural meadow tufts
-      float clumpNoise = 0.48 + 0.62 * vnoise(vec2(rowX * 0.72, rowWorldZ * 0.52));
-      float rowFog = exp(-dz * 0.165);
-      float rowGust = sin(rowWorldZ * 0.46 + rowX * 0.58 - t * (1.9 + energy * 1.1));
+      float nearDetail = 1.0 - smoothstep(0.9, 8.2, dzBase);
+      float maxBladeH = mix(0.16, 0.37, nearDetail) * rowScaleBase;
+      float hBand = p.y - rowBaseYApprox;
+      if (hBand < -0.07 * rowScaleBase || hBand > maxBladeH * 1.24) continue;
 
-      // Two interleaved slender curved blade sub-layers per row for dense silky foliage!
+      // Natural slightly lower grass swale along center forward sightline (no bare dirt strip!)
+      float swaleDist = abs(rowXApprox - meadowPathCenter(rowAnchorZ));
+      float swaleOpen = smoothstep(0.08, 1.25, swaleDist);
+      float centerScale = mix(0.50, 1.06, swaleOpen);
+
+      float clumpMod = 0.56 + 0.58 * vnoise(vec2(rowXApprox * 0.65, rowAnchorZ * 0.52));
+      float botanicalPatch = vnoise(vec2(rowXApprox * 0.26 + 4.2, rowAnchorZ * 0.22));
+      float rowFog = 1.0 - exp(-dzBase * 0.108);
+
+      float sliceWindPhase = rowAnchorZ * 0.34 + rowXApprox * 0.44 - t * 7.0;
+      float sliceGust = sin(sliceWindPhase) * 0.66 + cos(rowAnchorZ * 0.50 - t * 4.0) * 0.34;
+      float gust01 = clamp(sliceGust * 0.5 + 0.5, 0.0, 1.0);
+      float windSpecBase = gust01 * gust01 * sqrt(gust01);
+
+      // 2 High-Density Crisscrossing World-Sheared Layers (slender fescue blades + weeds + 3D wildflowers)
       for (int li = 0; li < 2; li++) {
         float fl = float(li);
-        float cellFreq = (li == 0 ? 10.5 : 14.2) + float(si) * 0.22;
-        float gx = rowX * cellFreq + hash21(vec2(rowWorldZ, 3.7 + fl * 5.3)) * 17.0;
+        float layerHApprox = maxBladeH * (li == 0 ? 0.82 : 1.04);
+        float hNorm = clamp(hBand / max(0.002, layerHApprox), 0.0, 1.0);
+        // Fast cubic-quadratic arch (h^1.6 approximated in 2 ops: h * sqrt(h)!)
+        float hShearCurve = hNorm * sqrt(hNorm);
+
+        // Opposite splay directions between li=0 and li=1 create organic crisscrossing grass tufts
+        float layerSplay = li == 0 ? -0.115 : 0.095;
+        float swalePart = sign(rowXApprox - meadowPathCenter(rowAnchorZ)) * (1.0 - swaleOpen) * 0.085;
+        float worldWindBend = (layerSplay + swalePart + sliceGust * (0.175 + 0.065 * energy)) * hShearCurve;
+        float shearedWorldX = rowXApprox - worldWindBend;
+
+        // Higher cell frequency -> slender, hair-fine photorealistic meadow blades instead of chunky leaves
+        float cellFreq = (li == 0 ? 25.5 : 20.5) + float(si) * 0.22;
+        float rowSeed = hash21(vec2(rowAnchorZ, 3.7 + fl * 6.1));
+        float gx = shearedWorldX * cellFreq + rowSeed * 19.0;
         float cellId = floor(gx);
         float cellU = fract(gx) - 0.5;
-        float rnd = hash21(vec2(cellId + fl * 3.1, rowWorldZ * (1.37 + fl * 0.41)));
-        float rnd2 = hash21(vec2(cellId + 7.1 + fl * 2.7, rowWorldZ * 2.13));
 
-        float bHeight = maxBladeH * clumpNoise * mix(0.32, 1.08, rnd * (0.45 + 0.55 * rnd2)) * mix(0.50, 1.06, pathKeep);
-        float hFrac = hRel / max(0.002, bHeight);
-        if (hFrac < 0.0 || hFrac > 1.0) continue;
+        vec2 rPair = hash22(vec2(cellId + fl * 5.3, rowAnchorZ * (1.31 + fl * 0.47)));
+        float rnd = rPair.x;
+        float rnd2 = rPair.y;
+        float species = hash21(vec2(cellId * 1.73 + fl * 11.0, rowAnchorZ * 0.89));
 
-        // Graceful parabolic wind bend — silky curved grass sweeping in unison with subtle jitter
-        float leanBase = (rnd2 - 0.42) * 0.55;
-        float bend = (leanBase + rowGust * (0.42 + 0.18 * energy)) * (hFrac * hFrac * 1.25);
-        float halfWidth = mix(0.20, 0.011, pow(max(0.001, hFrac), 0.72)) * mix(0.72, 1.08, rnd);
-        float distFromBlade = abs(cellU - (rnd - 0.5) * 0.22 - bend);
-        float bladeMask = (1.0 - smoothstep(halfWidth * 0.25, halfWidth * 1.12, distFromBlade)) * pathKeep;
-        if (bladeMask < 0.03) continue;
+        // Per-blade Z-depth jitter breaks any horizontal row alignment
+        float dz = max(0.40, dzBase + (rnd2 - 0.5) * sliceStep * 0.90);
+        float rowScale = 1.0 / dz;
+        float rootY = horizY - (camH - terrainElev) * rowScale;
+        float hRel = p.y - rootY;
+        if (hRel < 0.0) continue;
 
-        // Moonlit meadow palette: rich deep moss base -> emerald mid -> silver-lavender wind crest tips
-        float tipGlow = hFrac * hFrac;
-        vec3 baseShade = li == 0 ? vec3(0.016, 0.048, 0.058) : vec3(0.022, 0.068, 0.072);
-        vec3 midShade = li == 0
-          ? mix(vec3(0.038, 0.155, 0.125), vec3(0.068, 0.225, 0.175), rnd2)
-          : mix(vec3(0.062, 0.228, 0.178), vec3(0.112, 0.305, 0.238), rnd2);
-        vec3 tipShade = mix(vec3(0.32, 0.58, 0.46), vec3(0.68, 0.58, 0.94), 0.38 + 0.36 * max(0.0, rowGust));
-        vec3 bCol = mix(baseShade, midShade, smoothstep(0.0, 0.58, hFrac));
-        bCol = mix(bCol, tipShade, tipGlow * (li == 0 ? 0.48 : 0.72));
+        bool isWeedPlume = (li == 1 && species > 0.895 && swaleOpen > 0.28);
+        bool isWildflower = (li == 1 && species < 0.078 && swaleOpen > 0.36 && dz > 0.72 && dz < 6.8);
 
-        // Delicate glowing moonlit lavender / pearl / buttercup wildflowers on flanking clumps
-        if (li == 1 && rnd > 0.90 && hFrac > 0.72 && rowPathDist > pathHalfW * 1.05) {
-          vec3 flowerCol = rnd2 > 0.62 ? vec3(0.92, 0.82, 1.0) : (rnd2 > 0.28 ? vec3(0.99, 0.92, 0.72) : vec3(0.82, 0.74, 1.0));
-          bCol = mix(bCol, flowerCol, smoothstep(0.72, 0.90, hFrac));
+        float layerHMult = li == 0 ? 0.80 : (isWeedPlume ? 1.26 : (isWildflower ? 0.92 : 1.0));
+        float bHeight = maxBladeH * clumpMod * centerScale * layerHMult * mix(0.34, 1.08, rnd * (0.38 + 0.62 * rnd2));
+        float hFrac = hRel / max(0.0015, bHeight);
+        if (hFrac > (isWildflower ? 1.15 : 1.0)) continue;
+
+        float hClamped = min(1.0, hFrac);
+        float hSq = hClamped * hClamped;
+        float indivCurve = hClamped * sqrt(hClamped);
+        float tipFlutter = sin(t * (22.0 + floor(rnd2 * 12.0)) + cellId * 2.3) * 0.065 * max(0.0, sliceGust + 0.45);
+        float indivLean = ((rnd2 - 0.5) * 0.48 + (isWeedPlume ? sliceGust * 0.22 : 0.0) + tipFlutter) * indivCurve;
+        float rootXCell = (rnd - 0.5) * 0.24;
+        float dxCell = cellU - rootXCell - indivLean;
+
+        // --- A) Slender 3D Arching Blade & Feathery Wild-Oat Panicle Geometry ---
+        float bladeMask = 0.0;
+        float uCross = 0.0;
+        float plumeWisps = 0.0;
+
+        if (hFrac <= 1.0) {
+          float baseHalfW = (li == 0 ? 0.165 : (isWeedPlume ? 0.082 : (isWildflower ? 0.070 : 0.148))) * mix(0.72, 1.16, rnd);
+          float taper = sqrt(hClamped) * (0.35 + 0.65 * hClamped);
+          float halfW = max(0.005, baseHalfW * (1.0 - 0.93 * taper));
+          uCross = clamp(dxCell / max(0.003, halfW), -1.0, 1.0);
+          float aaEdge = max(halfW * 0.36, 0.013);
+          bladeMask = 1.0 - smoothstep(max(0.0, halfW - aaEdge), halfW + aaEdge * 0.55, abs(dxCell));
+
+          // Delicate airy wild-oat / reed panicle spikelets arching above the grass canopy
+          if (isWeedPlume && hFrac > 0.54) {
+            float pT = (hFrac - 0.54) / 0.46;
+            float env = sin(pT * 3.14159265) * (1.0 - pT * 0.22);
+            float wispW = baseHalfW * 2.95 * env;
+            float sideDist = abs(dxCell);
+            if (sideDist < wispW) {
+              float awnCoord = hFrac * 58.0 - sideDist * 16.0 + rnd * 9.0;
+              float awnThreads = smoothstep(0.28, 0.86, 0.5 + 0.5 * sin(awnCoord * 6.28318));
+              float wispFade = (1.0 - smoothstep(wispW * 0.22, wispW, sideDist)) * env;
+              float wispAlpha = wispFade * (0.36 + 0.58 * awnThreads);
+              plumeWisps = wispAlpha;
+              bladeMask = max(bladeMask, wispAlpha * 0.86);
+              uCross = clamp(dxCell / max(0.005, wispW), -1.0, 1.0);
+            }
+          }
         }
 
-        vec3 foggedBlade = mix(fogViolet, bCol, rowFog);
-        meadowCol = mix(meadowCol, foggedBlade, clamp(bladeMask * (li == 0 ? 0.82 : 0.94), 0.0, 1.0));
+        // --- B) True 3D Perspective-Foreshortened Wildflowers (facing skyward with 3D calyx cup) ---
+        float flowerMask = 0.0;
+        vec3 flowerLit = vec3(0.0);
+        if (isWildflower && hFrac > 0.80) {
+          float tipLean = ((rnd2 - 0.5) * 0.48 + tipFlutter);
+          vec2 fUv = vec2(
+            (cellU - rootXCell - tipLean) / max(0.075, cellFreq * rowScale * 0.13),
+            (hRel - bHeight * 0.97) / max(0.0032, rowScale * 0.13)
+          );
+          fUv = rot2((rnd - 0.5) * 0.65 + sliceGust * 0.22) * fUv;
+          vec2 fDisk = vec2(fUv.x, fUv.y * mix(2.25, 3.25, rnd2));
+          float fR = length(fDisk);
+          if (fR < 0.22) {
+            float invFR = inversesqrt(max(0.00002, fR * fR));
+            vec2 fDir = fDisk * invFR;
+            float ang = atan(fDir.y, fDir.x) + rnd * 6.28318;
+            float petalWave = 0.78 + 0.22 * cos(ang * 5.0);
+            float maxPetalR = (0.105 + 0.042 * rnd2) * petalWave;
+            flowerMask = 1.0 - smoothstep(maxPetalR * 0.60, maxPetalR, fR);
+
+            vec2 calyxUv = vec2(fUv.x * 1.6, (fUv.y + 0.022) * 2.2);
+            float calyxMask = (1.0 - smoothstep(0.028, 0.052, length(calyxUv))) * step(fUv.y, 0.005);
+
+            if (flowerMask > 0.02 || calyxMask > 0.02) {
+              vec3 petalBase = rnd2 > 0.56
+                ? vec3(0.36, 0.32, 0.62)
+                : (rnd2 > 0.24 ? vec3(0.44, 0.50, 0.72) : vec3(0.52, 0.50, 0.44));
+              float centerCup = 1.0 - smoothstep(0.0, maxPetalR * 0.36, fR);
+              float petalRim = smoothstep(maxPetalR * 0.38, maxPetalR * 0.94, fR);
+              float moonFace = clamp(0.50 - fDir.x * 0.32 + fDir.y * 0.38, 0.20, 1.0);
+              flowerLit = petalBase * (0.44 + 0.64 * moonFace) + vec3(0.46, 0.62, 0.92) * petalRim * 0.38;
+              flowerLit = mix(flowerLit, vec3(0.28, 0.22, 0.10), centerCup * 0.75);
+              flowerLit = mix(flowerLit, vec3(0.022, 0.065, 0.052), calyxMask * (1.0 - flowerMask * 0.6));
+              flowerMask = max(flowerMask, calyxMask * 0.85);
+            }
+          }
+        }
+
+        float totalMask = max(bladeMask, flowerMask);
+        if (totalMask < 0.025) continue;
+
+        // --- C) Foliage Shading (fast polynomial Fresnel & SSS + cold moonlight rim) ---
+        float rootAO = smoothstep(0.0, 0.46, hClamped);
+        float absU = abs(uCross);
+        float midrib = 1.0 - 0.18 * (1.0 - min(1.0, absU * 2.2));
+        float edgeFresnel = absU * absU * sqrt(max(0.0001, absU));
+        float moonSide = 0.58 + 0.42 * clamp(-uCross * 0.85 + sliceGust * 0.48, -1.0, 1.0);
+        float coldRim = edgeFresnel * moonSide * smoothstep(0.16, 0.96, hClamped);
+        float windSpec = windSpecBase * smoothstep(0.26, 1.0, hClamped);
+
+        vec3 LushRoot = vec3(0.008, 0.020, 0.024);
+        vec3 LushMid = mix(vec3(0.020, 0.088, 0.068), vec3(0.032, 0.118, 0.084), rnd2);
+        vec3 OliveDry = vec3(0.058, 0.078, 0.054);
+        vec3 bladeBody = mix(LushMid, OliveDry, smoothstep(0.48, 0.90, botanicalPatch) * 0.62 + (isWeedPlume ? 0.52 : 0.0));
+        vec3 bladeCol = mix(LushRoot, bladeBody, smoothstep(0.0, 0.66, hClamped)) * midrib;
+
+        float sss = hSq * (0.32 + 0.68 * windSpec);
+        bladeCol += vec3(0.026, 0.064, 0.078) * sss;
+        bladeCol += vec3(0.018, 0.018, 0.050) * rootAO;
+
+        vec3 rimTone = mix(vec3(0.44, 0.66, 0.96), vec3(0.64, 0.60, 0.96), 0.30 + 0.28 * rnd);
+        float layerRimScale = li == 0 ? 0.32 : 0.64;
+        bladeCol += rimTone * coldRim * layerRimScale * (1.0 + windSpec * 0.52);
+
+        if (plumeWisps > 0.01) {
+          vec3 panicleCol = vec3(0.14, 0.15, 0.14) + rimTone * (0.32 + 0.34 * windSpec);
+          bladeCol = mix(bladeCol, panicleCol, plumeWisps * 0.78);
+        }
+        bladeCol *= mix(0.32, 1.0, rootAO);
+
+        vec3 elemCol = mix(bladeCol, flowerLit, step(bladeMask, flowerMask) * flowerMask);
+
+        float sliceMist = exp(-max(0.0, hRel) * (11.0 + dz * 1.8)) * smoothstep(2.4, 11.0, dz) * 0.34;
+        elemCol = mix(elemCol, vec3(0.082, 0.086, 0.172), sliceMist);
+        vec3 foggedElem = mix(elemCol, volFogTone, clamp(rowFog * 0.90, 0.0, 0.95));
+
+        meadowCol = mix(meadowCol, foggedElem, clamp(totalMask * (li == 0 ? 0.88 : 0.95), 0.0, 1.0));
       }
     }
 
-    // Soft bottom vignette beneath composer so buttons always pop cleanly
-    float bottomCalm = 0.64 + 0.36 * smoothstep(0.0, 0.17, uv01.y);
-    float terrainMask = 1.0 - smoothstep(-0.012, 0.016, dy);
-    col = mix(col, meadowCol * bottomCalm, terrainMask);
+    }
+    // Drifting low-lying 3D volumetric mist ribbons weaving softly across meadow hollows
+    float mistRibbon = fbm2(vec2(worldX * 0.26 - sin(t) * 0.36, worldZ * 0.18 - cos(t) * 0.15));
+    float mistDensity = smoothstep(0.44, 0.88, mistRibbon) * smoothstep(1.8, 14.0, depth) * exp(-depth * 0.045);
+    meadowCol = mix(meadowCol, vec3(0.084, 0.084, 0.176), mistDensity * 0.34);
+
+    float bottomGrounding = 0.74 + 0.26 * smoothstep(0.0, 0.15, uv01.y);
+    float terrainMask = 1.0 - smoothstep(-0.008, 0.032, dy);
+    col = mix(col, meadowCol * bottomGrounding, terrainMask);
   }
 
-  // Calm readability cushion strictly behind the centered greeting when reading active task threads
-  vec2 cDelta = p * vec2(0.88, 1.15);
-  float readQuiet = exp(-dot(cDelta, cDelta) * 2.4) * uReading;
-  col = mix(col, vec3(0.048, 0.025, 0.115), readQuiet * 0.42);
+  // Integrate a shallow layer of drifting fog along the sight line.
+  if (abs(dy) < .16 && uQuality > .25) {
+    float reach = min(36., .49 / max(.01,-dy));
+    float tau = 0.;
+    for (int i=0;i<6;i++) {
+      float d = reach * (float(i)+.5)/6.;
+      float h = .49 + dy*d;
+      float n = vnoise(vec2(p.x*d*.28+.28*sin(t),d*.16+.35*cos(t)));
+      tau += exp(-max(0., h-.14)*2.7)*n*n;
+    }
+    float extinction = (1.-exp(-tau*reach*.017))*(1.-smoothstep(.04,.16,abs(dy)));
+    col = mix(col,vec3(.22,.204,.35),extinction);
+  }
+  // Continuous atmospheric horizon volumetric glow tying sky, hills & grass seamlessly together
+  col += vec3(0.056, 0.050, 0.128) * exp(-abs(dy) * 18.0) * 0.26;
 
-  // Subtle moonlight lavender twinkle along the lower meadow mist
-  col += vec3(0.32, 0.16, 0.52) * exp(-abs(dy) * 22.0) * 0.16;
+  // Sparse, periodic motes drift in small orbits above the grass.
+  if (p.y < .06 && p.y > -.31) for (int j=0; j<9; ++j) {
+    float i=float(j);
+    vec2 center = vec2(fract(i*.618+.12)*1.68-.84,-.22+.21*fract(i*.38));
+    center += vec2(.027*sin(i*5.+2.*t),.039*cos(i+3.*t));
+    vec2 dv = p-center;
+    float d2 = dot(dv,dv);
+    if (d2 > .0015) continue;
+    float pulse = pow(.5+.5*sin(4.*t+i*2.),3.);
+    col += vec3(1.,.74,.27)*pulse*(1.6*exp(-d2*330000.)+.12*exp(-d2*7900.));
+  }
+  // Calm readability cushion strictly when reading active multi-turn task threads
+  vec2 cDelta = pIn * vec2(0.88, 1.15);
+  float readQuiet = exp(-dot(cDelta, cDelta) * 2.4) * uReading;
+  col = mix(col, vec3(0.018, 0.015, 0.054), readQuiet * 0.42);
 
   if (light > 0.001) {
     float luma = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
-    vec3 skyMist = mix(vec3(0.955, 0.942, 0.988), vec3(0.882, 0.858, 0.955), clamp(skyT, 0.0, 1.0));
-    vec3 sageGround = mix(vec3(0.82, 0.90, 0.87), vec3(0.56, 0.72, 0.66), clamp(luma * 1.4, 0.0, 1.0));
-    vec3 lCol = dy < 0.0 ? mix(skyMist, sageGround, smoothstep(0.0, 0.25, -dy) * 0.62) : skyMist;
+    vec3 skyMist = mix(vec3(0.955, 0.945, 0.990), vec3(0.875, 0.855, 0.958), clamp(skyT, 0.0, 1.0));
+    vec3 sageGround = mix(vec3(0.80, 0.88, 0.86), vec3(0.50, 0.66, 0.62), clamp(luma * 1.5, 0.0, 1.0));
+    vec3 lCol = dy < 0.0 ? mix(skyMist, sageGround, smoothstep(0.0, 0.24, -dy) * 0.65) : skyMist;
     col = mix(col, clamp(lCol, 0.0, 1.0), light);
   }
   return col;
 }
 
 void main() {
+  if (uBake.x > 0.) {
+    vec2 ray = (vUv-vec2(.5,.10))*uBake;
+    vec4 light = galaxy(ray,clamp((ray.y+.082)*1.62,0.,1.),0.,0.);
+    gl_FragColor = vec4(sqrt(max(light.rgb,vec3(0.)))*.5,light.a);
+    return;
+  }
   vec2 uv01 = gl_FragCoord.xy / max(uRes, vec2(1.0));
   vec2 p = (gl_FragCoord.xy - vec2(0.5, uFocusY) * uRes) / max(min(uRes.x, uRes.y), 1.0);
 
@@ -11577,7 +11853,7 @@ void main() {
     col += prism * wave * (uLight > 0.5 ? 0.22 : 0.76);
   }
 
-  // Single-Pass Direct Mode (Tier 0 guaranteed 60-120 FPS on low-power GPUs: ACES tone map directly to screen!)
+  // Single-Pass Direct Mode (Tier 0 ACES tone map directly to screen!)
   if (uDirect > 0.5) {
     vec2 delta = uv01 - vec2(0.5, uFocusY);
     float r2 = dot(delta, delta);
@@ -11588,6 +11864,10 @@ void main() {
       vec3 x = col * expScale;
       vec3 mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
       float vig = 1.0 - smoothstep(0.34, 0.98, r2) * 0.16;
+      if (uExtended > 0.5) {
+        vec3 signal = mapped * mapped + 1.8 * max(col - 0.65, vec3(0.));
+        mapped = 0.5 * sqrt(max(signal, vec3(0.)));
+      }
       col = mix(mapped * vig, col, uLight);
     }
     if (uLight > 0.01) {
@@ -11600,9 +11880,9 @@ void main() {
 
   // Encode wide-range HDR color into RGBA8 + dedicated alpha emissive bloom mask
   float peak = max(col.r, max(col.g, col.b));
-  float hdrMask = clamp((peak - 0.46) * 0.92, 0.0, 1.0) * mix(1.0, 0.20, uLight);
-  vec3 encoded = col / (1.0 + col * 0.42);
-  gl_FragColor = vec4(clamp(encoded, 0.0, 1.0), hdrMask);
+  float hdrMask = clamp((peak - 0.42) * 0.96, 0.0, 1.0) * mix(1.0, 0.20, uLight);
+  vec3 encoded = col / (1.0 + col * 0.34);
+  gl_FragColor = vec4(mix(clamp(encoded,0.0,1.0),encoded,uMode),hdrMask);
 }
 `;
       const BLOOM_H_FRAG = `
@@ -11645,6 +11925,9 @@ varying vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform sampler2D uFlare;
+uniform vec2 uTexel;
+uniform float uMode;
+uniform float uExtended;
 uniform float uTime;
 uniform float uWarp;
 uniform float uLight;
@@ -11668,7 +11951,7 @@ vec3 acesTone(vec3 x) {
 
 vec3 unpackHdr(vec3 c) {
   float m = max(c.r, max(c.g, c.b));
-  return c / max(0.14, 1.0 - m * 0.42);
+  return c / max(vec3(0.12), 1.0 - mix(vec3(m),c,uMode) * 0.34);
 }
 
 void main() {
@@ -11678,7 +11961,7 @@ void main() {
   if (uWarp < 0.001 && r2 < 0.08) {
     rawScene = texture2D(uScene, vUv).rgb;
   } else {
-    float ca = (0.0016 + uWarp * 0.015) * r2;
+    float ca = (0.0014 + uWarp * 0.015) * r2;
     vec2 dir = delta * ca;
     float sr = texture2D(uScene, clamp(vUv + dir, vec2(0.001), vec2(0.999))).r;
     float sg = texture2D(uScene, vUv).g;
@@ -11687,29 +11970,193 @@ void main() {
   }
   vec3 scene = unpackHdr(rawScene);
 
+  // Subtle Cinema Lens Peripheral Depth-of-Field (DoF) in Task Mode:
+  // Keeps the central forward-extending focal corridor razor-sharp 4K while gently
+  // softening close peripheral grass edges & outer corners like a 35mm f/1.8 prime lens.
+  if (uMode > 0.02) {
+    vec2 focalDelta = (vUv - vec2(0.5, 0.43)) * vec2(1.18, 0.96);
+    float outerPeriphery = smoothstep(0.32, 0.86, length(focalDelta));
+    float closeForegroundEdge = (1.0 - smoothstep(0.02, 0.28, vUv.y)) * smoothstep(0.16, 0.62, abs(vUv.x - 0.5));
+    float coc = clamp(outerPeriphery * 0.68 + closeForegroundEdge * 0.62, 0.0, 1.0) * uMode;
+    if (coc > 0.06 && vUv.y < .53) {
+      vec2 blurRad = uTexel * (1.5 + coc * 4.2);
+      vec3 dofAcc = scene * 1.15;
+      float wSum = 1.15;
+      for (int k = 0; k < 4; k++) {
+        float fk = float(k);
+        float ang = fk * 2.39996323;
+        float rTap = sqrt((fk + 0.5) / 4.0);
+        vec2 tapUv = clamp(vUv + vec2(cos(ang), sin(ang)) * rTap * blurRad, vec2(0.001), vec2(0.999));
+        vec3 sTap = unpackHdr(texture2D(uScene, tapUv).rgb);
+        // Subtle bokeh highlight emphasis
+        float w = 1.0 + max(sTap.r, max(sTap.g, sTap.b)) * 0.35;
+        dofAcc += sTap * w;
+        wSum += w;
+      }
+      scene = mix(scene, dofAcc / wSum, coc * 0.82);
+    }
+  }
+
   vec3 bloom = texture2D(uBloom, vUv).rgb;
   vec3 flare = texture2D(uFlare, vUv).rgb;
 
-  float bloomGain = mix(0.68, 0.14, uLight) * (1.0 - uReading * 0.38);
-  vec3 col = scene + bloom * (0.76 * bloomGain) + flare * (0.20 * bloomGain);
+  float bloomGain = mix(0.72, 0.14, uLight) * (1.0 - uReading * 0.38);
+  vec3 col = scene + bloom * (0.78 * bloomGain) + flare * (0.18 * bloomGain);
 
   float dxC = delta.x * 2.45;
   float readCorridor = exp(-(dxC * dxC)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
   if (uLight < 0.99) {
-    float expScale = mix(1.02, 0.86, uReading) * mix(1.0, 1.0 - 0.36 * readCorridor, uReading);
+    float expScale = mix(1.06, 0.88, uReading) * mix(1.0, 1.0 - 0.36 * readCorridor, uReading);
     vec3 mapped = acesTone(col * expScale);
-    float vig = 1.0 - smoothstep(0.34, 0.98, r2) * 0.16;
-    col = mix(mapped * vig, col, uLight);
+    float vig = 1.0 - smoothstep(0.30, 0.98, r2) * mix(0.16, 0.22, uMode);
+    if (uExtended > 0.5) {
+        vec3 signal = mapped * mapped + 1.8 * max(col - 0.65, vec3(0.));
+        mapped = 0.5 * sqrt(max(signal, vec3(0.)));
+      }
+      col = mix(mapped * vig, col, uLight);
   }
   if (uLight > 0.01) {
     vec3 calmPearl = vec3(0.968, 0.984, 0.996);
     col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.48), uLight);
   }
 
-  float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7)) - 0.5) / 255.0;
+  float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7) * (1.0-uMode)) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
 }
 `;
+      // A 24 m strip slides under a stationary camera every 32 seconds.
+      // Integer cell IDs, not screen positions, determine the species and shape.
+      const PLANT_VERT = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec4 camera; // phase, focus, width / short edge, height / short edge
+uniform int columns, rows, part;
+out vec3 radiance;
+out vec2 surface;
+out float haze;
+const float TAU = 6.28318530718;
+float randomCell(uint n) {
+  n ^= n >> 16u; n *= 0x7feb352du;
+  n ^= n >> 15u; n *= 0x846ca68bu;
+  return float(n ^ (n >> 16u)) / 4294967296.0;
+}
+void main() {
+  float a = camera.x;
+  int id = gl_InstanceID;
+  // Additional draws trace five curved petals or eight oat spikelets per stem.
+  int lobe = 0;
+  if (part > 0) {
+    int count = part == 1 ? 5 : 8;
+    lobe = id % count;
+    int perRow = part == 1 ? 2 : 6;
+    int stem = id / count;
+    int band = stem / perRow;
+    int wrapped = (band + int(floor(camera.x * float(2*rows)/TAU))) % (rows*2);
+    int offset = int(randomCell(uint(wrapped+91))*float(columns));
+    id = band*columns + (offset + (stem%perRow)*columns/perRow + (part==2 ? 9 : 0)) % columns;
+  }
+  int stride = rows * 2;
+  float travel = a * float(stride) / TAU;
+  int row = id / columns;
+  int cell = (row + int(floor(travel))) % stride;
+  uint seed = uint(cell * columns + id % columns) * 7u;
+  float r = randomCell(seed+1u), s = randomCell(seed+2u), k = randomCell(seed+3u);
+  float z = (float(row) + randomCell(seed+4u) - fract(travel)) * 12.0 / float(rows);
+  float x = (float(id % columns) + randomCell(seed+5u)) * 16.0 / float(columns) - 8.0;
+  gl_Position = vec4(2.,2.,2.,1.);
+  if (z < 0.22 || abs(x) > z*camera.z*0.53+0.55) return;
+  float w = TAU * (float(cell) + randomCell(seed+4u)) / float(stride);
+  float path = smoothstep(0.08,0.87,abs(x - 0.32*sin(2.*w) - 0.19*cos(3.*w)));
+  float clump = 0.5 + 0.28*sin(x*5.+w*9.) + 0.22*cos(x*8.-w*14.);
+  float gust = 0.65*sin(x*1.83+w*5.-a*7.) + 0.35*cos(x*3.1-w*9.+a*5.);
+  float h = (0.135 + 0.21*r + 0.09*clump) * mix(0.37,1.,path);
+  // Anchor rare species to the wrapped cell, including the petal draw.
+  int start = int(randomCell(uint(cell+91))*float(columns));
+  int lane = (id%columns - start + columns)%columns;
+  bool flower = lane == 0 || lane == columns/2;
+  int oatLane = (lane+columns-9)%columns;
+  int spikeIndex = (oatLane*6+5)/columns;
+  bool oat = spikeIndex*columns/6 == oatLane;
+  if (part == 2 && !oat) return;
+  if (flower || oat) h *= flower ? 1.38 : 1.47;
+  float edge = float(gl_VertexID%2)*2.-1.;
+  float v = float(gl_VertexID/2)/4.;
+  float u = part == 0 ? v : (part == 1 ? 1. : 0.76+0.03*float(lobe));
+  float flex = u*u*(0.27*gust+0.13+0.05*sin(21.*a+k*TAU)+0.34*(s-0.5));
+  float width = (flower||oat ? 0.002 : (0.004+0.005*k))*(1.-0.95*u*u);
+  float y = -0.49 + 0.044*path*sin(2.3*x+3.*w) + h*u*(1.-0.48*flex*flex);
+  vec3 p = vec3(x+h*flex,y,z+h*(k-0.5)*u*u*0.55);
+  float angle = k*TAU+u*1.24;
+  p.xz += vec2(cos(angle),sin(angle))*edge*width;
+  vec3 leaf = mix(vec3(0.029,0.114,0.122),vec3(0.117,0.20,0.129),s);
+  vec3 coldRim = vec3(0.22,0.37,0.62)*pow(max(0.,cos(angle+flex)),6.);
+  radiance = (leaf*(0.55+0.48*clump+0.26*gust)+coldRim*0.66)*(.24+.76*u);
+  if (part == 1) {
+    float theta = float(lobe)*TAU/5.+s*TAU;
+    vec2 d = vec2(cos(theta),sin(theta));
+    vec2 petal = d*(v*0.032)+vec2(-d.y,d.x)*edge*0.011*sin(3.14159*v);
+    p += vec3(petal.x,petal.y*0.65+v*v*0.009,-petal.y*0.72);
+    radiance = mix(vec3(1.,0.60,0.13),mix(vec3(.41,.24,.75),vec3(.86,.83,1.),r),smoothstep(0.,.45,v));
+  } else if (part == 2) {
+    p.xy += vec2((float(lobe%2)-.5)*.029*v+edge*.003*sin(3.14159*v),.036*v);
+    radiance = vec3(.36,.32,.39)*(.66+.54*v);
+  }
+  surface = vec2(edge,v);
+  haze = 1.-exp(-0.10*z)*(1.-smoothstep(8.,11.9,z));
+  p.x -= 0.014*sin(3.*a)+0.006*cos(4.*a);
+  vec2 screen = p.xy/p.z;
+  screen.y += -0.082+0.0034*sin(6.*a)+0.0017*sin(3.*a+0.85);
+  float roll = sin(2.*a+0.4)*0.0042;
+  screen = mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*screen;
+  vec2 ndc = 2.*screen/camera.zw+vec2(0.,2.*camera.y-1.);
+  gl_Position = vec4(ndc*p.z,p.z-0.2,p.z);
+}`;
+      const PLANT_FRAG = `#version 300 es
+precision highp float;
+in vec3 radiance;
+in vec2 surface;
+in float haze;
+uniform vec4 finish; // task blend, direct output, theme, reading
+out vec4 pixel;
+void main() {
+  float edge = smoothstep(0.62,1.,abs(surface.x));
+  vec3 c = radiance*(.89+.11*cos(surface.x*6.28)) + vec3(.10,.18,.29)*edge*surface.y;
+  c = mix(c,vec3(.109,.119,.223),haze);
+  c *= 1.-.26*finish.w;
+  c = mix(c,vec3(.56,.72,.73)+c*.32,finish.z);
+  if (finish.y > .5 && finish.z < .5)
+    c = c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);
+  else if (finish.y < .5) c /= 1.+.34*c;
+  if (finish.y > 1.5) c *= .5;
+  pixel = vec4(c,finish.x);
+}`;
+
+      let plants, plantUniforms;
+      function drawPlants(phase, focus, mode, direct, light, reading, extended) {
+        if (!plants || mode < 0.001) return;
+        const columns = [160, 280, 416][shaderTier];
+        const rows = [112, 208, 320][shaderTier];
+        gl.useProgram(plants);
+        gl.uniform4f(plantUniforms.camera, phase, focus, sceneW / Math.min(sceneW,sceneH), sceneH / Math.min(sceneW,sceneH));
+        gl.uniform4f(plantUniforms.finish, mode*mode*(3-2*mode), direct ? (extended ? 2 : 1) : 0, light, reading);
+        gl.uniform1i(plantUniforms.columns, columns);
+        gl.uniform1i(plantUniforms.rows, rows);
+        gl.enable(gl.DEPTH_TEST);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        if (mode < 0.999) gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.colorMask(true,true,true,false);
+        for (let part=0; part<3; part++) {
+          gl.uniform1i(plantUniforms.part, part);
+          const count = columns*rows;
+          const instances = part === 0 ? count : part === 1 ? rows*10 : rows*48;
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 10, instances);
+        }
+        gl.colorMask(true,true,true,true);
+        gl.disable(gl.BLEND);
+        gl.disable(gl.DEPTH_TEST);
+      }
+
       let gl = null;
       let progScene = null;
       let progBloomH = null;
@@ -11720,6 +12167,28 @@ void main() {
       let uBloomH = null;
       let uBloomV = null;
       let uComp = null;
+      let atlas = null;
+      function bindGalaxy(mode) {
+        gl.activeTexture(gl.TEXTURE3);
+        if (mode > .001 && !atlas) {
+          const short = Math.min(glW,glH);
+          const sx = glW/short + .18, sy = glH/short * .84 + .28;
+          atlas = createFbo(Math.min(4096,Math.ceil(short*sx)),Math.min(3072,Math.ceil(short*sy)));
+          if (atlas) {
+            atlas.sx = sx;
+            atlas.sy = sy;
+            gl.bindFramebuffer(gl.FRAMEBUFFER,atlas.fb);
+            gl.viewport(0,0,atlas.w,atlas.h);
+            gl.uniform2f(uScene.uBake,sx,sy);
+            gl.uniform1f(uScene.uQuality,1);
+            gl.drawArrays(gl.TRIANGLES,0,3);
+            gl.uniform2f(uScene.uBake,0,0);
+          }
+        }
+        gl.bindTexture(gl.TEXTURE_2D,atlas?.tex || null);
+        gl.uniform2f(uScene.uAtlasSize,atlas?.sx || 0,atlas?.sy || 0);
+        gl.activeTexture(gl.TEXTURE0);
+      }
       let fboScene = null;
       let fboBloomA = null;
       let fboBloomB = null;
@@ -11733,7 +12202,7 @@ void main() {
       let lastCssW = 0;
       let lastCssH = 0;
       let renderScale = 1.0;
-      let shaderTier = 2; // 2 = RTX Ultra 4-Pass + Raytraced Refl, 1 = 120fps Analytical Refl + 4-Pass, 0 = Turbo Single-Pass Direct (guaranteed 60-120fps)
+      let shaderTier = 2; // 2 = RTX Ultra 4-Pass + Raytraced Refl, 1 = 120fps Analytical Refl + 4-Pass, 0 = Turbo Single-Pass Direct
       let directCanvasScaled = false;
       // AAA Dynamic Resolution & LOD Scaling (DRS 3.0) — strictly targets >= 60 FPS (ideally native 120 FPS)
       const intervals = new Float32Array(24);
@@ -11760,7 +12229,9 @@ void main() {
           warmupFrames -= 1;
           return true;
         }
-        if (ms < 3 || ms > 240) return true;
+        // Bound the impact of isolated stalls while still reacting to sustained overload.
+        if (ms < 3) return true;
+        ms = Math.min(ms,56);
         intervals[samples++] = ms;
         windowMs += ms;
         if (samples < intervals.length) return true;
@@ -11771,7 +12242,7 @@ void main() {
           const candidate = 1000 / hz;
           if (Math.abs(candidate - fast) < Math.abs(nativeBudget - fast)) nativeBudget = candidate;
         }
-        // Hard guarantee: budget is NEVER looser than 16.67ms (60 FPS minimum), while targeting native 120Hz when available!
+        // Frame target: budget is NEVER looser than 16.67ms (60 FPS minimum), while targeting native 120Hz when available!
         const budget = Math.min(1000 / 60, nativeBudget);
         const avgMs = windowMs / samples;
         const ratio = avgMs / budget;
@@ -11781,8 +12252,8 @@ void main() {
         slowWindows = ratio > 1.18 || below60 ? slowWindows + 1 : 0;
         samples = windowMs = 0;
 
-        const maxTier = bgQualityPreference === "balanced" ? 1 : 2;
-        const cap = bgQualityPreference === "balanced" ? 0.85 : 1.0;
+        const maxTier = quality() === "balanced" ? 1 : 2;
+        const cap = quality() === "balanced" ? 0.85 : 1.0;
         const floor = 0.50;
         if (shaderTier > maxTier) shaderTier = maxTier;
         const current = Math.min(cap, renderScale);
@@ -11794,7 +12265,7 @@ void main() {
             shaderTier = 1;
             renderScale = Math.min(cap, Math.max(0.84, current + 0.10));
           } else if (shaderTier === 1 && (below60 || (current <= 0.62 && avgMs > 15.2))) {
-            // Engage Tier 0 (Single-Pass Direct — guaranteed >= 60-120 FPS even on low-power GPUs!)
+            // Engage Tier 0 (Single-Pass Direct)
             shaderTier = 0;
             renderScale = Math.min(cap, Math.max(0.62, current));
           } else if (current > floor) {
@@ -11861,12 +12332,13 @@ void main() {
       function destroyFbo(f) {
         if (!gl || !f) return;
         try {
+          if (f.depth) gl.deleteRenderbuffer(f.depth);
           if (f.fb) gl.deleteFramebuffer(f.fb);
           if (f.tex) gl.deleteTexture(f.tex);
         } catch {}
       }
 
-      function createFbo(w, h) {
+      function createFbo(w, h, scene = false) {
         const tex = gl.createTexture();
         const fb = gl.createFramebuffer();
         if (!tex || !fb) return null;
@@ -11875,25 +12347,34 @@ void main() {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const half = scene && plants && gl.getExtension("EXT_color_buffer_float");
+        gl.texImage2D(gl.TEXTURE_2D, 0, half ? gl.RGBA16F : gl.RGBA, w, h, 0, gl.RGBA, half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        const depth = scene && plants ? gl.createRenderbuffer() : null;
+        if (depth) {
+          gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
+          gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
+          gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+        }
         const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.bindTexture(gl.TEXTURE_2D, null);
         if (!ok) {
+          if (depth) gl.deleteRenderbuffer(depth);
           gl.deleteFramebuffer(fb);
           gl.deleteTexture(tex);
           return null;
         }
-        return { fb, tex, w, h };
+        return { fb, tex, depth, w, h };
       }
 
       function rebuildFbos() {
         if (!gl || !glW || !glH) return false;
-        const isBalanced = bgQualityPreference === "balanced";
+        const isBalanced = quality() === "balanced";
         if (isBalanced && shaderTier > 1) shaderTier = 1;
-        const capLong = isBalanced ? 768 : 1080;
+        const capLong = isBalanced ? 1080 : shaderTier === 2 ? 3840 : 1920;
         const effectiveScale = isBalanced ? Math.min(renderScale, 0.85) : renderScale;
         const longEdge = Math.max(glW, glH);
         const baseScale = longEdge > capLong ? capLong / longEdge : 1.0;
@@ -11908,7 +12389,7 @@ void main() {
         destroyFbo(fboScene);
         destroyFbo(fboBloomA);
         destroyFbo(fboBloomB);
-        fboScene = createFbo(nextSW, nextSH);
+        fboScene = createFbo(nextSW, nextSH, true);
         fboBloomA = createFbo(nextBW, nextBH);
         fboBloomB = createFbo(nextBW, nextBH);
         if (!fboScene || !fboBloomA || !fboBloomB) {
@@ -11928,6 +12409,7 @@ void main() {
         // Size and sampler bindings stay constant between framebuffer rebuilds.
         gl.useProgram(progScene);
         gl.uniform2f(uScene.uRes, sceneW, sceneH);
+        gl.uniform1i(uScene.uGalaxy,3);
         gl.useProgram(progBloomH);
         gl.uniform1i(uBloomH.uTex, 0);
         gl.uniform2f(uBloomH.uTexel, 1 / bloomW, 1 / bloomH);
@@ -11938,6 +12420,7 @@ void main() {
         gl.uniform1i(uComp.uScene, 0);
         gl.uniform1i(uComp.uBloom, 1);
         gl.uniform1i(uComp.uFlare, 2);
+        gl.uniform2f(uComp.uTexel, 1 / sceneW, 1 / sceneH);
         return true;
       }
 
@@ -11946,7 +12429,7 @@ void main() {
           const opts = {
             alpha: false,
             antialias: false,
-            depth: false,
+            depth: true,
             stencil: false,
             desynchronized: true,
             powerPreference: "high-performance",
@@ -11956,6 +12439,12 @@ void main() {
           if (!gl) {
             bgRoot.dataset.glDiag = "no-context";
             return false;
+          }
+          plants = gl.drawArraysInstanced ? link(PLANT_VERT, PLANT_FRAG, "foliage") : null;
+          bgRoot.dataset.foliage = plants ? "mesh" : "layers";
+          if (plants) {
+            plantUniforms = {};
+            for (const key of ["camera","finish","columns","rows","part"]) plantUniforms[key] = gl.getUniformLocation(plants,key);
           }
           progScene = link(VERT_SRC, SCENE_FRAG, "scene");
           progBloomH = link(VERT_SRC, BLOOM_H_FRAG, "bloomH");
@@ -11973,8 +12462,12 @@ void main() {
           gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
           uScene = {
+            uGalaxy: gl.getUniformLocation(progScene,"uGalaxy"),
+            uAtlasSize: gl.getUniformLocation(progScene,"uAtlasSize"),
+            uBake: gl.getUniformLocation(progScene,"uBake"),
             uRes: gl.getUniformLocation(progScene, "uRes"),
             uTime: gl.getUniformLocation(progScene, "uTime"),
+            uExtended: gl.getUniformLocation(progScene, "uExtended"),
             uMode: gl.getUniformLocation(progScene, "uMode"),
             uEnergy: gl.getUniformLocation(progScene, "uEnergy"),
             uWarp: gl.getUniformLocation(progScene, "uWarp"),
@@ -11988,6 +12481,7 @@ void main() {
             uAuroraDrift: gl.getUniformLocation(progScene, "uAuroraDrift"),
             uScanPos: gl.getUniformLocation(progScene, "uScanPos"),
             uScanGlow: gl.getUniformLocation(progScene, "uScanGlow"),
+            uMesh: gl.getUniformLocation(progScene, "uMesh"),
             uTerrainOffset: gl.getUniformLocation(progScene, "uTerrainOffset")
           };
           uBloomH = {
@@ -12002,6 +12496,9 @@ void main() {
             uScene: gl.getUniformLocation(progComp, "uScene"),
             uBloom: gl.getUniformLocation(progComp, "uBloom"),
             uFlare: gl.getUniformLocation(progComp, "uFlare"),
+            uTexel: gl.getUniformLocation(progComp, "uTexel"),
+            uExtended: gl.getUniformLocation(progComp, "uExtended"),
+            uMode: gl.getUniformLocation(progComp, "uMode"),
             uTime: gl.getUniformLocation(progComp, "uTime"),
             uWarp: gl.getUniformLocation(progComp, "uWarp"),
             uLight: gl.getUniformLocation(progComp, "uLight"),
@@ -12032,6 +12529,7 @@ void main() {
 
       glCanvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
+        atlas = null;
         active = false;
         fboScene = fboBloomA = fboBloomB = null;
         bgRoot.classList.remove("has-webgl");
@@ -12045,13 +12543,15 @@ void main() {
       });
 
       let glResizeTimer = 0;
-      function applyGlResize(cssW, cssH) {
+      function applyGlResize(cssW, cssH, capture = false) {
         if (!active || !gl) return;
-        const maxDpr = cssW * cssH > 1_100_000 ? 1.0 : 1.25;
-        const scale = Math.min(window.devicePixelRatio || 1, maxDpr);
-        const nextW = Math.max(1, Math.round(cssW * scale));
-        const nextH = Math.max(1, Math.round(cssH * scale));
+        const maxDpr = quality() === "balanced" ? 1.25 : 2.0;
+        const scale = Math.min(window.devicePixelRatio || 1, maxDpr, 3840 / cssW, 2160 / cssH);
+        const nextW = capture ? 3840 : Math.max(1, Math.min(3840, Math.round(cssW * scale)));
+        const nextH = capture ? 2160 : Math.max(1, Math.min(2160, Math.round(cssH * scale)));
         if (nextW === glW && nextH === glH && fboScene) return;
+        destroyFbo(atlas);
+        atlas=null;
         glW = nextW;
         glH = nextH;
         directCanvasScaled = false;
@@ -12060,7 +12560,7 @@ void main() {
         rebuildFbos();
       }
 
-      function resize(cssW, cssH, { immediate = false } = {}) {
+      function resize(cssW, cssH, { immediate = false, capture = false } = {}) {
         lastCssW = cssW;
         lastCssH = cssH;
         if (!active || !gl) return;
@@ -12069,7 +12569,7 @@ void main() {
             clearTimeout(glResizeTimer);
             glResizeTimer = 0;
           }
-          applyGlResize(cssW, cssH);
+          applyGlResize(cssW, cssH, capture);
           return;
         }
         if (glResizeTimer) clearTimeout(glResizeTimer);
@@ -12079,17 +12579,20 @@ void main() {
         }, 120);
       }
 
-      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl) {
+      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl, extended = false) {
         if (!active || !gl || !fboScene || !fboBloomA || !fboBloomB) return;
 
         if (dtSec > 0 && !adaptResolution(dtSec * 1000)) return;
 
         // Pass 1: 3D Raytraced / Raymarched HDR Scene -> fboScene (or Direct Screen in Tier 0!)
         const isDirect = shaderTier === 0;
+        gl.useProgram(progScene);
+        bindGalaxy(modeVal);
         gl.bindFramebuffer(gl.FRAMEBUFFER, isDirect ? null : fboScene.fb);
         gl.viewport(0, 0, sceneW, sceneH);
         gl.useProgram(progScene);
         gl.uniform1f(uScene.uTime, t);
+        gl.uniform1f(uScene.uExtended, extended ? 1 : 0);
         gl.uniform1f(uScene.uMode, modeVal);
         gl.uniform1f(uScene.uEnergy, energyVal);
         gl.uniform1f(uScene.uWarp, warpVal);
@@ -12110,13 +12613,16 @@ void main() {
           t * 0.24 * flowSpeed + 1.2
         );
         gl.uniform2f(uScene.uAuroraDrift, t * 0.28, t * 0.19);
-        // Smooth continuous forward walking pace over the Astral Violet Meadow
-        const terrainGlide = t * (1.28 + energyVal * 1.15);
+        // Steady low-angle first-person forward glide through the 3D meadow
+        const phase = (t % 32) * (Math.PI / 16);
+        const terrainGlide = (t % 32) * 0.75;
+        gl.uniform1f(uScene.uMesh, plants ? 1 : 0);
         const scanSpeed = 4.2 + energyVal * 3.8;
         gl.uniform1f(uScene.uScanPos, (t * scanSpeed) % 26.0);
         gl.uniform1f(uScene.uScanGlow, 0.72 + energyVal * 0.55);
         gl.uniform2f(uScene.uTerrainOffset, ptrX * 0.9, terrainGlide);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        drawPlants(phase, focusYGl, modeVal, isDirect, lightVal, readingVal, extended);
         if (isDirect) return;
 
         // Pass 2: HDR Bright Extract + Wide Anamorphic Horizontal Lens Streak -> fboBloomA
@@ -12145,6 +12651,8 @@ void main() {
         gl.bindTexture(gl.TEXTURE_2D, fboBloomB.tex);
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, fboBloomA.tex);
+        gl.uniform1f(uComp.uExtended, extended ? 1 : 0);
+        gl.uniform1f(uComp.uMode, modeVal);
         gl.uniform1f(uComp.uTime, t);
         gl.uniform1f(uComp.uWarp, warpVal);
         gl.uniform1f(uComp.uLight, lightVal);
@@ -12168,7 +12676,111 @@ void main() {
         rebuildFbos,
         render
       };
-    })();
+  }
+
+  // =========================================================================
+  // 11b. Ultimate Dual-Mode Polar Aurora Canvas & WebGL2 Engine
+  //      Chat ("chat"): Volumetric Aurora Silk (layered borealis curtains, polar stardust, calm center)
+  //      Task ("task"): Astral Violet Meadow
+  // =========================================================================
+  const sciFiEngine = (() => {
+    const mainEl = q(".account-main", workspace);
+    if (!mainEl) return { sync() {} };
+
+    let bgRoot = q("#account-scifi-bg", mainEl);
+    if (!bgRoot) {
+      bgRoot = document.createElement("div");
+      bgRoot.className = "account-scifi-bg";
+      bgRoot.id = "account-scifi-bg";
+      bgRoot.setAttribute("aria-hidden", "true");
+
+      const chatLayer = document.createElement("div");
+      chatLayer.className = "scifi-layer scifi-chat-layer";
+      ["scifi-nebula scifi-nebula--a", "scifi-nebula scifi-nebula--b", "scifi-nebula scifi-nebula--c", "scifi-orbital scifi-orbital--outer", "scifi-orbital scifi-orbital--inner", "scifi-horizon-glow scifi-horizon-glow--chat"].forEach(cls => {
+        const d = document.createElement("div");
+        d.className = cls;
+        chatLayer.append(d);
+      });
+
+      const taskLayer = document.createElement("div");
+      taskLayer.className = "scifi-layer scifi-task-layer";
+      const aurora = document.createElement("div");
+      aurora.className = "scifi-task-aurora";
+      const grid = document.createElement("div");
+      grid.className = "scifi-holo-grid";
+      const brackets = document.createElement("div");
+      brackets.className = "scifi-hud-brackets";
+      brackets.append(document.createElement("i"), document.createElement("i"), document.createElement("i"), document.createElement("i"));
+      const beam = document.createElement("div");
+      beam.className = "scifi-scan-beam";
+      const glow = document.createElement("div");
+      glow.className = "scifi-horizon-glow scifi-horizon-glow--task";
+      taskLayer.append(aurora, grid, brackets, beam, glow);
+
+      const glCv = document.createElement("canvas");
+      glCv.className = "scifi-gl-canvas";
+      glCv.id = "account-scifi-gl-canvas";
+      const cv = document.createElement("canvas");
+      cv.className = "scifi-canvas";
+      cv.id = "account-scifi-canvas";
+      const sw = document.createElement("div");
+      sw.className = "scifi-transition-sweep";
+      sw.id = "account-scifi-sweep";
+      const vig = document.createElement("div");
+      vig.className = "scifi-readability-vignette";
+
+      bgRoot.append(glCv, chatLayer, taskLayer, cv, sw, vig);
+      mainEl.prepend(bgRoot);
+    }
+
+    let glCanvas = q("#account-scifi-gl-canvas", bgRoot);
+    if (!glCanvas) {
+      glCanvas = document.createElement("canvas");
+      glCanvas.className = "scifi-gl-canvas";
+      glCanvas.id = "account-scifi-gl-canvas";
+      bgRoot.prepend(glCanvas);
+    }
+    const canvas = q("#account-scifi-canvas", bgRoot);
+    const sweepEl = q("#account-scifi-sweep", bgRoot);
+    let hudEl = q("#account-scifi-hud", mainEl);
+    if (!hudEl) {
+      hudEl = document.createElement("div");
+      hudEl.className = "scifi-mode-hud";
+      hudEl.id = "account-scifi-hud";
+      hudEl.setAttribute("aria-hidden", "true");
+      const bl = document.createElement("span");
+      bl.className = "scifi-hud-bracket scifi-hud-bracket--l";
+      const br = document.createElement("span");
+      br.className = "scifi-hud-bracket scifi-hud-bracket--r";
+      const core = document.createElement("div");
+      core.className = "scifi-hud-core";
+      const kicker = document.createElement("div");
+      kicker.className = "scifi-hud-kicker";
+      kicker.id = "account-scifi-hud-kicker";
+      const title = document.createElement("div");
+      title.className = "scifi-hud-title";
+      title.id = "account-scifi-hud-title";
+      const bar = document.createElement("div");
+      bar.className = "scifi-hud-bar";
+      bar.append(document.createElement("i"));
+      core.append(kicker, title, bar);
+      hudEl.append(bl, core, br);
+      bgRoot.after(hudEl);
+    }
+    const hudKickerEl = q("#account-scifi-hud-kicker", hudEl);
+    const hudTitleEl = q("#account-scifi-hud-title", hudEl);
+    const ctx = canvas?.getContext?.("2d", { alpha: true });
+    if (!canvas || !ctx) return { sync() {} };
+
+    // 4-Pass Real-Time GPU WebGL2/WebGL1 Polar Atmosphere & Multi-Pass HDR Bloom Engine
+    // Pass 1 (Scene HDR):
+    //   - World 0 (Chat): Volumetric Aurora Silk — 4 layered borealis curtains with vertical magnetic
+    //     striations, atmospheric scattering, deep polar starfield & serene center reading sanctuary
+    //   - World 1 (Task): instanced meadow beneath a procedural galactic sky
+    // Pass 2 (Half-Res): HDR Emissive Extraction + Soft Anamorphic Horizontal Glow
+    // Pass 3 (Half-Res): Vertical Volumetric Gaussian Bloom
+    // Pass 4 (Full-Res): Subtle Optical Aberration + Bloom Composite + ACES Filmic Grading
+    const glEngine = createLandscape(glCanvas, bgRoot, () => bgQualityPreference);
 
     const lightMq = matchMedia("(prefers-color-scheme: light)");
     const reduceMq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -12818,77 +13430,7 @@ void main() {
       const parX = px * 16;
       const parY = py * 12;
 
-      // When WebGL2 Astral Violet Meadow is active, overlay delicate floating fireflies
-      // (warm champagne gold & soft lavender) + occasional graceful shooting stars!
       if (glEngine.active) {
-        const ffGold = isLight
-          ? getGlowSprite("ff-gold-l", "rgba(217,119,6,0.45)", "rgba(251,191,36,0.16)", "rgba(251,191,36,0)")
-          : getGlowSprite("ff-gold-d", "rgba(254,243,199,0.92)", "rgba(253,230,138,0.34)", "rgba(251,191,36,0)");
-        const ffLav = isLight
-          ? getGlowSprite("ff-lav-l", "rgba(124,58,237,0.40)", "rgba(167,139,250,0.14)", "rgba(167,139,250,0)")
-          : getGlowSprite("ff-lav-d", "rgba(237,233,254,0.88)", "rgba(196,181,253,0.32)", "rgba(139,92,246,0)");
-        const spSpeed = 1 + energyBoost * 0.85;
-        for (let i = 0; i < 30; i += 1) {
-          const sp = sparks[i];
-          const minY = i % 3 === 0 ? 0.18 : 0.34;
-          if (dt > 0) {
-            sp.y -= sp.vy * 0.46 * dt * spSpeed;
-            if (sp.y < minY) {
-              sp.y = 0.98;
-              sp.x = rand();
-            }
-          }
-          const swayX = Math.sin(elapsed * (0.9 + sp.phase * 0.15) + sp.phase) * 22;
-          const swayY = Math.cos(elapsed * 1.15 + sp.phase * 1.4) * 10;
-          const sx = sp.x * width + parX * 0.55 + swayX;
-          const sy = Math.max(height * (minY + 0.02), sp.y * height) + parY * 0.35 + swayY;
-          const pulse = 0.34 + 0.66 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * (1.7 + (i % 4) * 0.35) + sp.phase), 1.6);
-          const edgeFade = Math.min(1, (sy - height * minY) / (height * 0.14), (height - sy) / (height * 0.08));
-          const rad = (5.2 + sp.size * 4.4) * (0.78 + 0.34 * pulse);
-          ctx.globalAlpha = alpha * Math.max(0, edgeFade) * pulse * (isLight ? 0.44 : 0.92);
-          ctx.drawImage(sp.isGold || i % 3 === 0 ? ffGold : ffLav, sx - rad, sy - rad, rad * 2, rad * 2);
-        }
-
-        // Occasional serene silver-violet shooting star across the upper purple starry sky
-        if (dt > 0 && !comet && elapsed >= nextCometAt) {
-          const fromLeft = rand() > 0.38;
-          comet = {
-            x: fromLeft ? width * (0.06 + rand() * 0.32) : width * (0.58 + rand() * 0.32),
-            y: height * (0.05 + rand() * 0.22),
-            vx: (fromLeft ? 1 : -1) * (260 + rand() * 170),
-            vy: 66 + rand() * 64,
-            life: 0,
-            maxLife: 1.0 + rand() * 0.5
-          };
-        }
-        if (comet) {
-          if (dt > 0) {
-            comet.x += comet.vx * dt;
-            comet.y += comet.vy * dt;
-            comet.life += dt;
-          }
-          const cp = comet.life / comet.maxLife;
-          if (cp >= 1) {
-            comet = null;
-            nextCometAt = elapsed + (energyBoost > 0.25 ? 2.6 : 5.4) + rand() * 4.2;
-          } else {
-            const fade = Math.sin(cp * Math.PI);
-            const tailX = comet.x - comet.vx * 0.24;
-            const tailY = comet.y - comet.vy * 0.24;
-            const cg = ctx.createLinearGradient(comet.x, comet.y, tailX, tailY);
-            cg.addColorStop(0, isLight ? `rgba(124,58,237,${0.55 * fade})` : `rgba(245,243,255,${0.90 * fade})`);
-            cg.addColorStop(0.42, isLight ? `rgba(167,139,250,${0.25 * fade})` : `rgba(196,181,253,${0.46 * fade})`);
-            cg.addColorStop(1, "rgba(139,92,246,0)");
-            ctx.globalAlpha = alpha * 0.85;
-            ctx.strokeStyle = cg;
-            ctx.lineWidth = 1.65;
-            ctx.lineCap = "round";
-            ctx.beginPath();
-            ctx.moveTo(comet.x, comet.y);
-            ctx.lineTo(tailX, tailY);
-            ctx.stroke();
-          }
-        }
         ctx.restore();
         return;
       }
@@ -13180,186 +13722,43 @@ void main() {
 
       if (isToTask) {
         // ===================================================================
-        // TASK ENTRY: "Astral Violet Meadow" (Deep Purple · Lavender · Firefly Gold)
-        // Seamless transition into the moonlit 3D grass field under starry skies!
+        // TASK ENTRY: "Astral Violet Meadow" — Cinematic Camera Iris & Volumetric Moonlight Reveal
+        // Pure atmospheric lens bloom + soft mist drift (zero geometric radar/HUD overlays!)
         // ===================================================================
-        const horizY = cy + height * 0.145;
+        const horizY = cy + height * 0.082;
 
-        // 1. Seamless elliptical twilight lavender bloom over the meadow horizon
-        if (p < 0.86) {
-          const hp = easeOut3(Math.min(1, p / 0.58));
-          const fade = Math.sin(Math.min(1, p / 0.86) * Math.PI);
-          const liftR = Math.max(width * 0.56 * hp, height * 0.30);
+        // 1. Wide Anamorphic Volumetric Moonlight Horizon Mist Bloom
+        if (p < 0.90) {
+          const hp = easeOut3(Math.min(1, p / 0.64));
+          const fade = Math.sin(Math.min(1, p / 0.90) * Math.PI);
+          const liftR = Math.max(width * 0.62 * hp, height * 0.34);
 
           ctx.save();
           ctx.translate(cx, horizY);
-          ctx.scale(1.42, 0.44 + hp * 0.14);
+          ctx.scale(1.55, 0.38 + hp * 0.14);
           const violetLift = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, liftR));
-          violetLift.addColorStop(0, isLight ? `rgba(124,58,237,${0.20 * fade})` : `rgba(167,139,250,${0.30 * fade})`);
-          violetLift.addColorStop(0.45, isLight ? `rgba(167,139,250,${0.10 * fade})` : `rgba(126,34,206,${0.18 * fade})`);
-          violetLift.addColorStop(1, "rgba(76,29,149,0)");
+          violetLift.addColorStop(0, isLight ? `rgba(99,102,241,${0.18 * fade})` : `rgba(148,163,255,${0.26 * fade})`);
+          violetLift.addColorStop(0.45, isLight ? `rgba(139,92,246,${0.09 * fade})` : `rgba(109,68,212,${0.16 * fade})`);
+          violetLift.addColorStop(1, "rgba(30,27,75,0)");
           ctx.fillStyle = violetLift;
           ctx.beginPath();
-          ctx.arc(0, 0, Math.max(1, liftR), Math.PI, Math.PI * 2);
-          ctx.closePath();
+          ctx.arc(0, 0, Math.max(1, liftR), 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
-
-          // Soft moonlit breeze mist ribbons fanning outward gently below the horizon (no hard straight line)
-          const fanBottom = height + 40;
-          const halfSpan = width * 0.52 * hp;
-          const hg = ctx.createLinearGradient(cx - halfSpan, horizY, cx + halfSpan, horizY);
-          hg.addColorStop(0, "rgba(167,139,250,0)");
-          hg.addColorStop(0.30, isLight ? `rgba(124,58,237,${0.12 * fade})` : `rgba(196,181,253,${0.18 * fade})`);
-          hg.addColorStop(0.5, isLight ? `rgba(217,119,6,${0.14 * fade})` : `rgba(253,230,138,${0.22 * fade})`);
-          hg.addColorStop(0.70, isLight ? `rgba(139,92,246,${0.12 * fade})` : `rgba(167,139,250,${0.18 * fade})`);
-          hg.addColorStop(1, "rgba(167,139,250,0)");
-          ctx.strokeStyle = hg;
-          ctx.lineWidth = 4.5;
-          ctx.beginPath();
-          ctx.moveTo(cx - halfSpan, horizY + 6);
-          ctx.quadraticCurveTo(cx, horizY - 12 * Math.sin(p * Math.PI), cx + halfSpan, horizY + 6);
-          ctx.stroke();
-
-          ctx.lineWidth = 0.9;
-          ctx.strokeStyle = isLight ? `rgba(124,58,237,${0.18 * fade})` : `rgba(196,181,253,${0.26 * fade})`;
-          ctx.beginPath();
-          for (let r = 0; r < 3; r += 1) {
-            const rp = ((p * 1.2 + r * 0.32) % 1);
-            const ry = horizY + rp * rp * (fanBottom - horizY);
-            ctx.moveTo(cx - width * 0.45 * rp, ry);
-            ctx.quadraticCurveTo(cx, ry - 12 * Math.sin(rp * Math.PI), cx + width * 0.45 * rp, ry);
-          }
-          ctx.stroke();
         }
 
-        // 2. Soft Dual Silver-Lavender Moonlight Halo Rings + Starlight Bloom
-        if (p < 0.74) {
-          const sp1 = easeOut4(p / 0.66);
-          const a1 = (1 - sp1) * (isLight ? 0.38 : 0.64);
-          if (a1 > 0.01) {
-            ctx.strokeStyle = isLight ? `rgba(124,58,237,${a1})` : `rgba(196,181,253,${a1})`;
-            ctx.lineWidth = 0.9 + (1 - sp1) * 2.4;
-            ctx.beginPath();
-            ctx.arc(cx, cy, 18 + sp1 * maxR * 1.02, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-          if (p > 0.06) {
-            const sp2 = easeOut4((p - 0.06) / 0.68);
-            const a2 = (1 - sp2) * (isLight ? 0.30 : 0.50);
-            if (a2 > 0.01) {
-              ctx.strokeStyle = isLight ? `rgba(217,119,6,${a2 * 0.8})` : `rgba(253,230,138,${a2})`;
-              ctx.lineWidth = 0.7 + (1 - sp2) * 1.8;
-              ctx.beginPath();
-              ctx.arc(cx, cy, 12 + sp2 * maxR * 0.86, 0, Math.PI * 2);
-              ctx.stroke();
-            }
-          }
-          if (p < 0.40) {
-            const flare = Math.sin((p / 0.40) * Math.PI);
-            const bloomR = Math.min(width, height) * (0.24 + easeOut3(p / 0.40) * 0.28);
-            const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
-            bg.addColorStop(0, isLight ? `rgba(167,139,250,${0.20 * flare})` : `rgba(245,243,255,${0.32 * flare})`);
-            bg.addColorStop(0.42, isLight ? `rgba(253,230,138,${0.10 * flare})` : `rgba(167,139,250,${0.22 * flare})`);
-            bg.addColorStop(1, "rgba(109,40,217,0)");
-            ctx.fillStyle = bg;
-            ctx.beginPath();
-            ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // 3. Delicate Celestial Starlight Compass Ring + Diamond Firefly Glints
-        if (p < 0.92) {
-          const ap = p / 0.92;
-          const coreR = Math.min(width, height) * 0.29;
-          let scale = 1;
-          let alpha = 0;
-          if (ap < 0.34) {
-            const k = easeOut4(ap / 0.34);
-            scale = 1.44 - k * 0.46;
-            alpha = k;
-          } else if (ap < 0.64) {
-            scale = 0.98 + ((ap - 0.34) / 0.30) * 0.04;
-            alpha = 1;
-          } else {
-            const k = (ap - 0.64) / 0.36;
-            scale = 1.02 + k * 0.16;
-            alpha = 1 - k;
-          }
-          const glint = ap > 0.26 && ap < 0.48 ? Math.sin(((ap - 0.26) / 0.22) * Math.PI) : 0;
-
-          ctx.save();
-          ctx.translate(cx, cy);
-          ctx.scale(scale, scale);
-
-          ctx.save();
-          ctx.rotate(-ap * 1.05);
-          ctx.lineWidth = 1.45 + glint * 1.0;
-          ctx.strokeStyle = isLight ? `rgba(124,58,237,${alpha * 0.50})` : `rgba(216,180,254,${alpha * 0.72})`;
-          for (let b = 0; b < 4; b += 1) {
-            const a0 = (b * Math.PI) / 2 + 0.18;
-            const a1 = a0 + Math.PI / 2 - 0.36;
-            ctx.beginPath();
-            ctx.arc(0, 0, coreR * 0.88, a0, a1);
-            ctx.stroke();
-          }
-          ctx.fillStyle = isLight ? `rgba(217,119,6,${alpha * (0.58 + glint * 0.28)})` : `rgba(254,243,199,${alpha * (0.76 + glint * 0.24)})`;
+        // 2. Cinema Prime Lens Optical Breathing Glow & Soft Bokeh Veil
+        if (p < 0.72) {
+          const flare = Math.sin((p / 0.72) * Math.PI);
+          const bloomR = Math.min(width, height) * (0.30 + easeOut3(p / 0.72) * 0.42);
+          const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
+          bg.addColorStop(0, isLight ? `rgba(139,92,246,${0.14 * flare})` : `rgba(196,210,255,${0.22 * flare})`);
+          bg.addColorStop(0.46, isLight ? `rgba(167,139,250,${0.08 * flare})` : `rgba(124,92,232,${0.14 * flare})`);
+          bg.addColorStop(1, "rgba(46,16,101,0)");
+          ctx.fillStyle = bg;
           ctx.beginPath();
-          for (let v = 0; v < 4; v += 1) {
-            const ang = (v * Math.PI) / 2;
-            const mx = Math.cos(ang) * coreR * 0.88;
-            const my = Math.sin(ang) * coreR * 0.88;
-            const dm = 3.2 + glint * 2.1;
-            ctx.moveTo(mx, my - dm);
-            ctx.lineTo(mx + dm, my);
-            ctx.lineTo(mx, my + dm);
-            ctx.lineTo(mx - dm, my);
-            ctx.closePath();
-          }
+          ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
           ctx.fill();
-          ctx.restore();
-
-          ctx.save();
-          ctx.rotate(ap * 1.35);
-          ctx.setLineDash([5, 11]);
-          ctx.strokeStyle = isLight ? `rgba(139,92,246,${alpha * 0.40})` : `rgba(196,181,253,${alpha * 0.58})`;
-          ctx.lineWidth = 1.05;
-          ctx.beginPath();
-          ctx.arc(0, 0, coreR * 0.66, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-          ctx.restore();
-        }
-
-        // 4. Soft Lavender-Silver Starlight Drift Filaments
-        if (p < 0.62) {
-          const wp = p / 0.62;
-          const wFade = Math.sin(wp * Math.PI);
-          ctx.lineCap = "round";
-          for (let pass = 0; pass < 3; pass += 1) {
-            ctx.lineWidth = pass === 2 ? 1.0 : 1.4;
-            ctx.strokeStyle =
-              pass === 0
-                ? isLight ? `rgba(124,58,237,${0.30 * wFade})` : `rgba(167,139,250,${0.54 * wFade})`
-                : pass === 1
-                  ? isLight ? `rgba(217,119,6,${0.28 * wFade})` : `rgba(253,230,138,${0.48 * wFade})`
-                  : isLight ? `rgba(139,92,246,${0.46 * wFade})` : `rgba(245,243,255,${0.86 * wFade})`;
-            ctx.beginPath();
-            for (let i = 0; i < transitionFx.rays.length; i += 1) {
-              const ray = transitionFx.rays[i];
-              if (pass === 0 && ray.accent) continue;
-              if (pass === 1 && !ray.accent) continue;
-              const prog = easeOut3(Math.min(1, wp * ray.speed));
-              const rHead = 28 + prog * maxR * ray.reach;
-              const rTail = pass === 2
-                ? Math.max(20, rHead - ray.len * 0.28 * (1 - prog * 0.45))
-                : Math.max(12, rHead - ray.len * 0.78 * (1 - prog * 0.45));
-              ctx.moveTo(cx + ray.cos * rTail, cy + ray.sin * rTail);
-              ctx.lineTo(cx + ray.cos * rHead, cy + ray.sin * rHead);
-            }
-            ctx.stroke();
-          }
         }
       } else {
         // ===================================================================
@@ -13496,8 +13895,8 @@ void main() {
           const wantAccent = pass === 1;
           ctx.fillStyle = isToTask
             ? wantAccent
-              ? isLight ? `rgba(217,119,6,${ea * 0.72})` : `rgba(253,230,138,${ea * 0.96})`
-              : isLight ? `rgba(124,58,237,${ea * 0.72})` : `rgba(221,214,254,${ea * 0.94})`
+              ? isLight ? `rgba(217,119,6,${ea * 0.28})` : `rgba(253,230,138,${ea * 0.36})`
+              : isLight ? `rgba(99,102,241,${ea * 0.28})` : `rgba(199,210,254,${ea * 0.38})`
             : wantAccent
               ? isLight ? `rgba(79,70,229,${ea * 0.76})` : `rgba(165,180,252,${ea * 0.92})`
               : isLight ? `rgba(14,165,233,${ea * 0.76})` : `rgba(186,230,253,${ea * 0.92})`;
@@ -13512,11 +13911,17 @@ void main() {
             }
             if (Boolean(em.accent) !== wantAccent) continue;
             const d = em.size * sizeScale;
-            ctx.moveTo(em.x, em.y - d);
-            ctx.lineTo(em.x + d, em.y);
-            ctx.lineTo(em.x, em.y + d);
-            ctx.lineTo(em.x - d, em.y);
-            ctx.closePath();
+            if (isToTask) {
+              const rMote = Math.max(0.8, d * 0.44);
+              ctx.moveTo(em.x + rMote, em.y);
+              ctx.arc(em.x, em.y, rMote, 0, Math.PI * 2);
+            } else {
+              ctx.moveTo(em.x, em.y - d);
+              ctx.lineTo(em.x + d, em.y);
+              ctx.lineTo(em.x, em.y + d);
+              ctx.lineTo(em.x - d, em.y);
+              ctx.closePath();
+            }
           }
           ctx.fill();
         }

@@ -1,3 +1,106 @@
+  // Clean background for full-screen playback or capture, before account startup.
+  if (new URLSearchParams(location.search).get("background") === "meadow") {
+    // Optional frame index for deterministic 3840x2160, 60 Hz capture.
+    const index = new URLSearchParams(location.search).get("frame");
+    const capture = index !== null && /^\d{1,4}$/.test(index) && Number(index) < 1920;
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "position:fixed;inset:0;width:100%;height:100%;background:linear-gradient(#110d31,#57497e 57%,#0b2026)";
+    if (capture) {
+      canvas.style.objectFit = "contain";
+      document.body.style.background = "black";
+    }
+    document.body.replaceChildren(canvas);
+    const landscape = createLandscape(canvas, document.body, () => "ultra");
+    if (!landscape.ensureInit()) return;
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    // The WebGL canvas carries a square-root encoded signal with 4x headroom
+    // only while a WebGPU extended-range presentation surface is available.
+    let presenter = null;
+    async function enableExtendedRange() {
+      if (!navigator.gpu || !matchMedia("(dynamic-range: high)").matches ||
+          !globalThis.GPUCanvasContext?.prototype.getConfiguration) return;
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) return;
+      const device = await adapter.requestDevice();
+      const view = document.createElement("canvas");
+      const context = view.getContext("webgpu");
+      if (!context) { device.destroy(); return; }
+      let source, group;
+      function dispose() {
+        presenter = null;
+        view.remove();
+        source?.destroy();
+        device.destroy();
+      }
+      try {
+        context.configure({device,format:"rgba16float",toneMapping:{mode:"extended"},alphaMode:"opaque"});
+        if (context.getConfiguration?.()?.toneMapping?.mode !== "extended") return dispose();
+        const module = device.createShaderModule({code:`
+          @group(0) @binding(0) var src: texture_2d<f32>;
+          @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+            return vec4f(f32(i & 1u)*4.-1., f32(i & 2u)*2.-1., 0., 1.);
+          }
+          @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+            let c = textureLoad(src, vec2i(p.xy), 0).rgb;
+            return vec4f(4.*c*c,1.);
+          }`});
+        const pipeline = await device.createRenderPipelineAsync({
+          layout:"auto",vertex:{module,entryPoint:"vs"},
+          fragment:{module,entryPoint:"fs",targets:[{format:"rgba16float"}]}
+        });
+        view.style.cssText = canvas.style.cssText;
+        device.lost.then(() => { if (view.isConnected) { presenter=null; view.remove(); restart(); } });
+        device.addEventListener("uncapturederror", () => { if (presenter) { dispose(); restart(); } });
+        presenter = () => {
+          try {
+            if (!source || view.width !== canvas.width || view.height !== canvas.height) {
+              source?.destroy();
+              view.width=canvas.width;
+              view.height=canvas.height;
+              source=device.createTexture({size:[view.width,view.height],format:"rgba8unorm",
+                usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST|GPUTextureUsage.RENDER_ATTACHMENT});
+              group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding:0,resource:source.createView()}]});
+            }
+            device.queue.copyExternalImageToTexture({source:canvas},{texture:source},[view.width,view.height]);
+            const encoder=device.createCommandEncoder();
+            const pass=encoder.beginRenderPass({colorAttachments:[{view:context.getCurrentTexture().createView(),
+              loadOp:"clear",storeOp:"store",clearValue:[0,0,0,1]}]});
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0,group);
+            pass.draw(3);
+            pass.end();
+            device.queue.submit([encoder.finish()]);
+            if (!view.isConnected) document.body.append(view);
+          } catch { dispose(); restart(); }
+        };
+        restart();
+      } catch { dispose(); }
+    }
+    if (!capture) enableExtendedRange().catch(() => {});
+    let time = capture ? Number(index)/60 : 0, last = null, frame = 0;
+    function paint(now) {
+      const dt = last == null ? 0 : (now-last)/1000;
+      last = now;
+      time = (time + dt) % 32;
+      landscape.render(time,1,0,0,0,0,0,dt,0,0.5,Boolean(presenter));
+      presenter?.();
+      if (!capture && !motion.matches && !document.hidden) frame = requestAnimationFrame(paint);
+    }
+    function restart() {
+      cancelAnimationFrame(frame);
+      last = null;
+      if (document.hidden) return;
+      landscape.resize(innerWidth,innerHeight,{immediate:true,capture});
+      frame = requestAnimationFrame(paint);
+    }
+    document.addEventListener("visibilitychange",restart);
+    window.addEventListener("resize",restart);
+    motion.addEventListener("change",restart);
+    canvas.addEventListener("webglcontextrestored",restart);
+    restart();
+    return;
+  }
+
   window.__chatdogAppV2 = true;
 
   const LANGUAGE_STORAGE_KEY = "chatdog-intro-language";

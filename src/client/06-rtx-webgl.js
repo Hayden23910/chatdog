@@ -1,107 +1,4 @@
-  // =========================================================================
-  // 11b. Ultimate Dual-Mode Polar Aurora Canvas & WebGL2 Engine
-  //      Chat ("chat"): Volumetric Aurora Silk (layered borealis curtains, polar stardust, calm center)
-  //      Task ("task"): Polar Crystal Meridian (3D glacial contour horizon, meridian lattice, scan pulse)
-  // =========================================================================
-  const sciFiEngine = (() => {
-    const mainEl = q(".account-main", workspace);
-    if (!mainEl) return { sync() {} };
-
-    let bgRoot = q("#account-scifi-bg", mainEl);
-    if (!bgRoot) {
-      bgRoot = document.createElement("div");
-      bgRoot.className = "account-scifi-bg";
-      bgRoot.id = "account-scifi-bg";
-      bgRoot.setAttribute("aria-hidden", "true");
-
-      const chatLayer = document.createElement("div");
-      chatLayer.className = "scifi-layer scifi-chat-layer";
-      ["scifi-nebula scifi-nebula--a", "scifi-nebula scifi-nebula--b", "scifi-nebula scifi-nebula--c", "scifi-orbital scifi-orbital--outer", "scifi-orbital scifi-orbital--inner", "scifi-horizon-glow scifi-horizon-glow--chat"].forEach(cls => {
-        const d = document.createElement("div");
-        d.className = cls;
-        chatLayer.append(d);
-      });
-
-      const taskLayer = document.createElement("div");
-      taskLayer.className = "scifi-layer scifi-task-layer";
-      const aurora = document.createElement("div");
-      aurora.className = "scifi-task-aurora";
-      const grid = document.createElement("div");
-      grid.className = "scifi-holo-grid";
-      const brackets = document.createElement("div");
-      brackets.className = "scifi-hud-brackets";
-      brackets.append(document.createElement("i"), document.createElement("i"), document.createElement("i"), document.createElement("i"));
-      const beam = document.createElement("div");
-      beam.className = "scifi-scan-beam";
-      const glow = document.createElement("div");
-      glow.className = "scifi-horizon-glow scifi-horizon-glow--task";
-      taskLayer.append(aurora, grid, brackets, beam, glow);
-
-      const glCv = document.createElement("canvas");
-      glCv.className = "scifi-gl-canvas";
-      glCv.id = "account-scifi-gl-canvas";
-      const cv = document.createElement("canvas");
-      cv.className = "scifi-canvas";
-      cv.id = "account-scifi-canvas";
-      const sw = document.createElement("div");
-      sw.className = "scifi-transition-sweep";
-      sw.id = "account-scifi-sweep";
-      const vig = document.createElement("div");
-      vig.className = "scifi-readability-vignette";
-
-      bgRoot.append(glCv, chatLayer, taskLayer, cv, sw, vig);
-      mainEl.prepend(bgRoot);
-    }
-
-    let glCanvas = q("#account-scifi-gl-canvas", bgRoot);
-    if (!glCanvas) {
-      glCanvas = document.createElement("canvas");
-      glCanvas.className = "scifi-gl-canvas";
-      glCanvas.id = "account-scifi-gl-canvas";
-      bgRoot.prepend(glCanvas);
-    }
-    const canvas = q("#account-scifi-canvas", bgRoot);
-    const sweepEl = q("#account-scifi-sweep", bgRoot);
-    let hudEl = q("#account-scifi-hud", mainEl);
-    if (!hudEl) {
-      hudEl = document.createElement("div");
-      hudEl.className = "scifi-mode-hud";
-      hudEl.id = "account-scifi-hud";
-      hudEl.setAttribute("aria-hidden", "true");
-      const bl = document.createElement("span");
-      bl.className = "scifi-hud-bracket scifi-hud-bracket--l";
-      const br = document.createElement("span");
-      br.className = "scifi-hud-bracket scifi-hud-bracket--r";
-      const core = document.createElement("div");
-      core.className = "scifi-hud-core";
-      const kicker = document.createElement("div");
-      kicker.className = "scifi-hud-kicker";
-      kicker.id = "account-scifi-hud-kicker";
-      const title = document.createElement("div");
-      title.className = "scifi-hud-title";
-      title.id = "account-scifi-hud-title";
-      const bar = document.createElement("div");
-      bar.className = "scifi-hud-bar";
-      bar.append(document.createElement("i"));
-      core.append(kicker, title, bar);
-      hudEl.append(bl, core, br);
-      bgRoot.after(hudEl);
-    }
-    const hudKickerEl = q("#account-scifi-hud-kicker", hudEl);
-    const hudTitleEl = q("#account-scifi-hud-title", hudEl);
-    const ctx = canvas?.getContext?.("2d", { alpha: true });
-    if (!canvas || !ctx) return { sync() {} };
-
-    // 4-Pass Real-Time GPU WebGL2/WebGL1 Polar Atmosphere & Multi-Pass HDR Bloom Engine
-    // Pass 1 (Scene HDR):
-    //   - World 0 (Chat): Volumetric Aurora Silk — 4 layered borealis curtains with vertical magnetic
-    //     striations, atmospheric scattering, deep polar starfield & serene center reading sanctuary
-    //   - World 1 (Task): Polar Crystal Meridian — shared polar sky & distant aurora ridge over a
-    //     3D perspective glacial topographic contour horizon, inlaid meridian lattice & scan pulse
-    // Pass 2 (Half-Res): HDR Emissive Extraction + Soft Anamorphic Horizontal Glow
-    // Pass 3 (Half-Res): Vertical Volumetric Gaussian Bloom
-    // Pass 4 (Full-Res): Subtle Optical Aberration + Bloom Composite + ACES Filmic Grading
-    const glEngine = (() => {
+  function createLandscape(glCanvas, bgRoot, quality) {
       if (!glCanvas) return { active: false, resize() {}, render() {} };
       const VERT_SRC = `
 precision highp float;
@@ -123,6 +20,7 @@ varying vec2 vUv;
 uniform vec2 uRes;
 uniform float uTime;
 uniform float uMode;
+uniform float uExtended;
 uniform float uEnergy;
 uniform float uWarp;
 uniform float uLight;
@@ -137,6 +35,7 @@ uniform vec2 uAuroraDrift;
 uniform float uScanPos;
 uniform float uScanGlow;
 uniform vec2 uTerrainOffset;
+uniform float uMesh;
 
 mat2 rot2(float a) {
   float c = cos(a);
@@ -361,240 +260,514 @@ vec3 renderChatWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
 }
 
 // =========================================================================
-// WORLD 1 (TASK): ASTRAL VIOLET MEADOW — 3D WALKING GRASS + PURPLE STARRY SKY
+// WORLD 1 (TASK): ASTRAL VIOLET MEADOW — INSTANCED GRASS AND WILDFLOWERS
+// Low-angle FPV camera + subtle breathing sway, 3D modeled grass/weeds/wildflowers
+// with physical wind waves & cold moonlight rim light, rolling misty hills,
+// deep purple-indigo HDR night sky, slowly rotating stars, nebulae & Milky Way.
 // =========================================================================
-// Smooth meandering moonlit path center X along world depth Z.
+// Smooth natural central swale guiding the forward focal line through the meadow.
 float meadowPathCenter(float z) {
-  return sin(z * 0.145) * 1.15 + sin(z * 0.062 + 1.1) * 0.65;
+  return sin(z * 0.115) * 0.95 + sin(z * 0.048 + 1.1) * 0.55;
 }
 
-// Layered rolling hill silhouette height along the horizon angle X.
+// Multi-harmonic rolling highland ridge profile with organic FBM micro-roughness.
 float meadowHillLine(float x, float freq, float seed, float amp) {
-  float h = sin(x * freq + seed) * 0.52
-    + sin(x * freq * 2.13 - seed * 0.7) * 0.30
-    + cos(x * freq * 3.85 + seed * 1.4) * 0.18;
+  float h = sin(x * freq + seed) * 0.48
+    + sin(x * freq * 2.17 - seed * 0.7) * 0.28
+    + cos(x * freq * 3.92 + seed * 1.4) * 0.14
+    + (fbm2(vec2(x * freq * 2.6 + seed, seed * 1.7)) - 0.5) * 0.34;
   return (h * 0.5 + 0.5) * amp;
 }
 
-// Kept as helper alias for legacy perf marker contract; gently shapes flanking meadow swells.
+// Kept as helper alias for perf marker contract; models 3D undulating meadow knolls.
 float polarRidgeHeight(vec2 xz) {
-  float pathX = meadowPathCenter(xz.y);
-  float dPath = abs(xz.x - pathX);
-  float swell = smoothstep(0.9, 5.8, dPath);
-  return (fbm2(xz * 0.22 + vec2(2.4, 5.1)) * 0.65 + 0.35 * sin(xz.x * 0.32 + xz.y * 0.18)) * swell;
+  float swaleX = meadowPathCenter(xz.y);
+  float dSwale = abs(xz.x - swaleX);
+  float flankLift = smoothstep(0.55, 4.6, dSwale);
+  float knoll = fbm2(xz * 0.18 + vec2(2.4, 5.1)) * 0.68
+    + 0.32 * sin(xz.x * 0.26 + xz.y * 0.15);
+  return (knoll - 0.34) * (0.35 + 0.65 * flankLift);
 }
 
-vec3 renderTaskWorld(vec2 p, vec2 uv01, float t, float energy, float light) {
+// High-contrast 3-layer 4K pinpoint HDR starfield with Planckian colors & horizon scintillation.
+vec3 astralStarField(vec2 uv, float galDensity, float altFade, float t, float energy, float layers) {
+  vec3 stars = vec3(0.0);
+  for (int layer = 0; layer < 3; layer++) {
+    if (float(layer) >= layers) break;
+    // Fine astrophotography grid scales for razor-sharp 1-2px diamond pinpoints (no cotton-ball blobs)
+    float sc = layer == 0 ? 32.0 : (layer == 1 ? 64.0 : 118.0);
+    vec2 g = uv * sc + vec2(float(layer) * 23.7, float(layer) * 11.3);
+    vec2 gv = fract(g) - 0.5;
+    vec2 id = floor(g);
+    vec2 rnd = hash22(id);
+    float thresh = layer == 0 ? 0.66 : (layer == 1 ? mix(0.68, 0.34, galDensity) : mix(0.76, 0.22, galDensity));
+    if (rnd.x < thresh) continue;
+
+    vec2 d = gv - (rnd - 0.5) * 0.72;
+    float dist2 = dot(d, d);
+    float invD = inversesqrt(max(0.000006, dist2));
+    float dist = dist2 * invD;
+
+    float mag = clamp((rnd.x - thresh) / max(0.06, 1.0 - thresh), 0.0, 1.0);
+    float magCurve = pow(max(0.0001, mag), layer == 0 ? 3.0 : 2.3);
+    float sz = mix(0.010, layer == 0 ? 0.028 : 0.020, magCurve);
+
+    // Subtle atmospheric scintillation (steadier near zenith, livelier near horizon)
+    float scintAmp = mix(0.30, 0.12, altFade);
+    float tw = (1.0 - scintAmp) + scintAmp * sin(t * (4.0 + floor(rnd.y * 9.0)) + rnd.x * 61.0);
+
+    float core = 1.0 - smoothstep(0.0, sz, dist);
+    float halo = exp(-dist * (layer == 0 ? 58.0 : 76.0)) * (0.18 + 0.26 * magCurve);
+    float airy = 0.0;
+    if (layer == 0 && mag > 0.88) {
+      airy = (exp(-abs(d.y) * 210.0) * exp(-abs(d.x) * 32.0) + exp(-abs(d.x) * 210.0) * exp(-abs(d.y) * 32.0)) * 0.36;
+    }
+
+    // Realistic stellar Kelvin palette: O/B ice-blue, A diamond-white, soft violet, G/K warm gold
+    vec3 tint = mix(vec3(0.68, 0.84, 1.0), vec3(0.98, 0.98, 1.0), smoothstep(0.0, 0.55, rnd.y));
+    tint = mix(tint, vec3(0.88, 0.78, 1.0), smoothstep(0.55, 0.82, rnd.y) * 0.62);
+    tint = mix(tint, vec3(1.0, 0.86, 0.68), step(0.88, rnd.y) * 0.80);
+
+    float gain = layer == 0 ? (1.85 + magCurve * 1.55) : (layer == 1 ? 0.95 : 0.52);
+    stars += tint * (core * 1.45 + halo + airy) * tw * gain;
+  }
+  return stars;
+}
+
+// The nebula and stars rotate together. Bake their radiance once on first use.
+uniform sampler2D uGalaxy;
+uniform vec2 uAtlasSize;
+uniform vec2 uBake;
+vec4 galaxy(vec2 celP, float skyT, float t, float energy) {
+    // Arching Milky Way galactic plane framed gracefully across the upper sky
+    vec2 galShift = celP - vec2(0.02, 0.27);
+    vec2 galUV = rot2(-0.48) * galShift;
+    galUV.y += galUV.x * galUV.x * 0.24;
+
+    float galSpine = exp(-(galUV.y * galUV.y) * 22.0);
+    float galHalo = exp(-(galUV.y * galUV.y) * 5.8);
+    float coreBulge = exp(-((galUV.x - 0.16) * (galUV.x - 0.16)) * 2.8) * galHalo;
+
+    // Multi-octave filamentary galactic clouds & sharp ridged Great Rift dark dust lanes
+    float mwWarp = fbm2(galUV * vec2(2.6, 4.2) + vec2(3.1, 7.4));
+    float starCloud = uQuality > 0.25
+      ? fbm3(galUV * vec2(4.4, 8.6) + vec2(mwWarp * 1.35, -mwWarp * 0.95))
+      : fbm2(galUV * vec2(4.4, 8.6) + vec2(mwWarp * 1.35, -mwWarp * 0.95));
+    float riftA = vnoise(galUV * vec2(6.5, 16.0) + vec2(mwWarp * 2.1 + 5.2, 2.8));
+    float riftB = vnoise(galUV * vec2(13.5, 31.0) - vec2(mwWarp * 1.5, 4.1));
+    float sharpDust = (1.0 - abs(riftA * 2.0 - 1.0)) * 0.65 + riftB * 0.35;
+
+    float riftSpine = exp(-(galUV.y * galUV.y) * 68.0);
+    float darkRift = smoothstep(0.40, 0.78, sharpDust) * riftSpine;
+
+    // Crisp 4K unresolved micro-star granulation inside galactic star clouds
+    float fineGranule = vnoise(galUV * 95.0 + mwWarp * 3.0) * 0.5 + vnoise(galUV * 195.0) * 0.5;
+    float cloudLuma = smoothstep(0.28, 0.86, starCloud) * (0.58 + 0.68 * fineGranule);
+
+    vec3 mwCol = vec3(0.065, 0.078, 0.185) * galHalo * (0.32 + 0.68 * starCloud);
+    mwCol += vec3(0.18, 0.15, 0.34) * galSpine * cloudLuma * 0.95;
+    mwCol += vec3(0.28, 0.21, 0.38) * coreBulge * cloudLuma * 0.82;
+
+    // Subtle deep violet-rose H-alpha & cobalt reflection nebula filaments
+    float nebKnotA = smoothstep(0.52, 0.90, fbm2(galUV * vec2(4.6, 6.8) + vec2(11.4, 4.1)));
+    float nebKnotB = smoothstep(0.54, 0.90, fbm2(galUV * vec2(5.2, 7.4) + vec2(21.7, 9.3)));
+    mwCol += vec3(0.20, 0.052, 0.25) * nebKnotA * galHalo * 0.52;
+    mwCol += vec3(0.045, 0.125, 0.30) * nebKnotB * galHalo * 0.48;
+
+    // Carve high-contrast dark dust filaments through the Milky Way spine
+    mwCol *= (1.0 - darkRift * 0.86);
+
+
+
+    // 3-layer razor-sharp pinpoint HDR starfield rotating slowly with the cosmos
+    float starLayers = uQuality > 0.6 ? 3.0 : (uQuality > 0.2 ? 2.0 : 1.0);
+    vec3 stars = astralStarField(celP * 1.04, clamp(galHalo, 0.0, 1.0), skyT, t, energy, starLayers);
+    stars *= (1.0 - darkRift * 0.52);
+    return vec4(mwCol+stars,clamp(max(stars.r,max(stars.g,stars.b)),0.,1.));
+
+}
+
+vec3 renderTaskWorld(vec2 pIn, vec2 uv01, float t, float energy, float light) {
   vec2 ptr = uPointer * vec2(1.0, -1.0);
-  // Continuous forward walking stride + gentle natural rhythmic head-bobbing
+
+  // 1. Low-angle stabilized first-person camera with ultra-subtle organic breathing sway
   float walkZ = uTerrainOffset.y;
-  float bobPhase = t * (2.25 + energy * 1.1);
-  float bobY = sin(bobPhase) * 0.010;
-  float bobX = sin(bobPhase * 0.5) * 0.042;
-  float horizY = -0.145 + ptr.y * 0.036 + bobY;
+  t = walkZ * 0.2617993878;
+  ptr *= 0.0;
+  float breathY = sin(t * 6.0) * 0.0034 + sin(t * 3.0 + 0.85) * 0.0017;
+  float breathX = sin(t * 3.0) * 0.014 + cos(t * 4.0) * 0.006;
+  float breathRoll = sin(t * 2.0 + 0.4) * 0.0042;
+  vec2 p = rot2(breathRoll) * pIn;
+  float horizY = -0.082 + ptr.y * 0.026 + breathY;
   float dy = p.y - horizY;
 
-  // 1. Deep purple starry night sky (calm royal plum -> deep amethyst -> soft violet horizon mist)
-  vec3 zenith = vec3(0.032, 0.015, 0.092);
-  vec3 midSky = vec3(0.082, 0.032, 0.195);
-  vec3 horizGlow = vec3(0.215, 0.088, 0.345);
-  float skyT = clamp((p.y - horizY) * 1.55, 0.0, 1.0);
-  vec3 col = mix(horizGlow, midSky, smoothstep(0.0, 0.42, skyT));
-  col = mix(col, zenith, smoothstep(0.28, 1.0, skyT));
+  // 2. Vast Deep Purple & Midnight-Indigo HDR Night Sky (true high-contrast dark astrophotography tone)
+  vec3 zenith = vec3(0.006, 0.008, 0.030);
+  vec3 midIndigo = vec3(0.020, 0.013, 0.068);
+  vec3 lowerViolet = vec3(0.052, 0.032, 0.122);
+  vec3 horizMistCol = vec3(0.078, 0.062, 0.155);
+  float skyT = clamp((p.y - horizY) * 1.62, 0.0, 1.0);
+  vec3 col = mix(horizMistCol, lowerViolet, smoothstep(0.0, 0.24, skyT));
+  col = mix(col, midIndigo, smoothstep(0.18, 0.60, skyT));
+  col = mix(col, zenith, smoothstep(0.48, 1.0, skyT));
 
-  // Upper sky elements: Milky Way amethyst dust, stars, crescent moon, drifting night clouds
-  if (dy > -0.04) {
-    vec2 skyP = p - ptr * 0.025;
-    // Diagonal Milky Way amethyst/rose-violet nebula band
-    float bandDist = (skyP.y - 0.16) * 0.86 - skyP.x * 0.34;
-    float milkyBand = exp(-(bandDist * bandDist) * 11.5);
-    float neb = fbm2(skyP * 2.1 + vec2(t * 0.008, -t * 0.006));
-    float nebDetail = fbm2(skyP * 3.8 + vec2(neb * 1.2, -t * 0.009));
-    col += vec3(0.18, 0.075, 0.34) * milkyBand * smoothstep(0.24, 0.88, neb) * 0.58;
-    col += vec3(0.24, 0.11, 0.36) * milkyBand * smoothstep(0.42, 0.92, nebDetail) * 0.28;
+  // Subtle high-altitude cool moonlight directional airglow from upper-left zenith
+  vec2 moonOrigin = vec2(-0.46, 0.54) - ptr * 0.02;
+  float moonSkyDist = length(p - moonOrigin);
+  col += vec3(0.032, 0.052, 0.118) * exp(-moonSkyDist * 2.4) * 0.48;
 
-    // Crisp multi-depth twinkling starfield peeking cleanly across the purple zenith
-    vec3 rawStars = polarStarField(skyP * 1.08, t, energy, uQuality > 0.25 ? 2.0 : 1.0);
-    vec3 starTint = mix(rawStars, rawStars * vec3(1.06, 0.95, 1.18), 0.45);
-    col += starTint * smoothstep(-0.01, 0.22, dy) * 0.88;
+  // 3. Slowly Rotating Celestial Sphere: Crisp Filamentary Milky Way, Dark Rifts, Nebulae & Stars
+  if (dy > -0.035) {
+    vec2 skyBase = p - ptr * 0.022;
+    vec2 celPole = vec2(-0.62, 0.66);
+    vec2 celP = celPole + rot2(sin(t) * 0.015) * (skyBase - celPole);
 
-    // Soft silver-lavender crescent moon framed serenely in the upper-right sky
-    vec2 moonPos = vec2(0.45, 0.24) - ptr * 0.02;
-    float moonDist = length(p - moonPos);
-    float outerHalo = exp(-moonDist * 5.2) * 0.24;
-    float innerHalo = exp(-moonDist * 16.5) * 0.38;
-    col += vec3(0.56, 0.44, 0.88) * outerHalo + vec3(0.86, 0.80, 1.0) * innerHalo;
-    float moonDisc = 1.0 - smoothstep(0.041, 0.046, moonDist);
-    float moonCut = 1.0 - smoothstep(0.036, 0.042, length(p - (moonPos + vec2(-0.015, 0.012))));
-    float crescent = clamp(moonDisc - moonCut * 0.97, 0.0, 1.0);
-    col += vec3(0.97, 0.94, 1.0) * crescent * 1.04;
+    vec4 sky;
+    if (uAtlasSize.x > 0.) {
+      vec2 coord = celP/uAtlasSize + vec2(.5,.10);
+      sky = texture2D(uGalaxy,coord);
+      sky.rgb *= sky.rgb*4.;
+      sky.rgb *= 1. + .15*sky.a*sin(7.*t+celP.x*140.+celP.y*215.);
+    } else {
+      sky = galaxy(celP,skyT,t,energy);
+    }
+    col += sky.rgb * smoothstep(0.,.16,dy);
 
-    // Delicate drifting moonlit violet cloud wisps
+    // Subtle volumetric moonlight mist shafts near low horizon
     if (uQuality > 0.2) {
-      float cloudN = fbm2(vec2(skyP.x * 2.2 - t * 0.018, (skyP.y - 0.14) * 5.2));
-      float cloudBand = exp(-((skyP.y - 0.04) * (skyP.y - 0.04)) * 22.0);
-      float cloudMask = smoothstep(0.46, 0.88, cloudN) * cloudBand;
-      float moonLit = exp(-length(p - moonPos) * 2.8);
-      col = mix(col, mix(vec3(0.14, 0.065, 0.26), vec3(0.42, 0.30, 0.62), moonLit * 0.75), cloudMask * 0.36);
+      float shaftCoord = (p.x - moonOrigin.x) * 3.2 + (p.y - moonOrigin.y) * 1.1;
+      float shaftN = fbm2(vec2(shaftCoord * 1.8 - sin(t) * 0.08, p.y * 1.4));
+      float shaftMask = smoothstep(0.46, 0.90, shaftN) * exp(-moonSkyDist * 2.3) * (1.0 - smoothstep(0.0, 0.38, skyT));
+      col += vec3(0.065, 0.095, 0.185) * shaftMask * 0.24;
     }
   }
 
-  // 2. Two silhouetted rolling violet mountain ranges hugging the distant horizon
-  float mFar = horizY + meadowHillLine(p.x - ptr.x * 0.025, 2.05, 0.8, 0.105);
-  float mNear = horizY + meadowHillLine(p.x - ptr.x * 0.045, 3.15, 2.6, 0.062);
-  if (p.y < mFar + 0.01) {
-    float fMask = 1.0 - smoothstep(mFar - 0.008, mFar + 0.008, p.y);
-    vec3 fCol = mix(vec3(0.115, 0.052, 0.225), vec3(0.175, 0.082, 0.305), smoothstep(horizY, mFar, p.y));
-    col = mix(col, fCol, fMask * 0.92);
+  // 4. Three Layered Rolling Distant Highland Ridges Dissolving into Volumetric Mist
+  if (abs(dy) < .21) {
+  float mFar = horizY + max(0.008, meadowHillLine(p.x - ptr.x * 0.018, 1.75, 0.8, 0.092));
+  float mMid = horizY + max(0.005, meadowHillLine(p.x - ptr.x * 0.032, 2.65, 2.4, 0.060));
+  float mNear = horizY + max(0.003, meadowHillLine(p.x - ptr.x * 0.048, 3.85, 4.1, 0.036));
+
+  if (p.y < mFar + 0.010) {
+    float fMask = 1.0 - smoothstep(mFar - 0.006, mFar + 0.006, p.y);
+    vec3 fRidge = mix(vec3(0.056, 0.046, 0.118), vec3(0.074, 0.060, 0.146), smoothstep(horizY, mFar, p.y));
+    col = mix(col, fRidge, fMask * 0.88);
   }
-  if (p.y < mNear + 0.008) {
-    float nMask = 1.0 - smoothstep(mNear - 0.006, mNear + 0.006, p.y);
-    vec3 nCol = mix(vec3(0.055, 0.032, 0.132), vec3(0.095, 0.052, 0.205), smoothstep(horizY, mNear, p.y));
-    col = mix(col, nCol, nMask * 0.96);
+  float valleyMist1 = exp(-abs(p.y - (horizY + 0.024)) * 36.0) * (0.65 + 0.35 * vnoise(vec2(p.x * 4.2 - sin(t) * 0.18, 1.7)));
+  col = mix(col, vec3(0.086, 0.076, 0.168), clamp(valleyMist1 * 0.38, 0.0, 0.45));
+
+  if (p.y < mMid + 0.008) {
+    float mMask = 1.0 - smoothstep(mMid - 0.005, mMid + 0.005, p.y);
+    float mRim = exp(-max(0.0, mMid - p.y) * 150.0);
+    vec3 mRidge = mix(vec3(0.032, 0.030, 0.080), vec3(0.050, 0.046, 0.112), smoothstep(horizY, mMid, p.y));
+    mRidge += vec3(0.10, 0.14, 0.25) * mRim * 0.38;
+    col = mix(col, mRidge, mMask * 0.94);
+  }
+  float valleyMist2 = exp(-abs(p.y - (horizY + 0.005)) * 44.0) * (0.60 + 0.40 * vnoise(vec2(p.x * 5.6 + cos(t) * 0.24, 4.3)));
+  col = mix(col, vec3(0.082, 0.080, 0.165), clamp(valleyMist2 * 0.48, 0.0, 0.56));
+
+  if (p.y < mNear + 0.006) {
+    float nMask = 1.0 - smoothstep(mNear - 0.004, mNear + 0.004, p.y);
+    float nRim = exp(-max(0.0, mNear - p.y) * 180.0);
+    vec3 nRidge = mix(vec3(0.015, 0.020, 0.048), vec3(0.028, 0.036, 0.076), smoothstep(horizY - 0.01, mNear, p.y));
+    nRidge += vec3(0.11, 0.16, 0.28) * nRim * 0.34;
+    col = mix(col, nRidge, nMask * 0.97);
   }
 
-  // Soft horizon atmospheric violet mist softening the mountain feet
-  col += vec3(0.24, 0.11, 0.38) * exp(-abs(dy) * 14.0) * 0.32;
+  }
+  // 5. Procedural 3D Grass, Wispy Weeds & Perspective Wildflowers + Wind Waves & Volumetric Fog
+  float camH = 0.49; // Low-angle FPV camera gliding smoothly right through the living meadow
+  if (dy < 0.042) {
+    float groundY = max(0.0060, -dy);
+    float depth = clamp(camH / groundY, 0.34, 48.0);
+    float worldPhase = depth * 0.2617993878 + t;
+    float worldZ = sin(worldPhase)*3.82;
+    float camOffX = breathX + ptr.x * 0.92;
+    float worldX = p.x * depth + camOffX;
 
-  // 3. Continuously scrolling 3D Perspective Grassy Meadow + Winding Moonlit Path
-  if (dy < 0.018) {
-    float groundY = max(0.009, -dy);
-    float depth = clamp(0.88 / groundY, 0.45, 32.0);
-    float worldZ = depth + walkZ;
-    float camOffX = bobX + ptr.x * 1.15;
-    float worldX = p.x * depth * 1.18 + camOffX;
-    float distFade = exp(-depth * 0.095);
-
-    // Winding moonlit dirt/moss trail leading forward toward the purple mountains
-    float pathCenter = meadowPathCenter(worldZ);
-    float distToPath = abs(worldX - pathCenter);
-    float pathHalfW = 0.68 + sin(worldZ * 0.34) * 0.14;
-    float onPath = 1.0 - smoothstep(pathHalfW * 0.36, pathHalfW * 1.38, distToPath);
-
-    // Sweeping diagonal moonlight wind waves rippling across the lush nocturnal meadow
-    float windWave = sin(worldX * 0.72 + worldZ * 0.42 - t * (1.75 + energy * 1.1))
-      * cos(worldX * 0.30 - worldZ * 0.56 + t * 0.88);
-    float gust = smoothstep(-0.42, 0.92, windWave);
-    float microTex = vnoise(vec2(worldX * 4.8, worldZ * 4.2));
-    float fineBladeTex = vnoise(vec2(worldX * 14.0 + gust * 0.6, worldZ * 6.5));
     float swell = polarRidgeHeight(vec2(worldX, worldZ));
+    float distFog = 1.0 - exp(-depth * 0.075);
 
-    // Rich nocturnal moonlit grass turf (emerald-teal shadows lit by silver-violet moonlight)
-    vec3 turfShadow = vec3(0.020, 0.062, 0.072);
-    vec3 turfMid = vec3(0.044, 0.172, 0.136);
-    vec3 turfMoon = vec3(0.148, 0.325, 0.272);
-    vec3 groundCol = mix(turfShadow, turfMid, clamp(0.28 + microTex * 0.38 + fineBladeTex * 0.24 + swell * 0.28, 0.0, 1.0));
-    groundCol = mix(groundCol, turfMoon, gust * (0.40 + fineBladeTex * 0.22));
-    // Soft violet sky bounce binding the grassy ground harmoniously to the purple starry night
-    groundCol += vec3(0.048, 0.026, 0.088) * (0.42 + 0.58 * gust);
+    // Physical travelling dual-octave wind waves sweeping diagonally across the 3D grass ocean
+    float wavePhaseA = worldX * 0.44 + worldPhase * 2.0 - t * 7.0;
+    float wavePhaseB = worldX * 0.18 - worldPhase * 3.0 + t * 4.0;
+    float windMacro = sin(wavePhaseA) * 0.64 + cos(wavePhaseB) * 0.36;
+    float gustWave = smoothstep(-0.42, 0.88, windMacro);
 
-    // Soft moonlit earth/moss path with subtle pebble sheen
-    float pebble = vnoise(vec2(worldX * 7.5, worldZ * 6.5));
-    vec3 pathCol = mix(vec3(0.072, 0.056, 0.148), vec3(0.188, 0.148, 0.305), pebble * 0.58 + (1.0 - distToPath / max(0.2, pathHalfW)) * 0.42);
-    groundCol = mix(groundCol, pathCol, onPath * 0.72);
+    // Dense multi-octave undergrowth turf thatch (eliminates flat bare ground gaps!)
+    float strandA = vnoise(vec2(worldX * 22.0 + sin(worldPhase)*8.0 + gustWave * 1.1, cos(worldPhase) * 28.6));
+    float strandB = vnoise(vec2(worldX * 46.0 + cos(worldPhase)*12.0 - gustWave * 0.8, sin(worldPhase) * 57.3));
+    float thatchTex = strandA * 0.62 + strandB * 0.38;
+    float patchNoise = fbm2(vec2(worldX * 0.42, worldZ * 0.36));
 
-    // Atmospheric violet horizon fog blend — melts seamlessly into distant rolling hills
-    vec3 fogViolet = vec3(0.125, 0.058, 0.232);
-    vec3 meadowCol = mix(fogViolet, groundCol, distFade);
+    vec3 soilAO = vec3(0.007, 0.015, 0.022);
+    vec3 denseTurf = mix(vec3(0.018, 0.056, 0.048), vec3(0.032, 0.072, 0.050), patchNoise);
+    vec3 windCrestSheen = vec3(0.075, 0.138, 0.182);
 
-    // 4. LUSH 3D MULTI-SLICE WIND-SWEPT GRASS BLADES marching toward the viewer!
-    // World-anchored slices scroll continuously past the camera as walkZ advances.
-    float sliceStep = 0.44;
+    vec3 meadowCol = mix(soilAO, denseTurf, clamp(0.32 + thatchTex * 0.62 + swell * 0.22, 0.0, 1.0));
+    meadowCol += vec3(0.012, 0.015, 0.038) * (0.5 + 0.5 * patchNoise);
+    meadowCol += windCrestSheen * (gustWave * gustWave) * (0.32 + 0.46 * thatchTex);
+
+    vec3 volFogTone = mix(vec3(0.048, 0.052, 0.115), vec3(0.078, 0.072, 0.156), smoothstep(5.5, 32.0, depth));
+    meadowCol = mix(meadowCol, volFogTone, distFog * 0.93);
+
+    // Layered fallback for WebGL 1.
+    if (uMesh < 0.5) {
+    float sliceStep = 0.375;
     float baseSlice = floor(walkZ / sliceStep);
-    float grassSlices = uQuality > 0.25 ? 16.0 : 10.0;
-    for (int si = 16; si >= 1; si--) {
-      if (float(si) > grassSlices) continue;
-      float rowWorldZ = (baseSlice + float(si)) * sliceStep;
-      float dz = rowWorldZ - walkZ;
-      if (dz < 0.56) continue;
+    float maxSlices = uQuality > 0.6 ? 20.0 : (uQuality > 0.2 ? 15.0 : 10.0);
 
-      float rowBaseY = horizY - 0.88 / dz;
-      float rowScale = 1.0 / dz;
-      // Scale height softly downward with distance so blades never form a flat horizontal shelf!
-      float nearBoost = smoothstep(7.8, 1.4, dz);
-      float maxBladeH = mix(0.22, 0.52, nearBoost) * rowScale;
-      float hRel = p.y - rowBaseY;
-      if (hRel < -0.02 * rowScale || hRel > maxBladeH * 1.24) continue;
+    for (int si = 22; si >= 1; si--) {
+      if (float(si) > maxSlices) continue;
+      float rowAnchorZ = (baseSlice + float(si)) * sliceStep;
+      float dzBase = rowAnchorZ - walkZ;
+      rowAnchorZ = mod(rowAnchorZ,24.0);
+      if (dzBase < 0.42) continue;
 
-      float rowX = p.x * dz * 1.18 + camOffX;
-      // Gently taper blade height & density along the winding moonlit path edges
-      float rowPathDist = abs(rowX - meadowPathCenter(rowWorldZ));
-      float pathKeep = smoothstep(pathHalfW * 0.46, pathHalfW * 1.32, rowPathDist);
-      if (pathKeep < 0.05) continue;
+      float rowScaleBase = 1.0 / dzBase;
+      float rowXApprox = p.x * dzBase * 1.24 + camOffX;
+      float terrainElev = polarRidgeHeight(vec2(rowXApprox, rowAnchorZ)) * 0.072;
+      float rowBaseYApprox = horizY - (camH - terrainElev) * rowScaleBase;
 
-      // Macro clump undulation breaks up horizontal rows into rolling natural meadow tufts
-      float clumpNoise = 0.48 + 0.62 * vnoise(vec2(rowX * 0.72, rowWorldZ * 0.52));
-      float rowFog = exp(-dz * 0.165);
-      float rowGust = sin(rowWorldZ * 0.46 + rowX * 0.58 - t * (1.9 + energy * 1.1));
+      float nearDetail = 1.0 - smoothstep(0.9, 8.2, dzBase);
+      float maxBladeH = mix(0.16, 0.37, nearDetail) * rowScaleBase;
+      float hBand = p.y - rowBaseYApprox;
+      if (hBand < -0.07 * rowScaleBase || hBand > maxBladeH * 1.24) continue;
 
-      // Two interleaved slender curved blade sub-layers per row for dense silky foliage!
+      // Natural slightly lower grass swale along center forward sightline (no bare dirt strip!)
+      float swaleDist = abs(rowXApprox - meadowPathCenter(rowAnchorZ));
+      float swaleOpen = smoothstep(0.08, 1.25, swaleDist);
+      float centerScale = mix(0.50, 1.06, swaleOpen);
+
+      float clumpMod = 0.56 + 0.58 * vnoise(vec2(rowXApprox * 0.65, rowAnchorZ * 0.52));
+      float botanicalPatch = vnoise(vec2(rowXApprox * 0.26 + 4.2, rowAnchorZ * 0.22));
+      float rowFog = 1.0 - exp(-dzBase * 0.108);
+
+      float sliceWindPhase = rowAnchorZ * 0.34 + rowXApprox * 0.44 - t * 7.0;
+      float sliceGust = sin(sliceWindPhase) * 0.66 + cos(rowAnchorZ * 0.50 - t * 4.0) * 0.34;
+      float gust01 = clamp(sliceGust * 0.5 + 0.5, 0.0, 1.0);
+      float windSpecBase = gust01 * gust01 * sqrt(gust01);
+
+      // 2 High-Density Crisscrossing World-Sheared Layers (slender fescue blades + weeds + 3D wildflowers)
       for (int li = 0; li < 2; li++) {
         float fl = float(li);
-        float cellFreq = (li == 0 ? 10.5 : 14.2) + float(si) * 0.22;
-        float gx = rowX * cellFreq + hash21(vec2(rowWorldZ, 3.7 + fl * 5.3)) * 17.0;
+        float layerHApprox = maxBladeH * (li == 0 ? 0.82 : 1.04);
+        float hNorm = clamp(hBand / max(0.002, layerHApprox), 0.0, 1.0);
+        // Fast cubic-quadratic arch (h^1.6 approximated in 2 ops: h * sqrt(h)!)
+        float hShearCurve = hNorm * sqrt(hNorm);
+
+        // Opposite splay directions between li=0 and li=1 create organic crisscrossing grass tufts
+        float layerSplay = li == 0 ? -0.115 : 0.095;
+        float swalePart = sign(rowXApprox - meadowPathCenter(rowAnchorZ)) * (1.0 - swaleOpen) * 0.085;
+        float worldWindBend = (layerSplay + swalePart + sliceGust * (0.175 + 0.065 * energy)) * hShearCurve;
+        float shearedWorldX = rowXApprox - worldWindBend;
+
+        // Higher cell frequency -> slender, hair-fine photorealistic meadow blades instead of chunky leaves
+        float cellFreq = (li == 0 ? 25.5 : 20.5) + float(si) * 0.22;
+        float rowSeed = hash21(vec2(rowAnchorZ, 3.7 + fl * 6.1));
+        float gx = shearedWorldX * cellFreq + rowSeed * 19.0;
         float cellId = floor(gx);
         float cellU = fract(gx) - 0.5;
-        float rnd = hash21(vec2(cellId + fl * 3.1, rowWorldZ * (1.37 + fl * 0.41)));
-        float rnd2 = hash21(vec2(cellId + 7.1 + fl * 2.7, rowWorldZ * 2.13));
 
-        float bHeight = maxBladeH * clumpNoise * mix(0.32, 1.08, rnd * (0.45 + 0.55 * rnd2)) * mix(0.50, 1.06, pathKeep);
-        float hFrac = hRel / max(0.002, bHeight);
-        if (hFrac < 0.0 || hFrac > 1.0) continue;
+        vec2 rPair = hash22(vec2(cellId + fl * 5.3, rowAnchorZ * (1.31 + fl * 0.47)));
+        float rnd = rPair.x;
+        float rnd2 = rPair.y;
+        float species = hash21(vec2(cellId * 1.73 + fl * 11.0, rowAnchorZ * 0.89));
 
-        // Graceful parabolic wind bend — silky curved grass sweeping in unison with subtle jitter
-        float leanBase = (rnd2 - 0.42) * 0.55;
-        float bend = (leanBase + rowGust * (0.42 + 0.18 * energy)) * (hFrac * hFrac * 1.25);
-        float halfWidth = mix(0.20, 0.011, pow(max(0.001, hFrac), 0.72)) * mix(0.72, 1.08, rnd);
-        float distFromBlade = abs(cellU - (rnd - 0.5) * 0.22 - bend);
-        float bladeMask = (1.0 - smoothstep(halfWidth * 0.25, halfWidth * 1.12, distFromBlade)) * pathKeep;
-        if (bladeMask < 0.03) continue;
+        // Per-blade Z-depth jitter breaks any horizontal row alignment
+        float dz = max(0.40, dzBase + (rnd2 - 0.5) * sliceStep * 0.90);
+        float rowScale = 1.0 / dz;
+        float rootY = horizY - (camH - terrainElev) * rowScale;
+        float hRel = p.y - rootY;
+        if (hRel < 0.0) continue;
 
-        // Moonlit meadow palette: rich deep moss base -> emerald mid -> silver-lavender wind crest tips
-        float tipGlow = hFrac * hFrac;
-        vec3 baseShade = li == 0 ? vec3(0.016, 0.048, 0.058) : vec3(0.022, 0.068, 0.072);
-        vec3 midShade = li == 0
-          ? mix(vec3(0.038, 0.155, 0.125), vec3(0.068, 0.225, 0.175), rnd2)
-          : mix(vec3(0.062, 0.228, 0.178), vec3(0.112, 0.305, 0.238), rnd2);
-        vec3 tipShade = mix(vec3(0.32, 0.58, 0.46), vec3(0.68, 0.58, 0.94), 0.38 + 0.36 * max(0.0, rowGust));
-        vec3 bCol = mix(baseShade, midShade, smoothstep(0.0, 0.58, hFrac));
-        bCol = mix(bCol, tipShade, tipGlow * (li == 0 ? 0.48 : 0.72));
+        bool isWeedPlume = (li == 1 && species > 0.895 && swaleOpen > 0.28);
+        bool isWildflower = (li == 1 && species < 0.078 && swaleOpen > 0.36 && dz > 0.72 && dz < 6.8);
 
-        // Delicate glowing moonlit lavender / pearl / buttercup wildflowers on flanking clumps
-        if (li == 1 && rnd > 0.90 && hFrac > 0.72 && rowPathDist > pathHalfW * 1.05) {
-          vec3 flowerCol = rnd2 > 0.62 ? vec3(0.92, 0.82, 1.0) : (rnd2 > 0.28 ? vec3(0.99, 0.92, 0.72) : vec3(0.82, 0.74, 1.0));
-          bCol = mix(bCol, flowerCol, smoothstep(0.72, 0.90, hFrac));
+        float layerHMult = li == 0 ? 0.80 : (isWeedPlume ? 1.26 : (isWildflower ? 0.92 : 1.0));
+        float bHeight = maxBladeH * clumpMod * centerScale * layerHMult * mix(0.34, 1.08, rnd * (0.38 + 0.62 * rnd2));
+        float hFrac = hRel / max(0.0015, bHeight);
+        if (hFrac > (isWildflower ? 1.15 : 1.0)) continue;
+
+        float hClamped = min(1.0, hFrac);
+        float hSq = hClamped * hClamped;
+        float indivCurve = hClamped * sqrt(hClamped);
+        float tipFlutter = sin(t * (22.0 + floor(rnd2 * 12.0)) + cellId * 2.3) * 0.065 * max(0.0, sliceGust + 0.45);
+        float indivLean = ((rnd2 - 0.5) * 0.48 + (isWeedPlume ? sliceGust * 0.22 : 0.0) + tipFlutter) * indivCurve;
+        float rootXCell = (rnd - 0.5) * 0.24;
+        float dxCell = cellU - rootXCell - indivLean;
+
+        // --- A) Slender 3D Arching Blade & Feathery Wild-Oat Panicle Geometry ---
+        float bladeMask = 0.0;
+        float uCross = 0.0;
+        float plumeWisps = 0.0;
+
+        if (hFrac <= 1.0) {
+          float baseHalfW = (li == 0 ? 0.165 : (isWeedPlume ? 0.082 : (isWildflower ? 0.070 : 0.148))) * mix(0.72, 1.16, rnd);
+          float taper = sqrt(hClamped) * (0.35 + 0.65 * hClamped);
+          float halfW = max(0.005, baseHalfW * (1.0 - 0.93 * taper));
+          uCross = clamp(dxCell / max(0.003, halfW), -1.0, 1.0);
+          float aaEdge = max(halfW * 0.36, 0.013);
+          bladeMask = 1.0 - smoothstep(max(0.0, halfW - aaEdge), halfW + aaEdge * 0.55, abs(dxCell));
+
+          // Delicate airy wild-oat / reed panicle spikelets arching above the grass canopy
+          if (isWeedPlume && hFrac > 0.54) {
+            float pT = (hFrac - 0.54) / 0.46;
+            float env = sin(pT * 3.14159265) * (1.0 - pT * 0.22);
+            float wispW = baseHalfW * 2.95 * env;
+            float sideDist = abs(dxCell);
+            if (sideDist < wispW) {
+              float awnCoord = hFrac * 58.0 - sideDist * 16.0 + rnd * 9.0;
+              float awnThreads = smoothstep(0.28, 0.86, 0.5 + 0.5 * sin(awnCoord * 6.28318));
+              float wispFade = (1.0 - smoothstep(wispW * 0.22, wispW, sideDist)) * env;
+              float wispAlpha = wispFade * (0.36 + 0.58 * awnThreads);
+              plumeWisps = wispAlpha;
+              bladeMask = max(bladeMask, wispAlpha * 0.86);
+              uCross = clamp(dxCell / max(0.005, wispW), -1.0, 1.0);
+            }
+          }
         }
 
-        vec3 foggedBlade = mix(fogViolet, bCol, rowFog);
-        meadowCol = mix(meadowCol, foggedBlade, clamp(bladeMask * (li == 0 ? 0.82 : 0.94), 0.0, 1.0));
+        // --- B) True 3D Perspective-Foreshortened Wildflowers (facing skyward with 3D calyx cup) ---
+        float flowerMask = 0.0;
+        vec3 flowerLit = vec3(0.0);
+        if (isWildflower && hFrac > 0.80) {
+          float tipLean = ((rnd2 - 0.5) * 0.48 + tipFlutter);
+          vec2 fUv = vec2(
+            (cellU - rootXCell - tipLean) / max(0.075, cellFreq * rowScale * 0.13),
+            (hRel - bHeight * 0.97) / max(0.0032, rowScale * 0.13)
+          );
+          fUv = rot2((rnd - 0.5) * 0.65 + sliceGust * 0.22) * fUv;
+          vec2 fDisk = vec2(fUv.x, fUv.y * mix(2.25, 3.25, rnd2));
+          float fR = length(fDisk);
+          if (fR < 0.22) {
+            float invFR = inversesqrt(max(0.00002, fR * fR));
+            vec2 fDir = fDisk * invFR;
+            float ang = atan(fDir.y, fDir.x) + rnd * 6.28318;
+            float petalWave = 0.78 + 0.22 * cos(ang * 5.0);
+            float maxPetalR = (0.105 + 0.042 * rnd2) * petalWave;
+            flowerMask = 1.0 - smoothstep(maxPetalR * 0.60, maxPetalR, fR);
+
+            vec2 calyxUv = vec2(fUv.x * 1.6, (fUv.y + 0.022) * 2.2);
+            float calyxMask = (1.0 - smoothstep(0.028, 0.052, length(calyxUv))) * step(fUv.y, 0.005);
+
+            if (flowerMask > 0.02 || calyxMask > 0.02) {
+              vec3 petalBase = rnd2 > 0.56
+                ? vec3(0.36, 0.32, 0.62)
+                : (rnd2 > 0.24 ? vec3(0.44, 0.50, 0.72) : vec3(0.52, 0.50, 0.44));
+              float centerCup = 1.0 - smoothstep(0.0, maxPetalR * 0.36, fR);
+              float petalRim = smoothstep(maxPetalR * 0.38, maxPetalR * 0.94, fR);
+              float moonFace = clamp(0.50 - fDir.x * 0.32 + fDir.y * 0.38, 0.20, 1.0);
+              flowerLit = petalBase * (0.44 + 0.64 * moonFace) + vec3(0.46, 0.62, 0.92) * petalRim * 0.38;
+              flowerLit = mix(flowerLit, vec3(0.28, 0.22, 0.10), centerCup * 0.75);
+              flowerLit = mix(flowerLit, vec3(0.022, 0.065, 0.052), calyxMask * (1.0 - flowerMask * 0.6));
+              flowerMask = max(flowerMask, calyxMask * 0.85);
+            }
+          }
+        }
+
+        float totalMask = max(bladeMask, flowerMask);
+        if (totalMask < 0.025) continue;
+
+        // --- C) Foliage Shading (fast polynomial Fresnel & SSS + cold moonlight rim) ---
+        float rootAO = smoothstep(0.0, 0.46, hClamped);
+        float absU = abs(uCross);
+        float midrib = 1.0 - 0.18 * (1.0 - min(1.0, absU * 2.2));
+        float edgeFresnel = absU * absU * sqrt(max(0.0001, absU));
+        float moonSide = 0.58 + 0.42 * clamp(-uCross * 0.85 + sliceGust * 0.48, -1.0, 1.0);
+        float coldRim = edgeFresnel * moonSide * smoothstep(0.16, 0.96, hClamped);
+        float windSpec = windSpecBase * smoothstep(0.26, 1.0, hClamped);
+
+        vec3 LushRoot = vec3(0.008, 0.020, 0.024);
+        vec3 LushMid = mix(vec3(0.020, 0.088, 0.068), vec3(0.032, 0.118, 0.084), rnd2);
+        vec3 OliveDry = vec3(0.058, 0.078, 0.054);
+        vec3 bladeBody = mix(LushMid, OliveDry, smoothstep(0.48, 0.90, botanicalPatch) * 0.62 + (isWeedPlume ? 0.52 : 0.0));
+        vec3 bladeCol = mix(LushRoot, bladeBody, smoothstep(0.0, 0.66, hClamped)) * midrib;
+
+        float sss = hSq * (0.32 + 0.68 * windSpec);
+        bladeCol += vec3(0.026, 0.064, 0.078) * sss;
+        bladeCol += vec3(0.018, 0.018, 0.050) * rootAO;
+
+        vec3 rimTone = mix(vec3(0.44, 0.66, 0.96), vec3(0.64, 0.60, 0.96), 0.30 + 0.28 * rnd);
+        float layerRimScale = li == 0 ? 0.32 : 0.64;
+        bladeCol += rimTone * coldRim * layerRimScale * (1.0 + windSpec * 0.52);
+
+        if (plumeWisps > 0.01) {
+          vec3 panicleCol = vec3(0.14, 0.15, 0.14) + rimTone * (0.32 + 0.34 * windSpec);
+          bladeCol = mix(bladeCol, panicleCol, plumeWisps * 0.78);
+        }
+        bladeCol *= mix(0.32, 1.0, rootAO);
+
+        vec3 elemCol = mix(bladeCol, flowerLit, step(bladeMask, flowerMask) * flowerMask);
+
+        float sliceMist = exp(-max(0.0, hRel) * (11.0 + dz * 1.8)) * smoothstep(2.4, 11.0, dz) * 0.34;
+        elemCol = mix(elemCol, vec3(0.082, 0.086, 0.172), sliceMist);
+        vec3 foggedElem = mix(elemCol, volFogTone, clamp(rowFog * 0.90, 0.0, 0.95));
+
+        meadowCol = mix(meadowCol, foggedElem, clamp(totalMask * (li == 0 ? 0.88 : 0.95), 0.0, 1.0));
       }
     }
 
-    // Soft bottom vignette beneath composer so buttons always pop cleanly
-    float bottomCalm = 0.64 + 0.36 * smoothstep(0.0, 0.17, uv01.y);
-    float terrainMask = 1.0 - smoothstep(-0.012, 0.016, dy);
-    col = mix(col, meadowCol * bottomCalm, terrainMask);
+    }
+    // Drifting low-lying 3D volumetric mist ribbons weaving softly across meadow hollows
+    float mistRibbon = fbm2(vec2(worldX * 0.26 - sin(t) * 0.36, worldZ * 0.18 - cos(t) * 0.15));
+    float mistDensity = smoothstep(0.44, 0.88, mistRibbon) * smoothstep(1.8, 14.0, depth) * exp(-depth * 0.045);
+    meadowCol = mix(meadowCol, vec3(0.084, 0.084, 0.176), mistDensity * 0.34);
+
+    float bottomGrounding = 0.74 + 0.26 * smoothstep(0.0, 0.15, uv01.y);
+    float terrainMask = 1.0 - smoothstep(-0.008, 0.032, dy);
+    col = mix(col, meadowCol * bottomGrounding, terrainMask);
   }
 
-  // Calm readability cushion strictly behind the centered greeting when reading active task threads
-  vec2 cDelta = p * vec2(0.88, 1.15);
-  float readQuiet = exp(-dot(cDelta, cDelta) * 2.4) * uReading;
-  col = mix(col, vec3(0.048, 0.025, 0.115), readQuiet * 0.42);
+  // Integrate a shallow layer of drifting fog along the sight line.
+  if (abs(dy) < .16 && uQuality > .25) {
+    float reach = min(36., .49 / max(.01,-dy));
+    float tau = 0.;
+    for (int i=0;i<6;i++) {
+      float d = reach * (float(i)+.5)/6.;
+      float h = .49 + dy*d;
+      float n = vnoise(vec2(p.x*d*.28+.28*sin(t),d*.16+.35*cos(t)));
+      tau += exp(-max(0., h-.14)*2.7)*n*n;
+    }
+    float extinction = (1.-exp(-tau*reach*.017))*(1.-smoothstep(.04,.16,abs(dy)));
+    col = mix(col,vec3(.22,.204,.35),extinction);
+  }
+  // Continuous atmospheric horizon volumetric glow tying sky, hills & grass seamlessly together
+  col += vec3(0.056, 0.050, 0.128) * exp(-abs(dy) * 18.0) * 0.26;
 
-  // Subtle moonlight lavender twinkle along the lower meadow mist
-  col += vec3(0.32, 0.16, 0.52) * exp(-abs(dy) * 22.0) * 0.16;
+  // Sparse, periodic motes drift in small orbits above the grass.
+  if (p.y < .06 && p.y > -.31) for (int j=0; j<9; ++j) {
+    float i=float(j);
+    vec2 center = vec2(fract(i*.618+.12)*1.68-.84,-.22+.21*fract(i*.38));
+    center += vec2(.027*sin(i*5.+2.*t),.039*cos(i+3.*t));
+    vec2 dv = p-center;
+    float d2 = dot(dv,dv);
+    if (d2 > .0015) continue;
+    float pulse = pow(.5+.5*sin(4.*t+i*2.),3.);
+    col += vec3(1.,.74,.27)*pulse*(1.6*exp(-d2*330000.)+.12*exp(-d2*7900.));
+  }
+  // Calm readability cushion strictly when reading active multi-turn task threads
+  vec2 cDelta = pIn * vec2(0.88, 1.15);
+  float readQuiet = exp(-dot(cDelta, cDelta) * 2.4) * uReading;
+  col = mix(col, vec3(0.018, 0.015, 0.054), readQuiet * 0.42);
 
   if (light > 0.001) {
     float luma = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
-    vec3 skyMist = mix(vec3(0.955, 0.942, 0.988), vec3(0.882, 0.858, 0.955), clamp(skyT, 0.0, 1.0));
-    vec3 sageGround = mix(vec3(0.82, 0.90, 0.87), vec3(0.56, 0.72, 0.66), clamp(luma * 1.4, 0.0, 1.0));
-    vec3 lCol = dy < 0.0 ? mix(skyMist, sageGround, smoothstep(0.0, 0.25, -dy) * 0.62) : skyMist;
+    vec3 skyMist = mix(vec3(0.955, 0.945, 0.990), vec3(0.875, 0.855, 0.958), clamp(skyT, 0.0, 1.0));
+    vec3 sageGround = mix(vec3(0.80, 0.88, 0.86), vec3(0.50, 0.66, 0.62), clamp(luma * 1.5, 0.0, 1.0));
+    vec3 lCol = dy < 0.0 ? mix(skyMist, sageGround, smoothstep(0.0, 0.24, -dy) * 0.65) : skyMist;
     col = mix(col, clamp(lCol, 0.0, 1.0), light);
   }
   return col;
 }
 
 void main() {
+  if (uBake.x > 0.) {
+    vec2 ray = (vUv-vec2(.5,.10))*uBake;
+    vec4 light = galaxy(ray,clamp((ray.y+.082)*1.62,0.,1.),0.,0.);
+    gl_FragColor = vec4(sqrt(max(light.rgb,vec3(0.)))*.5,light.a);
+    return;
+  }
   vec2 uv01 = gl_FragCoord.xy / max(uRes, vec2(1.0));
   vec2 p = (gl_FragCoord.xy - vec2(0.5, uFocusY) * uRes) / max(min(uRes.x, uRes.y), 1.0);
 
@@ -623,7 +796,7 @@ void main() {
     col += prism * wave * (uLight > 0.5 ? 0.22 : 0.76);
   }
 
-  // Single-Pass Direct Mode (Tier 0 guaranteed 60-120 FPS on low-power GPUs: ACES tone map directly to screen!)
+  // Single-Pass Direct Mode (Tier 0 ACES tone map directly to screen!)
   if (uDirect > 0.5) {
     vec2 delta = uv01 - vec2(0.5, uFocusY);
     float r2 = dot(delta, delta);
@@ -634,6 +807,10 @@ void main() {
       vec3 x = col * expScale;
       vec3 mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
       float vig = 1.0 - smoothstep(0.34, 0.98, r2) * 0.16;
+      if (uExtended > 0.5) {
+        vec3 signal = mapped * mapped + 1.8 * max(col - 0.65, vec3(0.));
+        mapped = 0.5 * sqrt(max(signal, vec3(0.)));
+      }
       col = mix(mapped * vig, col, uLight);
     }
     if (uLight > 0.01) {
@@ -646,9 +823,9 @@ void main() {
 
   // Encode wide-range HDR color into RGBA8 + dedicated alpha emissive bloom mask
   float peak = max(col.r, max(col.g, col.b));
-  float hdrMask = clamp((peak - 0.46) * 0.92, 0.0, 1.0) * mix(1.0, 0.20, uLight);
-  vec3 encoded = col / (1.0 + col * 0.42);
-  gl_FragColor = vec4(clamp(encoded, 0.0, 1.0), hdrMask);
+  float hdrMask = clamp((peak - 0.42) * 0.96, 0.0, 1.0) * mix(1.0, 0.20, uLight);
+  vec3 encoded = col / (1.0 + col * 0.34);
+  gl_FragColor = vec4(mix(clamp(encoded,0.0,1.0),encoded,uMode),hdrMask);
 }
 `;
       const BLOOM_H_FRAG = `
@@ -691,6 +868,9 @@ varying vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform sampler2D uFlare;
+uniform vec2 uTexel;
+uniform float uMode;
+uniform float uExtended;
 uniform float uTime;
 uniform float uWarp;
 uniform float uLight;
@@ -714,7 +894,7 @@ vec3 acesTone(vec3 x) {
 
 vec3 unpackHdr(vec3 c) {
   float m = max(c.r, max(c.g, c.b));
-  return c / max(0.14, 1.0 - m * 0.42);
+  return c / max(vec3(0.12), 1.0 - mix(vec3(m),c,uMode) * 0.34);
 }
 
 void main() {
@@ -724,7 +904,7 @@ void main() {
   if (uWarp < 0.001 && r2 < 0.08) {
     rawScene = texture2D(uScene, vUv).rgb;
   } else {
-    float ca = (0.0016 + uWarp * 0.015) * r2;
+    float ca = (0.0014 + uWarp * 0.015) * r2;
     vec2 dir = delta * ca;
     float sr = texture2D(uScene, clamp(vUv + dir, vec2(0.001), vec2(0.999))).r;
     float sg = texture2D(uScene, vUv).g;
@@ -733,29 +913,193 @@ void main() {
   }
   vec3 scene = unpackHdr(rawScene);
 
+  // Subtle Cinema Lens Peripheral Depth-of-Field (DoF) in Task Mode:
+  // Keeps the central forward-extending focal corridor razor-sharp 4K while gently
+  // softening close peripheral grass edges & outer corners like a 35mm f/1.8 prime lens.
+  if (uMode > 0.02) {
+    vec2 focalDelta = (vUv - vec2(0.5, 0.43)) * vec2(1.18, 0.96);
+    float outerPeriphery = smoothstep(0.32, 0.86, length(focalDelta));
+    float closeForegroundEdge = (1.0 - smoothstep(0.02, 0.28, vUv.y)) * smoothstep(0.16, 0.62, abs(vUv.x - 0.5));
+    float coc = clamp(outerPeriphery * 0.68 + closeForegroundEdge * 0.62, 0.0, 1.0) * uMode;
+    if (coc > 0.06 && vUv.y < .53) {
+      vec2 blurRad = uTexel * (1.5 + coc * 4.2);
+      vec3 dofAcc = scene * 1.15;
+      float wSum = 1.15;
+      for (int k = 0; k < 4; k++) {
+        float fk = float(k);
+        float ang = fk * 2.39996323;
+        float rTap = sqrt((fk + 0.5) / 4.0);
+        vec2 tapUv = clamp(vUv + vec2(cos(ang), sin(ang)) * rTap * blurRad, vec2(0.001), vec2(0.999));
+        vec3 sTap = unpackHdr(texture2D(uScene, tapUv).rgb);
+        // Subtle bokeh highlight emphasis
+        float w = 1.0 + max(sTap.r, max(sTap.g, sTap.b)) * 0.35;
+        dofAcc += sTap * w;
+        wSum += w;
+      }
+      scene = mix(scene, dofAcc / wSum, coc * 0.82);
+    }
+  }
+
   vec3 bloom = texture2D(uBloom, vUv).rgb;
   vec3 flare = texture2D(uFlare, vUv).rgb;
 
-  float bloomGain = mix(0.68, 0.14, uLight) * (1.0 - uReading * 0.38);
-  vec3 col = scene + bloom * (0.76 * bloomGain) + flare * (0.20 * bloomGain);
+  float bloomGain = mix(0.72, 0.14, uLight) * (1.0 - uReading * 0.38);
+  vec3 col = scene + bloom * (0.78 * bloomGain) + flare * (0.18 * bloomGain);
 
   float dxC = delta.x * 2.45;
   float readCorridor = exp(-(dxC * dxC)) * (1.0 - smoothstep(0.38, 0.54, abs(delta.y)));
   if (uLight < 0.99) {
-    float expScale = mix(1.02, 0.86, uReading) * mix(1.0, 1.0 - 0.36 * readCorridor, uReading);
+    float expScale = mix(1.06, 0.88, uReading) * mix(1.0, 1.0 - 0.36 * readCorridor, uReading);
     vec3 mapped = acesTone(col * expScale);
-    float vig = 1.0 - smoothstep(0.34, 0.98, r2) * 0.16;
-    col = mix(mapped * vig, col, uLight);
+    float vig = 1.0 - smoothstep(0.30, 0.98, r2) * mix(0.16, 0.22, uMode);
+    if (uExtended > 0.5) {
+        vec3 signal = mapped * mapped + 1.8 * max(col - 0.65, vec3(0.));
+        mapped = 0.5 * sqrt(max(signal, vec3(0.)));
+      }
+      col = mix(mapped * vig, col, uLight);
   }
   if (uLight > 0.01) {
     vec3 calmPearl = vec3(0.968, 0.984, 0.996);
     col = mix(col, mix(col, calmPearl, uReading * readCorridor * 0.48), uLight);
   }
 
-  float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7)) - 0.5) / 255.0;
+  float dither = (hash21(gl_FragCoord.xy + fract(uTime * 13.7) * (1.0-uMode)) - 0.5) / 255.0;
   gl_FragColor = vec4(clamp(col + dither, 0.0, 1.0), 1.0);
 }
 `;
+      // A 24 m strip slides under a stationary camera every 32 seconds.
+      // Integer cell IDs, not screen positions, determine the species and shape.
+      const PLANT_VERT = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec4 camera; // phase, focus, width / short edge, height / short edge
+uniform int columns, rows, part;
+out vec3 radiance;
+out vec2 surface;
+out float haze;
+const float TAU = 6.28318530718;
+float randomCell(uint n) {
+  n ^= n >> 16u; n *= 0x7feb352du;
+  n ^= n >> 15u; n *= 0x846ca68bu;
+  return float(n ^ (n >> 16u)) / 4294967296.0;
+}
+void main() {
+  float a = camera.x;
+  int id = gl_InstanceID;
+  // Additional draws trace five curved petals or eight oat spikelets per stem.
+  int lobe = 0;
+  if (part > 0) {
+    int count = part == 1 ? 5 : 8;
+    lobe = id % count;
+    int perRow = part == 1 ? 2 : 6;
+    int stem = id / count;
+    int band = stem / perRow;
+    int wrapped = (band + int(floor(camera.x * float(2*rows)/TAU))) % (rows*2);
+    int offset = int(randomCell(uint(wrapped+91))*float(columns));
+    id = band*columns + (offset + (stem%perRow)*columns/perRow + (part==2 ? 9 : 0)) % columns;
+  }
+  int stride = rows * 2;
+  float travel = a * float(stride) / TAU;
+  int row = id / columns;
+  int cell = (row + int(floor(travel))) % stride;
+  uint seed = uint(cell * columns + id % columns) * 7u;
+  float r = randomCell(seed+1u), s = randomCell(seed+2u), k = randomCell(seed+3u);
+  float z = (float(row) + randomCell(seed+4u) - fract(travel)) * 12.0 / float(rows);
+  float x = (float(id % columns) + randomCell(seed+5u)) * 16.0 / float(columns) - 8.0;
+  gl_Position = vec4(2.,2.,2.,1.);
+  if (z < 0.22 || abs(x) > z*camera.z*0.53+0.55) return;
+  float w = TAU * (float(cell) + randomCell(seed+4u)) / float(stride);
+  float path = smoothstep(0.08,0.87,abs(x - 0.32*sin(2.*w) - 0.19*cos(3.*w)));
+  float clump = 0.5 + 0.28*sin(x*5.+w*9.) + 0.22*cos(x*8.-w*14.);
+  float gust = 0.65*sin(x*1.83+w*5.-a*7.) + 0.35*cos(x*3.1-w*9.+a*5.);
+  float h = (0.135 + 0.21*r + 0.09*clump) * mix(0.37,1.,path);
+  // Anchor rare species to the wrapped cell, including the petal draw.
+  int start = int(randomCell(uint(cell+91))*float(columns));
+  int lane = (id%columns - start + columns)%columns;
+  bool flower = lane == 0 || lane == columns/2;
+  int oatLane = (lane+columns-9)%columns;
+  int spikeIndex = (oatLane*6+5)/columns;
+  bool oat = spikeIndex*columns/6 == oatLane;
+  if (part == 2 && !oat) return;
+  if (flower || oat) h *= flower ? 1.38 : 1.47;
+  float edge = float(gl_VertexID%2)*2.-1.;
+  float v = float(gl_VertexID/2)/4.;
+  float u = part == 0 ? v : (part == 1 ? 1. : 0.76+0.03*float(lobe));
+  float flex = u*u*(0.27*gust+0.13+0.05*sin(21.*a+k*TAU)+0.34*(s-0.5));
+  float width = (flower||oat ? 0.002 : (0.004+0.005*k))*(1.-0.95*u*u);
+  float y = -0.49 + 0.044*path*sin(2.3*x+3.*w) + h*u*(1.-0.48*flex*flex);
+  vec3 p = vec3(x+h*flex,y,z+h*(k-0.5)*u*u*0.55);
+  float angle = k*TAU+u*1.24;
+  p.xz += vec2(cos(angle),sin(angle))*edge*width;
+  vec3 leaf = mix(vec3(0.029,0.114,0.122),vec3(0.117,0.20,0.129),s);
+  vec3 coldRim = vec3(0.22,0.37,0.62)*pow(max(0.,cos(angle+flex)),6.);
+  radiance = (leaf*(0.55+0.48*clump+0.26*gust)+coldRim*0.66)*(.24+.76*u);
+  if (part == 1) {
+    float theta = float(lobe)*TAU/5.+s*TAU;
+    vec2 d = vec2(cos(theta),sin(theta));
+    vec2 petal = d*(v*0.032)+vec2(-d.y,d.x)*edge*0.011*sin(3.14159*v);
+    p += vec3(petal.x,petal.y*0.65+v*v*0.009,-petal.y*0.72);
+    radiance = mix(vec3(1.,0.60,0.13),mix(vec3(.41,.24,.75),vec3(.86,.83,1.),r),smoothstep(0.,.45,v));
+  } else if (part == 2) {
+    p.xy += vec2((float(lobe%2)-.5)*.029*v+edge*.003*sin(3.14159*v),.036*v);
+    radiance = vec3(.36,.32,.39)*(.66+.54*v);
+  }
+  surface = vec2(edge,v);
+  haze = 1.-exp(-0.10*z)*(1.-smoothstep(8.,11.9,z));
+  p.x -= 0.014*sin(3.*a)+0.006*cos(4.*a);
+  vec2 screen = p.xy/p.z;
+  screen.y += -0.082+0.0034*sin(6.*a)+0.0017*sin(3.*a+0.85);
+  float roll = sin(2.*a+0.4)*0.0042;
+  screen = mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*screen;
+  vec2 ndc = 2.*screen/camera.zw+vec2(0.,2.*camera.y-1.);
+  gl_Position = vec4(ndc*p.z,p.z-0.2,p.z);
+}`;
+      const PLANT_FRAG = `#version 300 es
+precision highp float;
+in vec3 radiance;
+in vec2 surface;
+in float haze;
+uniform vec4 finish; // task blend, direct output, theme, reading
+out vec4 pixel;
+void main() {
+  float edge = smoothstep(0.62,1.,abs(surface.x));
+  vec3 c = radiance*(.89+.11*cos(surface.x*6.28)) + vec3(.10,.18,.29)*edge*surface.y;
+  c = mix(c,vec3(.109,.119,.223),haze);
+  c *= 1.-.26*finish.w;
+  c = mix(c,vec3(.56,.72,.73)+c*.32,finish.z);
+  if (finish.y > .5 && finish.z < .5)
+    c = c*(2.51*c+.03)/(c*(2.43*c+.59)+.14);
+  else if (finish.y < .5) c /= 1.+.34*c;
+  if (finish.y > 1.5) c *= .5;
+  pixel = vec4(c,finish.x);
+}`;
+
+      let plants, plantUniforms;
+      function drawPlants(phase, focus, mode, direct, light, reading, extended) {
+        if (!plants || mode < 0.001) return;
+        const columns = [160, 280, 416][shaderTier];
+        const rows = [112, 208, 320][shaderTier];
+        gl.useProgram(plants);
+        gl.uniform4f(plantUniforms.camera, phase, focus, sceneW / Math.min(sceneW,sceneH), sceneH / Math.min(sceneW,sceneH));
+        gl.uniform4f(plantUniforms.finish, mode*mode*(3-2*mode), direct ? (extended ? 2 : 1) : 0, light, reading);
+        gl.uniform1i(plantUniforms.columns, columns);
+        gl.uniform1i(plantUniforms.rows, rows);
+        gl.enable(gl.DEPTH_TEST);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        if (mode < 0.999) gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.colorMask(true,true,true,false);
+        for (let part=0; part<3; part++) {
+          gl.uniform1i(plantUniforms.part, part);
+          const count = columns*rows;
+          const instances = part === 0 ? count : part === 1 ? rows*10 : rows*48;
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 10, instances);
+        }
+        gl.colorMask(true,true,true,true);
+        gl.disable(gl.BLEND);
+        gl.disable(gl.DEPTH_TEST);
+      }
+
       let gl = null;
       let progScene = null;
       let progBloomH = null;
@@ -766,6 +1110,28 @@ void main() {
       let uBloomH = null;
       let uBloomV = null;
       let uComp = null;
+      let atlas = null;
+      function bindGalaxy(mode) {
+        gl.activeTexture(gl.TEXTURE3);
+        if (mode > .001 && !atlas) {
+          const short = Math.min(glW,glH);
+          const sx = glW/short + .18, sy = glH/short * .84 + .28;
+          atlas = createFbo(Math.min(4096,Math.ceil(short*sx)),Math.min(3072,Math.ceil(short*sy)));
+          if (atlas) {
+            atlas.sx = sx;
+            atlas.sy = sy;
+            gl.bindFramebuffer(gl.FRAMEBUFFER,atlas.fb);
+            gl.viewport(0,0,atlas.w,atlas.h);
+            gl.uniform2f(uScene.uBake,sx,sy);
+            gl.uniform1f(uScene.uQuality,1);
+            gl.drawArrays(gl.TRIANGLES,0,3);
+            gl.uniform2f(uScene.uBake,0,0);
+          }
+        }
+        gl.bindTexture(gl.TEXTURE_2D,atlas?.tex || null);
+        gl.uniform2f(uScene.uAtlasSize,atlas?.sx || 0,atlas?.sy || 0);
+        gl.activeTexture(gl.TEXTURE0);
+      }
       let fboScene = null;
       let fboBloomA = null;
       let fboBloomB = null;
@@ -779,7 +1145,7 @@ void main() {
       let lastCssW = 0;
       let lastCssH = 0;
       let renderScale = 1.0;
-      let shaderTier = 2; // 2 = RTX Ultra 4-Pass + Raytraced Refl, 1 = 120fps Analytical Refl + 4-Pass, 0 = Turbo Single-Pass Direct (guaranteed 60-120fps)
+      let shaderTier = 2; // 2 = RTX Ultra 4-Pass + Raytraced Refl, 1 = 120fps Analytical Refl + 4-Pass, 0 = Turbo Single-Pass Direct
       let directCanvasScaled = false;
       // AAA Dynamic Resolution & LOD Scaling (DRS 3.0) — strictly targets >= 60 FPS (ideally native 120 FPS)
       const intervals = new Float32Array(24);
@@ -806,7 +1172,9 @@ void main() {
           warmupFrames -= 1;
           return true;
         }
-        if (ms < 3 || ms > 240) return true;
+        // Bound the impact of isolated stalls while still reacting to sustained overload.
+        if (ms < 3) return true;
+        ms = Math.min(ms,56);
         intervals[samples++] = ms;
         windowMs += ms;
         if (samples < intervals.length) return true;
@@ -817,7 +1185,7 @@ void main() {
           const candidate = 1000 / hz;
           if (Math.abs(candidate - fast) < Math.abs(nativeBudget - fast)) nativeBudget = candidate;
         }
-        // Hard guarantee: budget is NEVER looser than 16.67ms (60 FPS minimum), while targeting native 120Hz when available!
+        // Frame target: budget is NEVER looser than 16.67ms (60 FPS minimum), while targeting native 120Hz when available!
         const budget = Math.min(1000 / 60, nativeBudget);
         const avgMs = windowMs / samples;
         const ratio = avgMs / budget;
@@ -827,8 +1195,8 @@ void main() {
         slowWindows = ratio > 1.18 || below60 ? slowWindows + 1 : 0;
         samples = windowMs = 0;
 
-        const maxTier = bgQualityPreference === "balanced" ? 1 : 2;
-        const cap = bgQualityPreference === "balanced" ? 0.85 : 1.0;
+        const maxTier = quality() === "balanced" ? 1 : 2;
+        const cap = quality() === "balanced" ? 0.85 : 1.0;
         const floor = 0.50;
         if (shaderTier > maxTier) shaderTier = maxTier;
         const current = Math.min(cap, renderScale);
@@ -840,7 +1208,7 @@ void main() {
             shaderTier = 1;
             renderScale = Math.min(cap, Math.max(0.84, current + 0.10));
           } else if (shaderTier === 1 && (below60 || (current <= 0.62 && avgMs > 15.2))) {
-            // Engage Tier 0 (Single-Pass Direct — guaranteed >= 60-120 FPS even on low-power GPUs!)
+            // Engage Tier 0 (Single-Pass Direct)
             shaderTier = 0;
             renderScale = Math.min(cap, Math.max(0.62, current));
           } else if (current > floor) {
@@ -907,12 +1275,13 @@ void main() {
       function destroyFbo(f) {
         if (!gl || !f) return;
         try {
+          if (f.depth) gl.deleteRenderbuffer(f.depth);
           if (f.fb) gl.deleteFramebuffer(f.fb);
           if (f.tex) gl.deleteTexture(f.tex);
         } catch {}
       }
 
-      function createFbo(w, h) {
+      function createFbo(w, h, scene = false) {
         const tex = gl.createTexture();
         const fb = gl.createFramebuffer();
         if (!tex || !fb) return null;
@@ -921,25 +1290,34 @@ void main() {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const half = scene && plants && gl.getExtension("EXT_color_buffer_float");
+        gl.texImage2D(gl.TEXTURE_2D, 0, half ? gl.RGBA16F : gl.RGBA, w, h, 0, gl.RGBA, half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        const depth = scene && plants ? gl.createRenderbuffer() : null;
+        if (depth) {
+          gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
+          gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,w,h);
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
+          gl.bindRenderbuffer(gl.RENDERBUFFER,null);
+        }
         const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.bindTexture(gl.TEXTURE_2D, null);
         if (!ok) {
+          if (depth) gl.deleteRenderbuffer(depth);
           gl.deleteFramebuffer(fb);
           gl.deleteTexture(tex);
           return null;
         }
-        return { fb, tex, w, h };
+        return { fb, tex, depth, w, h };
       }
 
       function rebuildFbos() {
         if (!gl || !glW || !glH) return false;
-        const isBalanced = bgQualityPreference === "balanced";
+        const isBalanced = quality() === "balanced";
         if (isBalanced && shaderTier > 1) shaderTier = 1;
-        const capLong = isBalanced ? 768 : 1080;
+        const capLong = isBalanced ? 1080 : shaderTier === 2 ? 3840 : 1920;
         const effectiveScale = isBalanced ? Math.min(renderScale, 0.85) : renderScale;
         const longEdge = Math.max(glW, glH);
         const baseScale = longEdge > capLong ? capLong / longEdge : 1.0;
@@ -954,7 +1332,7 @@ void main() {
         destroyFbo(fboScene);
         destroyFbo(fboBloomA);
         destroyFbo(fboBloomB);
-        fboScene = createFbo(nextSW, nextSH);
+        fboScene = createFbo(nextSW, nextSH, true);
         fboBloomA = createFbo(nextBW, nextBH);
         fboBloomB = createFbo(nextBW, nextBH);
         if (!fboScene || !fboBloomA || !fboBloomB) {
@@ -974,6 +1352,7 @@ void main() {
         // Size and sampler bindings stay constant between framebuffer rebuilds.
         gl.useProgram(progScene);
         gl.uniform2f(uScene.uRes, sceneW, sceneH);
+        gl.uniform1i(uScene.uGalaxy,3);
         gl.useProgram(progBloomH);
         gl.uniform1i(uBloomH.uTex, 0);
         gl.uniform2f(uBloomH.uTexel, 1 / bloomW, 1 / bloomH);
@@ -984,6 +1363,7 @@ void main() {
         gl.uniform1i(uComp.uScene, 0);
         gl.uniform1i(uComp.uBloom, 1);
         gl.uniform1i(uComp.uFlare, 2);
+        gl.uniform2f(uComp.uTexel, 1 / sceneW, 1 / sceneH);
         return true;
       }
 
@@ -992,7 +1372,7 @@ void main() {
           const opts = {
             alpha: false,
             antialias: false,
-            depth: false,
+            depth: true,
             stencil: false,
             desynchronized: true,
             powerPreference: "high-performance",
@@ -1002,6 +1382,12 @@ void main() {
           if (!gl) {
             bgRoot.dataset.glDiag = "no-context";
             return false;
+          }
+          plants = gl.drawArraysInstanced ? link(PLANT_VERT, PLANT_FRAG, "foliage") : null;
+          bgRoot.dataset.foliage = plants ? "mesh" : "layers";
+          if (plants) {
+            plantUniforms = {};
+            for (const key of ["camera","finish","columns","rows","part"]) plantUniforms[key] = gl.getUniformLocation(plants,key);
           }
           progScene = link(VERT_SRC, SCENE_FRAG, "scene");
           progBloomH = link(VERT_SRC, BLOOM_H_FRAG, "bloomH");
@@ -1019,8 +1405,12 @@ void main() {
           gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
           uScene = {
+            uGalaxy: gl.getUniformLocation(progScene,"uGalaxy"),
+            uAtlasSize: gl.getUniformLocation(progScene,"uAtlasSize"),
+            uBake: gl.getUniformLocation(progScene,"uBake"),
             uRes: gl.getUniformLocation(progScene, "uRes"),
             uTime: gl.getUniformLocation(progScene, "uTime"),
+            uExtended: gl.getUniformLocation(progScene, "uExtended"),
             uMode: gl.getUniformLocation(progScene, "uMode"),
             uEnergy: gl.getUniformLocation(progScene, "uEnergy"),
             uWarp: gl.getUniformLocation(progScene, "uWarp"),
@@ -1034,6 +1424,7 @@ void main() {
             uAuroraDrift: gl.getUniformLocation(progScene, "uAuroraDrift"),
             uScanPos: gl.getUniformLocation(progScene, "uScanPos"),
             uScanGlow: gl.getUniformLocation(progScene, "uScanGlow"),
+            uMesh: gl.getUniformLocation(progScene, "uMesh"),
             uTerrainOffset: gl.getUniformLocation(progScene, "uTerrainOffset")
           };
           uBloomH = {
@@ -1048,6 +1439,9 @@ void main() {
             uScene: gl.getUniformLocation(progComp, "uScene"),
             uBloom: gl.getUniformLocation(progComp, "uBloom"),
             uFlare: gl.getUniformLocation(progComp, "uFlare"),
+            uTexel: gl.getUniformLocation(progComp, "uTexel"),
+            uExtended: gl.getUniformLocation(progComp, "uExtended"),
+            uMode: gl.getUniformLocation(progComp, "uMode"),
             uTime: gl.getUniformLocation(progComp, "uTime"),
             uWarp: gl.getUniformLocation(progComp, "uWarp"),
             uLight: gl.getUniformLocation(progComp, "uLight"),
@@ -1078,6 +1472,7 @@ void main() {
 
       glCanvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
+        atlas = null;
         active = false;
         fboScene = fboBloomA = fboBloomB = null;
         bgRoot.classList.remove("has-webgl");
@@ -1091,13 +1486,15 @@ void main() {
       });
 
       let glResizeTimer = 0;
-      function applyGlResize(cssW, cssH) {
+      function applyGlResize(cssW, cssH, capture = false) {
         if (!active || !gl) return;
-        const maxDpr = cssW * cssH > 1_100_000 ? 1.0 : 1.25;
-        const scale = Math.min(window.devicePixelRatio || 1, maxDpr);
-        const nextW = Math.max(1, Math.round(cssW * scale));
-        const nextH = Math.max(1, Math.round(cssH * scale));
+        const maxDpr = quality() === "balanced" ? 1.25 : 2.0;
+        const scale = Math.min(window.devicePixelRatio || 1, maxDpr, 3840 / cssW, 2160 / cssH);
+        const nextW = capture ? 3840 : Math.max(1, Math.min(3840, Math.round(cssW * scale)));
+        const nextH = capture ? 2160 : Math.max(1, Math.min(2160, Math.round(cssH * scale)));
         if (nextW === glW && nextH === glH && fboScene) return;
+        destroyFbo(atlas);
+        atlas=null;
         glW = nextW;
         glH = nextH;
         directCanvasScaled = false;
@@ -1106,7 +1503,7 @@ void main() {
         rebuildFbos();
       }
 
-      function resize(cssW, cssH, { immediate = false } = {}) {
+      function resize(cssW, cssH, { immediate = false, capture = false } = {}) {
         lastCssW = cssW;
         lastCssH = cssH;
         if (!active || !gl) return;
@@ -1115,7 +1512,7 @@ void main() {
             clearTimeout(glResizeTimer);
             glResizeTimer = 0;
           }
-          applyGlResize(cssW, cssH);
+          applyGlResize(cssW, cssH, capture);
           return;
         }
         if (glResizeTimer) clearTimeout(glResizeTimer);
@@ -1125,17 +1522,20 @@ void main() {
         }, 120);
       }
 
-      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl) {
+      function render(t, modeVal, energyVal, warpVal, lightVal, ptrX, ptrY, dtSec, readingVal, focusYGl, extended = false) {
         if (!active || !gl || !fboScene || !fboBloomA || !fboBloomB) return;
 
         if (dtSec > 0 && !adaptResolution(dtSec * 1000)) return;
 
         // Pass 1: 3D Raytraced / Raymarched HDR Scene -> fboScene (or Direct Screen in Tier 0!)
         const isDirect = shaderTier === 0;
+        gl.useProgram(progScene);
+        bindGalaxy(modeVal);
         gl.bindFramebuffer(gl.FRAMEBUFFER, isDirect ? null : fboScene.fb);
         gl.viewport(0, 0, sceneW, sceneH);
         gl.useProgram(progScene);
         gl.uniform1f(uScene.uTime, t);
+        gl.uniform1f(uScene.uExtended, extended ? 1 : 0);
         gl.uniform1f(uScene.uMode, modeVal);
         gl.uniform1f(uScene.uEnergy, energyVal);
         gl.uniform1f(uScene.uWarp, warpVal);
@@ -1156,13 +1556,16 @@ void main() {
           t * 0.24 * flowSpeed + 1.2
         );
         gl.uniform2f(uScene.uAuroraDrift, t * 0.28, t * 0.19);
-        // Smooth continuous forward walking pace over the Astral Violet Meadow
-        const terrainGlide = t * (1.28 + energyVal * 1.15);
+        // Steady low-angle first-person forward glide through the 3D meadow
+        const phase = (t % 32) * (Math.PI / 16);
+        const terrainGlide = (t % 32) * 0.75;
+        gl.uniform1f(uScene.uMesh, plants ? 1 : 0);
         const scanSpeed = 4.2 + energyVal * 3.8;
         gl.uniform1f(uScene.uScanPos, (t * scanSpeed) % 26.0);
         gl.uniform1f(uScene.uScanGlow, 0.72 + energyVal * 0.55);
         gl.uniform2f(uScene.uTerrainOffset, ptrX * 0.9, terrainGlide);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        drawPlants(phase, focusYGl, modeVal, isDirect, lightVal, readingVal, extended);
         if (isDirect) return;
 
         // Pass 2: HDR Bright Extract + Wide Anamorphic Horizontal Lens Streak -> fboBloomA
@@ -1191,6 +1594,8 @@ void main() {
         gl.bindTexture(gl.TEXTURE_2D, fboBloomB.tex);
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, fboBloomA.tex);
+        gl.uniform1f(uComp.uExtended, extended ? 1 : 0);
+        gl.uniform1f(uComp.uMode, modeVal);
         gl.uniform1f(uComp.uTime, t);
         gl.uniform1f(uComp.uWarp, warpVal);
         gl.uniform1f(uComp.uLight, lightVal);
@@ -1214,7 +1619,111 @@ void main() {
         rebuildFbos,
         render
       };
-    })();
+  }
+
+  // =========================================================================
+  // 11b. Ultimate Dual-Mode Polar Aurora Canvas & WebGL2 Engine
+  //      Chat ("chat"): Volumetric Aurora Silk (layered borealis curtains, polar stardust, calm center)
+  //      Task ("task"): Astral Violet Meadow
+  // =========================================================================
+  const sciFiEngine = (() => {
+    const mainEl = q(".account-main", workspace);
+    if (!mainEl) return { sync() {} };
+
+    let bgRoot = q("#account-scifi-bg", mainEl);
+    if (!bgRoot) {
+      bgRoot = document.createElement("div");
+      bgRoot.className = "account-scifi-bg";
+      bgRoot.id = "account-scifi-bg";
+      bgRoot.setAttribute("aria-hidden", "true");
+
+      const chatLayer = document.createElement("div");
+      chatLayer.className = "scifi-layer scifi-chat-layer";
+      ["scifi-nebula scifi-nebula--a", "scifi-nebula scifi-nebula--b", "scifi-nebula scifi-nebula--c", "scifi-orbital scifi-orbital--outer", "scifi-orbital scifi-orbital--inner", "scifi-horizon-glow scifi-horizon-glow--chat"].forEach(cls => {
+        const d = document.createElement("div");
+        d.className = cls;
+        chatLayer.append(d);
+      });
+
+      const taskLayer = document.createElement("div");
+      taskLayer.className = "scifi-layer scifi-task-layer";
+      const aurora = document.createElement("div");
+      aurora.className = "scifi-task-aurora";
+      const grid = document.createElement("div");
+      grid.className = "scifi-holo-grid";
+      const brackets = document.createElement("div");
+      brackets.className = "scifi-hud-brackets";
+      brackets.append(document.createElement("i"), document.createElement("i"), document.createElement("i"), document.createElement("i"));
+      const beam = document.createElement("div");
+      beam.className = "scifi-scan-beam";
+      const glow = document.createElement("div");
+      glow.className = "scifi-horizon-glow scifi-horizon-glow--task";
+      taskLayer.append(aurora, grid, brackets, beam, glow);
+
+      const glCv = document.createElement("canvas");
+      glCv.className = "scifi-gl-canvas";
+      glCv.id = "account-scifi-gl-canvas";
+      const cv = document.createElement("canvas");
+      cv.className = "scifi-canvas";
+      cv.id = "account-scifi-canvas";
+      const sw = document.createElement("div");
+      sw.className = "scifi-transition-sweep";
+      sw.id = "account-scifi-sweep";
+      const vig = document.createElement("div");
+      vig.className = "scifi-readability-vignette";
+
+      bgRoot.append(glCv, chatLayer, taskLayer, cv, sw, vig);
+      mainEl.prepend(bgRoot);
+    }
+
+    let glCanvas = q("#account-scifi-gl-canvas", bgRoot);
+    if (!glCanvas) {
+      glCanvas = document.createElement("canvas");
+      glCanvas.className = "scifi-gl-canvas";
+      glCanvas.id = "account-scifi-gl-canvas";
+      bgRoot.prepend(glCanvas);
+    }
+    const canvas = q("#account-scifi-canvas", bgRoot);
+    const sweepEl = q("#account-scifi-sweep", bgRoot);
+    let hudEl = q("#account-scifi-hud", mainEl);
+    if (!hudEl) {
+      hudEl = document.createElement("div");
+      hudEl.className = "scifi-mode-hud";
+      hudEl.id = "account-scifi-hud";
+      hudEl.setAttribute("aria-hidden", "true");
+      const bl = document.createElement("span");
+      bl.className = "scifi-hud-bracket scifi-hud-bracket--l";
+      const br = document.createElement("span");
+      br.className = "scifi-hud-bracket scifi-hud-bracket--r";
+      const core = document.createElement("div");
+      core.className = "scifi-hud-core";
+      const kicker = document.createElement("div");
+      kicker.className = "scifi-hud-kicker";
+      kicker.id = "account-scifi-hud-kicker";
+      const title = document.createElement("div");
+      title.className = "scifi-hud-title";
+      title.id = "account-scifi-hud-title";
+      const bar = document.createElement("div");
+      bar.className = "scifi-hud-bar";
+      bar.append(document.createElement("i"));
+      core.append(kicker, title, bar);
+      hudEl.append(bl, core, br);
+      bgRoot.after(hudEl);
+    }
+    const hudKickerEl = q("#account-scifi-hud-kicker", hudEl);
+    const hudTitleEl = q("#account-scifi-hud-title", hudEl);
+    const ctx = canvas?.getContext?.("2d", { alpha: true });
+    if (!canvas || !ctx) return { sync() {} };
+
+    // 4-Pass Real-Time GPU WebGL2/WebGL1 Polar Atmosphere & Multi-Pass HDR Bloom Engine
+    // Pass 1 (Scene HDR):
+    //   - World 0 (Chat): Volumetric Aurora Silk — 4 layered borealis curtains with vertical magnetic
+    //     striations, atmospheric scattering, deep polar starfield & serene center reading sanctuary
+    //   - World 1 (Task): instanced meadow beneath a procedural galactic sky
+    // Pass 2 (Half-Res): HDR Emissive Extraction + Soft Anamorphic Horizontal Glow
+    // Pass 3 (Half-Res): Vertical Volumetric Gaussian Bloom
+    // Pass 4 (Full-Res): Subtle Optical Aberration + Bloom Composite + ACES Filmic Grading
+    const glEngine = createLandscape(glCanvas, bgRoot, () => bgQualityPreference);
 
     const lightMq = matchMedia("(prefers-color-scheme: light)");
     const reduceMq = matchMedia("(prefers-reduced-motion: reduce)");
@@ -1864,77 +2373,7 @@ void main() {
       const parX = px * 16;
       const parY = py * 12;
 
-      // When WebGL2 Astral Violet Meadow is active, overlay delicate floating fireflies
-      // (warm champagne gold & soft lavender) + occasional graceful shooting stars!
       if (glEngine.active) {
-        const ffGold = isLight
-          ? getGlowSprite("ff-gold-l", "rgba(217,119,6,0.45)", "rgba(251,191,36,0.16)", "rgba(251,191,36,0)")
-          : getGlowSprite("ff-gold-d", "rgba(254,243,199,0.92)", "rgba(253,230,138,0.34)", "rgba(251,191,36,0)");
-        const ffLav = isLight
-          ? getGlowSprite("ff-lav-l", "rgba(124,58,237,0.40)", "rgba(167,139,250,0.14)", "rgba(167,139,250,0)")
-          : getGlowSprite("ff-lav-d", "rgba(237,233,254,0.88)", "rgba(196,181,253,0.32)", "rgba(139,92,246,0)");
-        const spSpeed = 1 + energyBoost * 0.85;
-        for (let i = 0; i < 30; i += 1) {
-          const sp = sparks[i];
-          const minY = i % 3 === 0 ? 0.18 : 0.34;
-          if (dt > 0) {
-            sp.y -= sp.vy * 0.46 * dt * spSpeed;
-            if (sp.y < minY) {
-              sp.y = 0.98;
-              sp.x = rand();
-            }
-          }
-          const swayX = Math.sin(elapsed * (0.9 + sp.phase * 0.15) + sp.phase) * 22;
-          const swayY = Math.cos(elapsed * 1.15 + sp.phase * 1.4) * 10;
-          const sx = sp.x * width + parX * 0.55 + swayX;
-          const sy = Math.max(height * (minY + 0.02), sp.y * height) + parY * 0.35 + swayY;
-          const pulse = 0.34 + 0.66 * Math.pow(0.5 + 0.5 * Math.sin(elapsed * (1.7 + (i % 4) * 0.35) + sp.phase), 1.6);
-          const edgeFade = Math.min(1, (sy - height * minY) / (height * 0.14), (height - sy) / (height * 0.08));
-          const rad = (5.2 + sp.size * 4.4) * (0.78 + 0.34 * pulse);
-          ctx.globalAlpha = alpha * Math.max(0, edgeFade) * pulse * (isLight ? 0.44 : 0.92);
-          ctx.drawImage(sp.isGold || i % 3 === 0 ? ffGold : ffLav, sx - rad, sy - rad, rad * 2, rad * 2);
-        }
-
-        // Occasional serene silver-violet shooting star across the upper purple starry sky
-        if (dt > 0 && !comet && elapsed >= nextCometAt) {
-          const fromLeft = rand() > 0.38;
-          comet = {
-            x: fromLeft ? width * (0.06 + rand() * 0.32) : width * (0.58 + rand() * 0.32),
-            y: height * (0.05 + rand() * 0.22),
-            vx: (fromLeft ? 1 : -1) * (260 + rand() * 170),
-            vy: 66 + rand() * 64,
-            life: 0,
-            maxLife: 1.0 + rand() * 0.5
-          };
-        }
-        if (comet) {
-          if (dt > 0) {
-            comet.x += comet.vx * dt;
-            comet.y += comet.vy * dt;
-            comet.life += dt;
-          }
-          const cp = comet.life / comet.maxLife;
-          if (cp >= 1) {
-            comet = null;
-            nextCometAt = elapsed + (energyBoost > 0.25 ? 2.6 : 5.4) + rand() * 4.2;
-          } else {
-            const fade = Math.sin(cp * Math.PI);
-            const tailX = comet.x - comet.vx * 0.24;
-            const tailY = comet.y - comet.vy * 0.24;
-            const cg = ctx.createLinearGradient(comet.x, comet.y, tailX, tailY);
-            cg.addColorStop(0, isLight ? `rgba(124,58,237,${0.55 * fade})` : `rgba(245,243,255,${0.90 * fade})`);
-            cg.addColorStop(0.42, isLight ? `rgba(167,139,250,${0.25 * fade})` : `rgba(196,181,253,${0.46 * fade})`);
-            cg.addColorStop(1, "rgba(139,92,246,0)");
-            ctx.globalAlpha = alpha * 0.85;
-            ctx.strokeStyle = cg;
-            ctx.lineWidth = 1.65;
-            ctx.lineCap = "round";
-            ctx.beginPath();
-            ctx.moveTo(comet.x, comet.y);
-            ctx.lineTo(tailX, tailY);
-            ctx.stroke();
-          }
-        }
         ctx.restore();
         return;
       }
@@ -2226,186 +2665,43 @@ void main() {
 
       if (isToTask) {
         // ===================================================================
-        // TASK ENTRY: "Astral Violet Meadow" (Deep Purple · Lavender · Firefly Gold)
-        // Seamless transition into the moonlit 3D grass field under starry skies!
+        // TASK ENTRY: "Astral Violet Meadow" — Cinematic Camera Iris & Volumetric Moonlight Reveal
+        // Pure atmospheric lens bloom + soft mist drift (zero geometric radar/HUD overlays!)
         // ===================================================================
-        const horizY = cy + height * 0.145;
+        const horizY = cy + height * 0.082;
 
-        // 1. Seamless elliptical twilight lavender bloom over the meadow horizon
-        if (p < 0.86) {
-          const hp = easeOut3(Math.min(1, p / 0.58));
-          const fade = Math.sin(Math.min(1, p / 0.86) * Math.PI);
-          const liftR = Math.max(width * 0.56 * hp, height * 0.30);
+        // 1. Wide Anamorphic Volumetric Moonlight Horizon Mist Bloom
+        if (p < 0.90) {
+          const hp = easeOut3(Math.min(1, p / 0.64));
+          const fade = Math.sin(Math.min(1, p / 0.90) * Math.PI);
+          const liftR = Math.max(width * 0.62 * hp, height * 0.34);
 
           ctx.save();
           ctx.translate(cx, horizY);
-          ctx.scale(1.42, 0.44 + hp * 0.14);
+          ctx.scale(1.55, 0.38 + hp * 0.14);
           const violetLift = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, liftR));
-          violetLift.addColorStop(0, isLight ? `rgba(124,58,237,${0.20 * fade})` : `rgba(167,139,250,${0.30 * fade})`);
-          violetLift.addColorStop(0.45, isLight ? `rgba(167,139,250,${0.10 * fade})` : `rgba(126,34,206,${0.18 * fade})`);
-          violetLift.addColorStop(1, "rgba(76,29,149,0)");
+          violetLift.addColorStop(0, isLight ? `rgba(99,102,241,${0.18 * fade})` : `rgba(148,163,255,${0.26 * fade})`);
+          violetLift.addColorStop(0.45, isLight ? `rgba(139,92,246,${0.09 * fade})` : `rgba(109,68,212,${0.16 * fade})`);
+          violetLift.addColorStop(1, "rgba(30,27,75,0)");
           ctx.fillStyle = violetLift;
           ctx.beginPath();
-          ctx.arc(0, 0, Math.max(1, liftR), Math.PI, Math.PI * 2);
-          ctx.closePath();
+          ctx.arc(0, 0, Math.max(1, liftR), 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
-
-          // Soft moonlit breeze mist ribbons fanning outward gently below the horizon (no hard straight line)
-          const fanBottom = height + 40;
-          const halfSpan = width * 0.52 * hp;
-          const hg = ctx.createLinearGradient(cx - halfSpan, horizY, cx + halfSpan, horizY);
-          hg.addColorStop(0, "rgba(167,139,250,0)");
-          hg.addColorStop(0.30, isLight ? `rgba(124,58,237,${0.12 * fade})` : `rgba(196,181,253,${0.18 * fade})`);
-          hg.addColorStop(0.5, isLight ? `rgba(217,119,6,${0.14 * fade})` : `rgba(253,230,138,${0.22 * fade})`);
-          hg.addColorStop(0.70, isLight ? `rgba(139,92,246,${0.12 * fade})` : `rgba(167,139,250,${0.18 * fade})`);
-          hg.addColorStop(1, "rgba(167,139,250,0)");
-          ctx.strokeStyle = hg;
-          ctx.lineWidth = 4.5;
-          ctx.beginPath();
-          ctx.moveTo(cx - halfSpan, horizY + 6);
-          ctx.quadraticCurveTo(cx, horizY - 12 * Math.sin(p * Math.PI), cx + halfSpan, horizY + 6);
-          ctx.stroke();
-
-          ctx.lineWidth = 0.9;
-          ctx.strokeStyle = isLight ? `rgba(124,58,237,${0.18 * fade})` : `rgba(196,181,253,${0.26 * fade})`;
-          ctx.beginPath();
-          for (let r = 0; r < 3; r += 1) {
-            const rp = ((p * 1.2 + r * 0.32) % 1);
-            const ry = horizY + rp * rp * (fanBottom - horizY);
-            ctx.moveTo(cx - width * 0.45 * rp, ry);
-            ctx.quadraticCurveTo(cx, ry - 12 * Math.sin(rp * Math.PI), cx + width * 0.45 * rp, ry);
-          }
-          ctx.stroke();
         }
 
-        // 2. Soft Dual Silver-Lavender Moonlight Halo Rings + Starlight Bloom
-        if (p < 0.74) {
-          const sp1 = easeOut4(p / 0.66);
-          const a1 = (1 - sp1) * (isLight ? 0.38 : 0.64);
-          if (a1 > 0.01) {
-            ctx.strokeStyle = isLight ? `rgba(124,58,237,${a1})` : `rgba(196,181,253,${a1})`;
-            ctx.lineWidth = 0.9 + (1 - sp1) * 2.4;
-            ctx.beginPath();
-            ctx.arc(cx, cy, 18 + sp1 * maxR * 1.02, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-          if (p > 0.06) {
-            const sp2 = easeOut4((p - 0.06) / 0.68);
-            const a2 = (1 - sp2) * (isLight ? 0.30 : 0.50);
-            if (a2 > 0.01) {
-              ctx.strokeStyle = isLight ? `rgba(217,119,6,${a2 * 0.8})` : `rgba(253,230,138,${a2})`;
-              ctx.lineWidth = 0.7 + (1 - sp2) * 1.8;
-              ctx.beginPath();
-              ctx.arc(cx, cy, 12 + sp2 * maxR * 0.86, 0, Math.PI * 2);
-              ctx.stroke();
-            }
-          }
-          if (p < 0.40) {
-            const flare = Math.sin((p / 0.40) * Math.PI);
-            const bloomR = Math.min(width, height) * (0.24 + easeOut3(p / 0.40) * 0.28);
-            const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
-            bg.addColorStop(0, isLight ? `rgba(167,139,250,${0.20 * flare})` : `rgba(245,243,255,${0.32 * flare})`);
-            bg.addColorStop(0.42, isLight ? `rgba(253,230,138,${0.10 * flare})` : `rgba(167,139,250,${0.22 * flare})`);
-            bg.addColorStop(1, "rgba(109,40,217,0)");
-            ctx.fillStyle = bg;
-            ctx.beginPath();
-            ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // 3. Delicate Celestial Starlight Compass Ring + Diamond Firefly Glints
-        if (p < 0.92) {
-          const ap = p / 0.92;
-          const coreR = Math.min(width, height) * 0.29;
-          let scale = 1;
-          let alpha = 0;
-          if (ap < 0.34) {
-            const k = easeOut4(ap / 0.34);
-            scale = 1.44 - k * 0.46;
-            alpha = k;
-          } else if (ap < 0.64) {
-            scale = 0.98 + ((ap - 0.34) / 0.30) * 0.04;
-            alpha = 1;
-          } else {
-            const k = (ap - 0.64) / 0.36;
-            scale = 1.02 + k * 0.16;
-            alpha = 1 - k;
-          }
-          const glint = ap > 0.26 && ap < 0.48 ? Math.sin(((ap - 0.26) / 0.22) * Math.PI) : 0;
-
-          ctx.save();
-          ctx.translate(cx, cy);
-          ctx.scale(scale, scale);
-
-          ctx.save();
-          ctx.rotate(-ap * 1.05);
-          ctx.lineWidth = 1.45 + glint * 1.0;
-          ctx.strokeStyle = isLight ? `rgba(124,58,237,${alpha * 0.50})` : `rgba(216,180,254,${alpha * 0.72})`;
-          for (let b = 0; b < 4; b += 1) {
-            const a0 = (b * Math.PI) / 2 + 0.18;
-            const a1 = a0 + Math.PI / 2 - 0.36;
-            ctx.beginPath();
-            ctx.arc(0, 0, coreR * 0.88, a0, a1);
-            ctx.stroke();
-          }
-          ctx.fillStyle = isLight ? `rgba(217,119,6,${alpha * (0.58 + glint * 0.28)})` : `rgba(254,243,199,${alpha * (0.76 + glint * 0.24)})`;
+        // 2. Cinema Prime Lens Optical Breathing Glow & Soft Bokeh Veil
+        if (p < 0.72) {
+          const flare = Math.sin((p / 0.72) * Math.PI);
+          const bloomR = Math.min(width, height) * (0.30 + easeOut3(p / 0.72) * 0.42);
+          const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, bloomR);
+          bg.addColorStop(0, isLight ? `rgba(139,92,246,${0.14 * flare})` : `rgba(196,210,255,${0.22 * flare})`);
+          bg.addColorStop(0.46, isLight ? `rgba(167,139,250,${0.08 * flare})` : `rgba(124,92,232,${0.14 * flare})`);
+          bg.addColorStop(1, "rgba(46,16,101,0)");
+          ctx.fillStyle = bg;
           ctx.beginPath();
-          for (let v = 0; v < 4; v += 1) {
-            const ang = (v * Math.PI) / 2;
-            const mx = Math.cos(ang) * coreR * 0.88;
-            const my = Math.sin(ang) * coreR * 0.88;
-            const dm = 3.2 + glint * 2.1;
-            ctx.moveTo(mx, my - dm);
-            ctx.lineTo(mx + dm, my);
-            ctx.lineTo(mx, my + dm);
-            ctx.lineTo(mx - dm, my);
-            ctx.closePath();
-          }
+          ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
           ctx.fill();
-          ctx.restore();
-
-          ctx.save();
-          ctx.rotate(ap * 1.35);
-          ctx.setLineDash([5, 11]);
-          ctx.strokeStyle = isLight ? `rgba(139,92,246,${alpha * 0.40})` : `rgba(196,181,253,${alpha * 0.58})`;
-          ctx.lineWidth = 1.05;
-          ctx.beginPath();
-          ctx.arc(0, 0, coreR * 0.66, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-          ctx.restore();
-        }
-
-        // 4. Soft Lavender-Silver Starlight Drift Filaments
-        if (p < 0.62) {
-          const wp = p / 0.62;
-          const wFade = Math.sin(wp * Math.PI);
-          ctx.lineCap = "round";
-          for (let pass = 0; pass < 3; pass += 1) {
-            ctx.lineWidth = pass === 2 ? 1.0 : 1.4;
-            ctx.strokeStyle =
-              pass === 0
-                ? isLight ? `rgba(124,58,237,${0.30 * wFade})` : `rgba(167,139,250,${0.54 * wFade})`
-                : pass === 1
-                  ? isLight ? `rgba(217,119,6,${0.28 * wFade})` : `rgba(253,230,138,${0.48 * wFade})`
-                  : isLight ? `rgba(139,92,246,${0.46 * wFade})` : `rgba(245,243,255,${0.86 * wFade})`;
-            ctx.beginPath();
-            for (let i = 0; i < transitionFx.rays.length; i += 1) {
-              const ray = transitionFx.rays[i];
-              if (pass === 0 && ray.accent) continue;
-              if (pass === 1 && !ray.accent) continue;
-              const prog = easeOut3(Math.min(1, wp * ray.speed));
-              const rHead = 28 + prog * maxR * ray.reach;
-              const rTail = pass === 2
-                ? Math.max(20, rHead - ray.len * 0.28 * (1 - prog * 0.45))
-                : Math.max(12, rHead - ray.len * 0.78 * (1 - prog * 0.45));
-              ctx.moveTo(cx + ray.cos * rTail, cy + ray.sin * rTail);
-              ctx.lineTo(cx + ray.cos * rHead, cy + ray.sin * rHead);
-            }
-            ctx.stroke();
-          }
         }
       } else {
         // ===================================================================
@@ -2542,8 +2838,8 @@ void main() {
           const wantAccent = pass === 1;
           ctx.fillStyle = isToTask
             ? wantAccent
-              ? isLight ? `rgba(217,119,6,${ea * 0.72})` : `rgba(253,230,138,${ea * 0.96})`
-              : isLight ? `rgba(124,58,237,${ea * 0.72})` : `rgba(221,214,254,${ea * 0.94})`
+              ? isLight ? `rgba(217,119,6,${ea * 0.28})` : `rgba(253,230,138,${ea * 0.36})`
+              : isLight ? `rgba(99,102,241,${ea * 0.28})` : `rgba(199,210,254,${ea * 0.38})`
             : wantAccent
               ? isLight ? `rgba(79,70,229,${ea * 0.76})` : `rgba(165,180,252,${ea * 0.92})`
               : isLight ? `rgba(14,165,233,${ea * 0.76})` : `rgba(186,230,253,${ea * 0.92})`;
@@ -2558,11 +2854,17 @@ void main() {
             }
             if (Boolean(em.accent) !== wantAccent) continue;
             const d = em.size * sizeScale;
-            ctx.moveTo(em.x, em.y - d);
-            ctx.lineTo(em.x + d, em.y);
-            ctx.lineTo(em.x, em.y + d);
-            ctx.lineTo(em.x - d, em.y);
-            ctx.closePath();
+            if (isToTask) {
+              const rMote = Math.max(0.8, d * 0.44);
+              ctx.moveTo(em.x + rMote, em.y);
+              ctx.arc(em.x, em.y, rMote, 0, Math.PI * 2);
+            } else {
+              ctx.moveTo(em.x, em.y - d);
+              ctx.lineTo(em.x + d, em.y);
+              ctx.lineTo(em.x, em.y + d);
+              ctx.lineTo(em.x - d, em.y);
+              ctx.closePath();
+            }
           }
           ctx.fill();
         }
