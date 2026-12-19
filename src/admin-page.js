@@ -1624,7 +1624,7 @@ ${routeCurtainHtml}  <div class="ambient-backdrop" aria-hidden="true"></div>
       </div>
       <div id="health-pools" class="health-pools" aria-label="DOG AI 模型池狀態"></div>
       <div class="health-right">
-        <span id="security-shield-badge" class="health-chip" title="企業級零信任防禦護盾（Edge WAF · D1 分散式防爆破 · HSTS/CORP/CSP · 原型污染防禦）">企業防禦 <b id="security-shield-level">—</b></span>
+        <span id="security-shield-badge" class="health-chip" title="VC防禦護盾（Edge WAF · D1 分散式防爆破 · HSTS/CORP/CSP · 原型污染防禦）">VC防禦 <b id="security-shield-level">—</b></span>
         <select id="security-defense-mode" class="sort-select sort-select-compact" aria-label="企業安全防禦等級">
           <option value="normal">標準防禦</option>
           <option value="elevated">高度戒備 · 停註冊</option>
