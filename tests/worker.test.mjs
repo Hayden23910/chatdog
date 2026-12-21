@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
+
+const require = createRequire(import.meta.url);
+const esbuild = require("esbuild");
 
 import { handleFetch } from "../src/worker.js";
 import { redactSecrets } from "../src/http.js";
@@ -23,6 +27,15 @@ const PUBLIC_APP_JS = fs.readFileSync(path.join(ROOT, "public", "app.js"), "utf8
 const PUBLIC_MANIFEST = fs.readFileSync(path.join(ROOT, "public", "manifest.webmanifest"), "utf8");
 const PUBLIC_SW_JS = fs.readFileSync(path.join(ROOT, "public", "sw.js"), "utf8");
 const WORKSPACE_CSS = fs.readFileSync(path.join(ROOT, "src", "client", "workspace.css"), "utf8").trim();
+const BUILT_WORKSPACE_CSS = esbuild.transformSync(WORKSPACE_CSS, { loader: "css", minify: true }).code.trim();
+const CLIENT_SOURCE = [
+  fs.readFileSync(path.join(ROOT, "src", "admin-runtime.js"), "utf8"),
+  ...fs
+    .readdirSync(path.join(ROOT, "src", "client"))
+    .filter(f => f.endsWith(".js"))
+    .sort()
+    .map(f => fs.readFileSync(path.join(ROOT, "src", "client", f), "utf8"))
+].join("\n");
 
 class SqliteD1Adapter {
   constructor() {
@@ -566,8 +579,9 @@ test("Quick Edit bundle compatibility: strips legacy inline script, serves fixed
   const jsRes = await quickEditWorker.fetch(makeReq("/api/chatdog-cloud.js", { origin: null }), legacyEnv);
   assert.equal(jsRes.status, 200);
   const jsText = await jsRes.text();
-  assert.match(jsText, /homeSection\.hidden = hasContent/);
-  assert.match(jsText, /threadSection\.hidden = !hasContent/);
+  assert.equal(jsText, PUBLIC_APP_JS);
+  assert.match(CLIENT_SOURCE, /homeSection\.hidden = hasContent/);
+  assert.match(CLIENT_SOURCE, /threadSection\.hidden = !hasContent/);
   assert.match(PUBLIC_APP_JS, /account-delete-dialog/);
   assert.doesNotMatch(PUBLIC_APP_JS, /window\.confirm\(/);
   assert.match(PUBLIC_INDEX_HTML, /#account-delete-dialog/);
@@ -1865,7 +1879,7 @@ test("Chat thinkingEffort: validation, model routing, minimal clamping on failov
   assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="high"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('data-effort="image"'));
   assert.equal(PUBLIC_INDEX_HTML.includes('data-effort="minimal"'), false);
-  assert.ok(PUBLIC_APP_JS.includes("EFFORT_STORAGE_KEY"));
+  assert.ok(CLIENT_SOURCE.includes("EFFORT_STORAGE_KEY"));
   assert.ok(PUBLIC_APP_JS.includes("thinkingEffort"));
 });
 
@@ -2279,10 +2293,10 @@ test("Audit hardening: HTML conditional headers, /admin HEAD/405, inline SSE err
 
   // 8) Frontend regression markers for audit fixes
   assert.equal(PUBLIC_INDEX_HTML.includes('<section class="account-thread" id="account-thread" hidden></section>'), true);
-  assert.ok(PUBLIC_APP_JS.includes("ALLOWED_AUDIO_MIME_TYPES"));
+  assert.ok(CLIENT_SOURCE.includes("ALLOWED_AUDIO_MIME_TYPES"));
   assert.ok(PUBLIC_APP_JS.includes("image/svg+xml"));
-  assert.ok(PUBLIC_APP_JS.includes("voiceSessionId"));
-  assert.ok(PUBLIC_APP_JS.includes("isSecSubmitting"));
+  assert.ok(CLIENT_SOURCE.includes("voiceSessionId"));
+  assert.ok(CLIENT_SOURCE.includes("isSecSubmitting"));
   assert.ok(PUBLIC_APP_JS.includes("hiddenByNewChat"));
 });
 
@@ -2368,23 +2382,23 @@ test("Authenticated workspace bootstrap eliminates landing-page flash on /admin 
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-gl-canvas"'));
   assert.ok(PUBLIC_APP_JS.includes("chatdog-workspace-open"));
   assert.ok(PUBLIC_APP_JS.includes("account-scifi-gl-canvas"));
-  assert.ok(PUBLIC_APP_JS.includes("renderChatWorld"));
-  assert.ok(PUBLIC_APP_JS.includes("renderTaskWorld"));
-  assert.ok(PUBLIC_APP_JS.includes("evalAuroraRibbon"));
-  assert.ok(PUBLIC_APP_JS.includes("polarRidgeHeight"));
-  assert.ok(PUBLIC_APP_JS.includes("BLOOM_H_FRAG"));
-  assert.ok(PUBLIC_APP_JS.includes("COMPOSITE_FRAG"));
+  assert.ok(CLIENT_SOURCE.includes("renderChatWorld"));
+  assert.ok(CLIENT_SOURCE.includes("renderTaskWorld"));
+  assert.ok(CLIENT_SOURCE.includes("evalAuroraRibbon"));
+  assert.ok(CLIENT_SOURCE.includes("polarRidgeHeight"));
+  assert.ok(CLIENT_SOURCE.includes("BLOOM_H_FRAG"));
+  assert.ok(CLIENT_SOURCE.includes("COMPOSITE_FRAG"));
   assert.ok(PUBLIC_APP_JS.includes("uReading"));
-  assert.ok(PUBLIC_APP_JS.includes("hexCoords"));
+  assert.ok(CLIENT_SOURCE.includes("hexCoords"));
   assert.ok(PUBLIC_APP_JS.includes("webglcontextlost"));
   assert.ok(PUBLIC_APP_JS.includes("chatdog-boot-user"));
-  assert.ok(PUBLIC_APP_JS.includes("initialBootUser"));
+  assert.ok(CLIENT_SOURCE.includes("initialBootUser"));
   assert.ok(PUBLIC_APP_JS.includes("pageshow"));
 });
 
 test("Full 4-language parity across UI_COPY, LANDING_TRANSLATIONS, login modal, upgrade page & backend error codes", () => {
   // 1) Strict key-set parity across zh-Hant, zh-Hans, en, ja in UI_COPY
-  const uiMatch = PUBLIC_APP_JS.match(/const UI_COPY = (\{[\s\S]*?\n  \});\n\n  let currentLanguage/);
+  const uiMatch = CLIENT_SOURCE.match(/const UI_COPY = (\{[\s\S]*?\n  \});\n\n  let currentLanguage/);
   assert.ok(uiMatch);
   const UI_COPY = new Function("MAX_ATTACHMENTS", "MAX_USER_CHARS", `return ${uiMatch[1]}`)(5, 8000);
   const langs = ["zh-Hant", "zh-Hans", "en", "ja"];
@@ -2399,7 +2413,7 @@ test("Full 4-language parity across UI_COPY, LANDING_TRANSLATIONS, login modal, 
   }
 
   // 2) LANDING_TRANSLATIONS key parity + attribute coverage (aria-label, placeholder, title, data-prompt)
-  const ltMatch = PUBLIC_APP_JS.match(/const LANDING_TRANSLATIONS = (\{[\s\S]*?\n  \});\n\n  const UI_COPY/);
+  const ltMatch = CLIENT_SOURCE.match(/const LANDING_TRANSLATIONS = (\{[\s\S]*?\n  \});\n\n  const UI_COPY/);
   assert.ok(ltMatch);
   const LT = new Function(`return ${ltMatch[1]}`)();
   const ltKeys = Object.keys(LT["zh-Hant"]).sort();
@@ -2418,8 +2432,8 @@ test("Full 4-language parity across UI_COPY, LANDING_TRANSLATIONS, login modal, 
   assert.ok(PUBLIC_APP_JS.includes("closeSignIn"));
   assert.ok(PUBLIC_APP_JS.includes("homeAriaLabel"));
   assert.ok(PUBLIC_APP_JS.includes("authTabsAriaLabel"));
-  assert.ok(PUBLIC_APP_JS.includes('currentLanguage === "zh-Hant" && fallback'));
-  assert.ok(PUBLIC_APP_JS.includes("toLocaleDateString(currentLanguage)"));
+  assert.ok(CLIENT_SOURCE.includes('currentLanguage === "zh-Hant" && fallback'));
+  assert.ok(CLIENT_SOURCE.includes("toLocaleDateString(currentLanguage)"));
   assert.ok(PUBLIC_INDEX_HTML.includes("chatdog-lang-pending"));
   assert.ok(PUBLIC_INDEX_HTML.includes("chatdog-ws-lang-pending"));
 
@@ -2432,7 +2446,7 @@ test("Full 4-language parity across UI_COPY, LANDING_TRANSLATIONS, login modal, 
       codes.add(m[1]);
     }
   }
-  const mapMatch = PUBLIC_APP_JS.match(/function mapServerError\(code, fallback\) \{([\s\S]*?)\n  \}/);
+  const mapMatch = CLIENT_SOURCE.match(/function mapServerError\(code, fallback\) \{([\s\S]*?)\n  \}/);
   assert.ok(mapMatch);
   for (const code of codes) {
     assert.ok(mapMatch[1].includes(`${code}:`), `Unmapped backend error code in mapServerError: ${code}`);
@@ -2519,24 +2533,24 @@ test("Latency optimizations preserve exact models while enabling includeThoughts
   assert.ok(elapsedMs < 1000, `Expected fast SSE failover without 400ms primary retries, took ${elapsedMs}ms`);
 
   // 2) Frontend latency optimization & tiered waiting animation markers
-  assert.ok(PUBLIC_APP_JS.includes("saveQueueByConvId"));
-  assert.ok(PUBLIC_APP_JS.includes("scheduleStreamPaint"));
-  assert.ok(PUBLIC_APP_JS.includes("OLD_ASSISTANT_TRIM_CHARS"));
-  assert.ok(PUBLIC_APP_JS.includes("keepalive: true"));
-  assert.ok(PUBLIC_APP_JS.includes("renderWaitingNode"));
+  assert.ok(CLIENT_SOURCE.includes("saveQueueByConvId"));
+  assert.ok(CLIENT_SOURCE.includes("scheduleStreamPaint"));
+  assert.ok(CLIENT_SOURCE.includes("OLD_ASSISTANT_TRIM_CHARS"));
+  assert.ok(CLIENT_SOURCE.includes("keepalive: true"));
+  assert.ok(CLIENT_SOURCE.includes("renderWaitingNode"));
   assert.ok(PUBLIC_APP_JS.includes("account-wait-bars"));
   assert.ok(PUBLIC_APP_JS.includes("account-wait-orbit"));
   assert.ok(PUBLIC_APP_JS.includes("account-wait-ultra"));
-  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"low\"]"));
-  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"medium\"]"));
-  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=\"high\"]"));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=low]"));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=medium]"));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-wait-card[data-effort=high]"));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-bg"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-canvas"'));
   assert.ok(PUBLIC_INDEX_HTML.includes("scifi-chat-layer"));
   assert.ok(PUBLIC_INDEX_HTML.includes("scifi-task-layer"));
-  assert.ok(PUBLIC_APP_JS.includes("drawChatCosmos"));
-  assert.ok(PUBLIC_APP_JS.includes("drawTaskCommand"));
-  assert.ok(PUBLIC_APP_JS.includes("syncSciFiBackdrop"));
+  assert.ok(CLIENT_SOURCE.includes("drawChatCosmos"));
+  assert.ok(CLIENT_SOURCE.includes("drawTaskCommand"));
+  assert.ok(CLIENT_SOURCE.includes("syncSciFiBackdrop"));
 });
 
 test("US West placement config & streaming resilience recover from stray egress geo-flake and multi-503 spikes", async () => {
@@ -2764,7 +2778,7 @@ test("DOG Ultra hardening: 32k output budget, Phase-2 503/emptyReply rescue (hyd
   assert.equal(medRes.status, 200);
   await medRes.text();
   assert.equal(seenMediumMaxTok, 16384);
-  assert.ok(PUBLIC_APP_JS.includes('error?.name === "AbortError"\n            ? t("errUpstreamTimeout")'));
+  assert.ok(CLIENT_SOURCE.includes('error?.name === "AbortError"\n            ? t("errUpstreamTimeout")'));
 
   // 4) DOG Pro (medium) survives an extended 503 wave all the way through Phase-2 final rescue retry
   const proSequence = [];
@@ -2861,15 +2875,15 @@ test("Task mode is strictly locked to DOG Ultra (high/xhigh) on both backend and
 
   // Frontend display-only lock styles & helpers exist in both index.html and app.js
   assert.ok(PUBLIC_INDEX_HTML.includes(".account-effort-trigger.is-locked"));
-  assert.ok(PUBLIC_INDEX_HTML.includes('.account-workspace[data-mode="task"] #account-effort-bar'));
+  assert.ok(PUBLIC_INDEX_HTML.includes(".account-workspace[data-mode=task] #account-effort-bar"));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-scifi-hud"'));
   assert.ok(PUBLIC_INDEX_HTML.includes("chatdog-aaa-hud"));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="chatdog-landing-v2"'));
   assert.ok(PUBLIC_INDEX_HTML.includes("hero-tiers"));
-  assert.ok(PUBLIC_APP_JS.includes("function getEffectiveEffort("));
+  assert.ok(CLIENT_SOURCE.includes("function getEffectiveEffort("));
   assert.ok(PUBLIC_APP_JS.includes("effortTaskLocked"));
-  assert.ok(PUBLIC_APP_JS.includes("drawTransitionFx"));
-  assert.ok(PUBLIC_APP_JS.includes("triggerModeTransition"));
+  assert.ok(CLIENT_SOURCE.includes("drawTransitionFx"));
+  assert.ok(CLIENT_SOURCE.includes("triggerModeTransition"));
 });
 
 test("v2.1.0 Backend: conversation rename PATCH, Google Search Grounding (SSE/JSON/fallback), custom instructions & source persistence", async () => {
@@ -3071,13 +3085,18 @@ test("v2.1.0 Architecture & Frontend: PWA manifest/SW, single-source CSS parity,
   assert.match(csp, /manifest-src 'self'/);
   assert.match(csp, /worker-src 'self'/);
 
-  // 3) Single-source CSS parity between src/client/workspace.css, public/index.html, and public/app.js
+  // 3) Single-source CSS parity between src/client/workspace.css (minified), public/index.html, and public/app.js
   const htmlCssMatch = PUBLIC_INDEX_HTML.match(/\/\* CHATDOG_V2_UI_CSS_START \*\/\n([\s\S]*?)\n\/\* CHATDOG_V2_UI_CSS_END \*\//);
   assert.ok(htmlCssMatch, "Expected CHATDOG_V2_UI_CSS markers in public/index.html");
-  assert.equal(htmlCssMatch[1].trim(), WORKSPACE_CSS);
-  assert.ok(PUBLIC_APP_JS.includes(JSON.stringify(WORKSPACE_CSS)));
+  assert.equal(htmlCssMatch[1].trim(), BUILT_WORKSPACE_CSS);
+  const expectedAppCssLiteral = esbuild
+    .transformSync(`const _x = ${JSON.stringify(BUILT_WORKSPACE_CSS)};`, { loader: "js", minify: true })
+    .code.trim()
+    .replace(/^const _x=/, "")
+    .replace(/;$/, "");
+  assert.ok(PUBLIC_APP_JS.includes(expectedAppCssLiteral));
 
-  // 4) Tier 1-3 & minor bug fix markers in built frontend artifacts
+  // 4) Tier 1-3 & minor bug fix markers in built frontend & modular source
   assert.ok(PUBLIC_INDEX_HTML.includes('rel="canonical" href="https://chatdog.bigvincent.workers.dev/"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('property="og:url" content="https://chatdog.bigvincent.workers.dev/"'));
   assert.equal(PUBLIC_INDEX_HTML.includes("6jvwnt4vjn"), false);
@@ -3085,19 +3104,19 @@ test("v2.1.0 Architecture & Frontend: PWA manifest/SW, single-source CSS parity,
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-websearch-btn"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('id="account-settings-btn"'));
   assert.equal(PUBLIC_INDEX_HTML.includes('id="account-export-btn"'), false);
-  assert.ok(PUBLIC_APP_JS.includes("renderHighlightedCode"));
-  assert.ok(PUBLIC_APP_JS.includes("renderMathNode"));
-  assert.ok(PUBLIC_APP_JS.includes("enhanceTaskChecklistBoard"));
-  assert.ok(PUBLIC_APP_JS.includes("renderSourcesBar"));
-  assert.ok(PUBLIC_APP_JS.includes("toggleTtsSpeak"));
-  assert.equal(PUBLIC_APP_JS.includes("exportActiveConversation"), false);
-  assert.ok(PUBLIC_APP_JS.includes("restoreDeletedConversation"));
-  assert.ok(PUBLIC_APP_JS.includes("saveRenamedConversation"));
-  assert.ok(PUBLIC_APP_JS.includes("togglePinConversation"));
+  assert.ok(CLIENT_SOURCE.includes("renderHighlightedCode"));
+  assert.ok(CLIENT_SOURCE.includes("renderMathNode"));
+  assert.ok(CLIENT_SOURCE.includes("enhanceTaskChecklistBoard"));
+  assert.ok(CLIENT_SOURCE.includes("renderSourcesBar"));
+  assert.ok(CLIENT_SOURCE.includes("toggleTtsSpeak"));
+  assert.equal(CLIENT_SOURCE.includes("exportActiveConversation"), false);
+  assert.ok(CLIENT_SOURCE.includes("restoreDeletedConversation"));
+  assert.ok(CLIENT_SOURCE.includes("saveRenamedConversation"));
+  assert.ok(CLIENT_SOURCE.includes("togglePinConversation"));
   assert.ok(PUBLIC_APP_JS.includes("account-settings-dialog"));
-  assert.ok(PUBLIC_APP_JS.includes("forgotBtn.hidden = creating"));
-  assert.ok(PUBLIC_APP_JS.includes('t("confirmPasswordPlaceholder")'));
-  assert.ok(PUBLIC_APP_JS.includes("formatLandingDemoReply"));
+  assert.ok(CLIENT_SOURCE.includes("forgotBtn.hidden = creating"));
+  assert.ok(CLIENT_SOURCE.includes('t("confirmPasswordPlaceholder")'));
+  assert.ok(CLIENT_SOURCE.includes("formatLandingDemoReply"));
 });
 
 test("v2.1.2 QA fixes: premature EOF & mid-stream abort seamless continuation with failover, truncated persistence & UI fixes", async () => {
@@ -3224,7 +3243,7 @@ test("v2.1.2 QA fixes: premature EOF & mid-stream abort seamless continuation wi
   assert.ok(PUBLIC_INDEX_HTML.includes("html:lang(zh-Hant) .about-title .serif"));
   assert.ok(PUBLIC_INDEX_HTML.includes(".demo-user-echo"));
   assert.ok(PUBLIC_APP_JS.includes("chatdog-demo-user-echo"));
-  assert.ok(PUBLIC_APP_JS.includes("appendToAssistantIndex"));
+  assert.ok(CLIENT_SOURCE.includes("appendToAssistantIndex"));
   assert.ok(PUBLIC_APP_JS.includes("account-truncated-banner"));
   assert.ok(PUBLIC_APP_JS.includes("account-continue-btn"));
   assert.ok(WORKSPACE_CSS.includes("align-self:flex-end;width:fit-content"));
@@ -3236,7 +3255,7 @@ test("v2.1.2 QA fixes: premature EOF & mid-stream abort seamless continuation wi
   assert.ok(WORKSPACE_CSS.includes("text-indent:.22em"));
   assert.ok(WORKSPACE_CSS.includes("text-indent:.12em"));
   assert.ok(WORKSPACE_CSS.includes("transform-origin:center center"));
-  assert.ok(PUBLIC_APP_JS.includes("measureFocusY"));
+  assert.ok(CLIENT_SOURCE.includes("measureFocusY"));
   assert.ok(PUBLIC_APP_JS.includes("uFocusY"));
 });
 
@@ -3631,7 +3650,7 @@ test("v2.2.1 Chat 429 resilience: webSearch 429 auto-fallback, independent 3.6-f
   // Frontend i18n & error mapping markers built into public/app.js
   assert.ok(PUBLIC_APP_JS.includes("errAiQuotaExceeded"));
   assert.ok(PUBLIC_APP_JS.includes("statusSearchFallback"));
-  assert.ok(PUBLIC_APP_JS.includes('reason === "upstream_quota"'));
+  assert.ok(CLIENT_SOURCE.includes('reason === "upstream_quota"'));
 });
 
 test("v2.2.2 Option A: 15-RPM DOG Lite primary routing & 60-second smart 429 model cooldown", async () => {
@@ -3785,7 +3804,7 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
   // 3) public/index.html + public/sw.js + public/app.js include zero-reload Admin SPA & video curtain
   assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__video"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('src="/admin-transition-bg.mp4"'));
-  assert.ok(PUBLIC_INDEX_HTML.includes('poster="/admin-transition-poster.jpg"'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('data-poster="/admin-transition-poster.jpg"'));
   assert.ok(PUBLIC_INDEX_HTML.includes('class="chatdog-route-transition__scrim"'));
   const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
   assert.ok(PUBLIC_INDEX_HTML.includes(`<script src="/app.js?v=${pkgVersion}" defer></script>`));
@@ -3805,7 +3824,7 @@ test("v2.8.0 Zero-reload Admin SPA + faststart video transition curtain + CSP/as
     "destroyAdminOverlay",
     "popstate"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected ${marker} in public/app.js`);
+    assert.ok(CLIENT_SOURCE.includes(marker), `Expected ${marker} in client source`);
   }
 
   const swRaw = fs.readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
@@ -4062,7 +4081,7 @@ test("v2.9.0 Top-tier full-stack optimization: D1 audit/indexes, Admin Studio ov
     "/api/admin/users/bulk",
     "/api/admin/housekeeping"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected v2.9.0 marker ${marker} in public/app.js`);
+    assert.ok(CLIENT_SOURCE.includes(marker), `Expected v2.9.0 marker ${marker} in client source`);
   }
 });
 
@@ -4521,7 +4540,7 @@ test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D
     "nodeScreenX = new Float32Array",
     "compassCos = new Float32Array(72)"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected FPS engine optimization marker: ${marker}`);
+    assert.ok(CLIENT_SOURCE.includes(marker), `Expected FPS engine optimization marker: ${marker}`);
   }
   assert.equal(/Gargantua|mapCitadel|gravK/.test(PUBLIC_APP_JS), false, "Legacy black hole / citadel shaders must be replaced");
   assert.equal(PUBLIC_APP_JS.includes("ts - lastTs < 32"), false, "Balanced mode must not artificially cap FPS to 30");
@@ -4539,10 +4558,10 @@ test("v2.9.6 Extreme FPS runtime overhaul: GPU shader precomputation, zero-GC 2D
 
 test("v2.9.8 streaming in-place finalization reconciles buffered unrendered deltas before committing final tail", () => {
   assert.ok(PUBLIC_APP_JS.includes("renderedText:"), "streamState must track renderedText");
-  assert.ok(PUBLIC_APP_JS.includes("streamState.renderedText = fullText"), "reconcileStreamingReply must record renderedText");
-  const idx = PUBLIC_APP_JS.indexOf("if (canFinalizeInPlace)");
+  assert.ok(CLIENT_SOURCE.includes("streamState.renderedText = fullText"), "reconcileStreamingReply must record renderedText");
+  const idx = CLIENT_SOURCE.indexOf("if (canFinalizeInPlace)");
   assert.ok(idx !== -1, "canFinalizeInPlace branch must exist");
-  const branchSnippet = PUBLIC_APP_JS.slice(idx, idx + 420);
+  const branchSnippet = CLIENT_SOURCE.slice(idx, idx + 420);
   assert.ok(
     branchSnippet.includes("sendJob.streamState.renderedText !== cleanReply") &&
       branchSnippet.includes("reconcileStreamingReply(bodyWrap, cleanReply, sendJob.streamState)"),
@@ -4735,7 +4754,7 @@ test("v2.10.0 AI Image Studio: Gemini prompt optimizer + Workers AI FLUX.1, D1 q
     "renderGeneratedImagesGrid",
     "image_quota_exceeded"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected DOG Bark UI marker: ${marker}`);
+    assert.ok(CLIENT_SOURCE.includes(marker), `Expected DOG Bark UI marker: ${marker}`);
   }
   assert.ok(WORKSPACE_CSS.includes("chatdog-bark-scan"));
   assert.ok(PUBLIC_INDEX_HTML.includes("DOG Bark"));
@@ -5566,7 +5585,7 @@ test("v2.13.0 Enterprise Zero-Trust Security Shield: HSTS/CORP/CSP, Edge WAF aut
     "errSecurityBlocked",
     "errServiceLockdown"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected PUBLIC_APP_JS SOC marker: ${marker}`);
+    assert.ok(CLIENT_SOURCE.includes(marker), `Expected SOC marker: ${marker}`);
   }
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
@@ -5902,7 +5921,7 @@ test("v2.15.0 DOG Bark web-grounded image generation: manual toggle, natural-lan
     "statusImageSearchFallback",
     "imageWebSearch: wantsImageWebSearch"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker), `Expected v2.15.0 marker: ${marker}`);
+    assert.ok(CLIENT_SOURCE.includes(marker), `Expected v2.15.0 marker: ${marker}`);
   }
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
@@ -5935,20 +5954,93 @@ test("v2.18.0 Instanced Meadow & Galactic Night Sky Task world: 4K HDR, DoF, rim
     "MEADOW // 02 · ASTRAL NIGHT",
     "ASTRAL VIOLET MEADOW · DOG ULTRA LOCKED"
   ]) {
-    assert.ok(PUBLIC_APP_JS.includes(marker) || PUBLIC_HTML.includes(marker), `Expected v2.18.0 marker: ${marker}`);
+    assert.ok(CLIENT_SOURCE.includes(marker) || PUBLIC_INDEX_HTML.includes(marker), `Expected v2.18.0 marker: ${marker}`);
   }
-  assert.match(PUBLIC_APP_JS, /for\s*\(\s*int si = 22;\s*si >= 1;\s*si--\s*\)/, "Expected 22 world-anchored depth-jittered 3D foliage rows");
+  assert.match(CLIENT_SOURCE, /for\s*\(\s*int si = 22;\s*si >= 1;\s*si--\s*\)/, "Expected 22 world-anchored depth-jittered 3D foliage rows");
 
   // 3) Both Canvas transition FX animations remain clean & harmonized
-  const fxStart = PUBLIC_APP_JS.indexOf("function drawTransitionFx(");
-  const fxEnd = PUBLIC_APP_JS.indexOf("function drawFrame(", fxStart);
+  const fxStart = CLIENT_SOURCE.indexOf("function drawTransitionFx(");
+  const fxEnd = CLIENT_SOURCE.indexOf("function drawFrame(", fxStart);
   assert.ok(fxStart !== -1 && fxEnd > fxStart);
-  const fxSrc = PUBLIC_APP_JS.slice(fxStart, fxEnd);
+  const fxSrc = CLIENT_SOURCE.slice(fxStart, fxEnd);
   assert.ok(fxSrc.includes("Astral Violet Meadow"));
   assert.ok(fxSrc.includes("Aurora Silk Drift"));
   assert.equal(/217,241,108|appendHexSubpath|drawHexCell/.test(fxSrc), false);
   assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
   assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
+});
+
+test("v2.20.0 Web Performance: Edge CDN bypass, cache headers, WebP picture/preloads, minification, optimistic D1 security & WebGL2 fast recovery", async () => {
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+
+  // 1) wrangler.jsonc excludes static JS, PWA, WebP & image assets from run_worker_first
+  const wranglerRaw = fs.readFileSync(path.join(ROOT, "wrangler.jsonc"), "utf8");
+  for (const exclusion of [
+    '"!/app.js"',
+    '"!/sw.js"',
+    '"!/manifest.webmanifest"',
+    '"!/hero-vincent-photo.webp"',
+    '"!/avatar.webp"',
+    '"!/hero-vincent-photo.jpg"',
+    '"!/avatar.jpg"',
+    '"!/chatdog-mark.png"'
+  ]) {
+    assert.ok(wranglerRaw.includes(exclusion), `wrangler.jsonc must bypass Worker for ${exclusion}`);
+  }
+
+  // 2) public/_headers defines strict cache-control & security headers for Edge static assets
+  const headersRaw = fs.readFileSync(path.join(ROOT, "public", "_headers"), "utf8");
+  assert.ok(headersRaw.includes("/app.js") && headersRaw.includes("stale-while-revalidate=86400"));
+  assert.ok(headersRaw.includes("/sw.js") && headersRaw.includes("Service-Worker-Allowed: /"));
+  assert.ok(headersRaw.includes("/hero-vincent-photo.webp") && headersRaw.includes("max-age=604800"));
+  assert.ok(headersRaw.includes("X-Content-Type-Options: nosniff"));
+  assert.ok(headersRaw.includes("Cross-Origin-Resource-Policy: same-origin"));
+
+  // 3) Preloads, WebP <picture> sources, lazy route poster & minified bundles
+  assert.ok(PUBLIC_INDEX_HTML.includes('<link rel="preload" as="image" href="/hero-vincent-photo.webp" type="image/webp" fetchpriority="high">'));
+  assert.ok(PUBLIC_INDEX_HTML.includes(`<link rel="preload" as="script" href="/app.js?v=${pkgVersion}">`));
+  assert.ok(PUBLIC_INDEX_HTML.includes('<source srcset="/hero-vincent-photo.webp" type="image/webp">'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('<source srcset="/avatar.webp" type="image/webp">'));
+  assert.ok(PUBLIC_INDEX_HTML.includes('data-poster="/admin-transition-poster.jpg"'));
+  assert.equal(/\sposter=["']\/admin-transition-poster\.jpg["']/.test(PUBLIC_INDEX_HTML), false);
+  assert.ok(fs.existsSync(path.join(ROOT, "public", "hero-vincent-photo.webp")));
+  assert.ok(fs.existsSync(path.join(ROOT, "public", "avatar.webp")));
+  assert.ok(Buffer.byteLength(PUBLIC_APP_JS) < 575 * 1024, `Expected minified public/app.js < 575KB, got ${Buffer.byteLength(PUBLIC_APP_JS)}`);
+  assert.ok(Buffer.byteLength(PUBLIC_INDEX_HTML) < 235 * 1024, `Expected minified public/index.html < 235KB, got ${Buffer.byteLength(PUBLIC_INDEX_HTML)}`);
+  assert.equal(/flash/i.test(PUBLIC_APP_JS), false);
+  assert.doesNotMatch(PUBLIC_APP_JS, /\.innerHTML\b/);
+
+  // 4) Lazy transition poster hydration, SSR guest auth skip & WebGL2 fast cold-start recovery
+  assert.ok(CLIENT_SOURCE.includes('vid.poster = vid.dataset.poster || "/admin-transition-poster.jpg"'));
+  assert.ok(CLIENT_SOURCE.includes('document.documentElement.dataset.chatdogSsrAuth !== "0"'));
+  assert.ok(CLIENT_SOURCE.includes("maxAtlasW = glW >= 3840 ? 4096 : 2048"));
+  assert.ok(CLIENT_SOURCE.includes("warmupFrames = 6"));
+
+  // 5) SSR unauthenticated root stamps data-chatdog-ssr-auth="0", and warm D1 security checks issue zero DDL
+  const env = makeEnv();
+  let ddlCount = 0;
+  const origPrepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = sql => {
+    if (/CREATE\s+TABLE/i.test(String(sql))) ddlCount += 1;
+    return origPrepare(sql);
+  };
+  const guestRes = await handleFetch(makeReq("/"), env);
+  assert.equal(guestRes.status, 200);
+  const guestHtml = await guestRes.text();
+  assert.ok(guestHtml.includes('data-chatdog-ssr-auth="0"'));
+  assert.equal(ddlCount, 0, "Warm D1 root request must not execute DDL batch");
+
+  const regRes = await handleFetch(
+    makeReq("/api/auth/register", { method: "POST", body: { username: "PerfQA", password: "Password123!" } }),
+    env
+  );
+  assert.equal(regRes.status, 201);
+  const cookie = extractCookie(regRes);
+  const authRes = await handleFetch(makeReq("/", { cookie }), env);
+  assert.equal(authRes.status, 200);
+  const authHtml = await authRes.text();
+  assert.equal(authHtml.includes('data-chatdog-ssr-auth="0"'), false);
+  assert.ok(authHtml.includes("chatdog-boot-user"));
 });
 
 

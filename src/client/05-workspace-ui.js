@@ -55,6 +55,8 @@
       vid.preload = "none";
       vid.setAttribute("aria-hidden", "true");
       curtain.prepend(vid);
+    } else if (!vid.poster) {
+      vid.poster = vid.dataset.poster || "/admin-transition-poster.jpg";
     }
     if (!q(".chatdog-route-transition__scrim", curtain)) {
       const scrim = document.createElement("div");

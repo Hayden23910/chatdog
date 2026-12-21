@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const esbuild = require("esbuild");
 
 const ROOT = process.cwd();
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
@@ -28,9 +32,10 @@ const CLIENT_MODULES = [
   "src/client/07-chat-events-boot.js"
 ];
 
-// 1. Single-source Workspace CSS -> sync into both public/index.html and public/app.js
+// 1. Single-source Workspace CSS -> minify & sync into both public/index.html and public/app.js
 const workspaceCssPath = path.join(ROOT, "src", "client", "workspace.css");
-const workspaceCss = fs.readFileSync(workspaceCssPath, "utf8").trim();
+const rawWorkspaceCss = fs.readFileSync(workspaceCssPath, "utf8").trim();
+const workspaceCss = esbuild.transformSync(rawWorkspaceCss, { loader: "css", minify: true }).code.trim();
 
 const indexHtmlPath = path.join(ROOT, "public", "index.html");
 const rawIndexHtml = fs.readFileSync(indexHtmlPath, "utf8");
@@ -38,12 +43,19 @@ const cssBlockRe = /(\/\* CHATDOG_V2_UI_CSS_START \*\/)[\s\S]*?(\/\* CHATDOG_V2_
 if (!cssBlockRe.test(rawIndexHtml)) {
   throw new Error("CHATDOG_V2_UI_CSS_START/END markers not found in public/index.html");
 }
-const syncedIndexHtml = rawIndexHtml.replace(cssBlockRe, (_m, start, end) => `${start}\n${workspaceCss}\n${end}`);
+let syncedIndexHtml = rawIndexHtml
+  .replace(cssBlockRe, (_m, start, end) => `${start}\n${workspaceCss}\n${end}`)
+  .replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/g, (match, attrs, css) => {
+    if (css.includes("CHATDOG_V2_UI_CSS_START")) return match;
+    const minified = esbuild.transformSync(css, { loader: "css", minify: true }).code.trim();
+    return `<style${attrs}>${minified}</style>`;
+  })
+  .replace(/\/app\.js\?v=[0-9]+\.[0-9]+\.[0-9]+/g, `/app.js?v=${PKG.version}`);
 if (syncedIndexHtml !== rawIndexHtml) {
   fs.writeFileSync(indexHtmlPath, syncedIndexHtml, "utf8");
 }
 
-// 2. Compile modular src/client/*.js (+ shared admin runtime) -> public/app.js
+// 2. Compile & minify modular src/client/*.js (+ shared admin runtime) -> public/app.js
 const adminRuntimeClientSrc = fs
   .readFileSync(path.join(ROOT, "src", "admin-runtime.js"), "utf8")
   .trimEnd()
@@ -67,10 +79,31 @@ if (!appJsSource.includes(appJsMarker)) {
 }
 appJsSource = appJsSource.replace(appJsMarker, () => JSON.stringify(workspaceCss));
 
+// Compact GLSL shader template strings (preserve preprocessor newlines while stripping comments & indentation)
+appJsSource = appJsSource.replace(
+  /(const (?:VERT_SRC|SCENE_FRAG|BLOOM_H_FRAG|BLOOM_V_FRAG|COMPOSITE_FRAG|PLANT_VERT|PLANT_FRAG) = `)([\s\S]*?)(`;)/g,
+  (_m, head, body, tail) => {
+    const compacted = body
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n")
+      .map(line => line.replace(/\/\/[^\n]*/g, "").replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .join("\n");
+    return `${head}${compacted}${tail}`;
+  }
+);
+
+appJsSource = esbuild.transformSync(appJsSource, {
+  loader: "js",
+  minify: true,
+  legalComments: "none",
+  target: "es2022"
+}).code;
+
 const appJsPath = path.join(ROOT, "public", "app.js");
 fs.writeFileSync(appJsPath, appJsSource, "utf8");
 
-// Enforce zero prohibited model-string leak in frontend artifacts at build time
+// Enforce zero prohibited model-string leak or .innerHTML in frontend artifacts at build time
 for (const [label, content] of [
   ["src/client/workspace.css", workspaceCss],
   ["public/index.html", syncedIndexHtml],
@@ -79,6 +112,9 @@ for (const [label, content] of [
   if (/flash/i.test(content)) {
     throw new Error(`Prohibited substring detected in frontend build artifact: ${label}`);
   }
+}
+if (/\.innerHTML\b/.test(appJsSource)) {
+  throw new Error("Prohibited .innerHTML detected in public/app.js");
 }
 
 // 3. Read PWA static assets for Quick Edit self-contained bundle

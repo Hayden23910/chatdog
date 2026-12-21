@@ -1189,7 +1189,9 @@ void main() {
         if (mode > .001 && !atlas) {
           const short = Math.min(glW,glH);
           const sx = glW/short + .18, sy = glH/short * .84 + .28;
-          atlas = createFbo(Math.min(4096,Math.ceil(short*sx)),Math.min(3072,Math.ceil(short*sy)));
+          const maxAtlasW = glW >= 3840 ? 4096 : 2048;
+          const maxAtlasH = glW >= 3840 ? 3072 : 1536;
+          atlas = createFbo(Math.min(maxAtlasW,Math.ceil(short*sx)),Math.min(maxAtlasH,Math.ceil(short*sy)));
           if (atlas) {
             atlas.sx = sx;
             atlas.sy = sy;
@@ -1223,7 +1225,7 @@ void main() {
       // AAA Dynamic Resolution & LOD Scaling (DRS 3.0) — strictly targets >= 60 FPS (ideally native 120 FPS)
       const intervals = new Float32Array(24);
       const rates = [60, 90, 120, 144, 165];
-      let samples = 0, windowMs = 0, stableMs = 0, slowWindows = 0, warmupFrames = 16;
+      let samples = 0, windowMs = 0, stableMs = 0, slowWindows = 0, warmupFrames = 6;
 
       function syncCanvasBackingForTier() {
         if (!gl || !glW || !glH) return;
@@ -1250,7 +1252,17 @@ void main() {
         ms = Math.min(ms,56);
         intervals[samples++] = ms;
         windowMs += ms;
-        if (samples < intervals.length) return true;
+        if (samples < intervals.length) {
+          if (samples >= 8 && (windowMs / samples) > 28 && shaderTier > 0) {
+            const cap = quality() === "balanced" ? 0.85 : 1.0;
+            samples = windowMs = stableMs = slowWindows = 0;
+            shaderTier -= 1;
+            renderScale = Math.min(cap, shaderTier === 1 ? 0.84 : 0.62);
+            warmupFrames = 4;
+            return rebuildFbos();
+          }
+          return true;
+        }
 
         const fast = intervals.sort()[5];
         let nativeBudget = 1000 / 60;
