@@ -1,24 +1,60 @@
+/app.js
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+/sw.js
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Service-Worker-Allowed: /
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=3600
+
 /avatar.jpg
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Cache-Control: public, max-age=86400
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=604800
+
+/avatar.webp
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=604800
 
 /chatdog-mark.png
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Cache-Control: public, max-age=86400
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=604800
 
 /hero-vincent-photo.jpg
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Cache-Control: public, max-age=86400
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=604800
+
+/hero-vincent-photo.webp
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Cache-Control: public, max-age=604800
 
 /admin-transition-poster.jpg
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=604800
 
 /admin-transition-bg.mp4
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+  Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=604800

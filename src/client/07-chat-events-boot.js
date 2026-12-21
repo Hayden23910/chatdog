@@ -1699,17 +1699,19 @@
       return;
     }
     document.documentElement.classList.remove("chatdog-boot-workspace");
-    try {
-      const data = await apiRequest("/api/auth/me", { suppressSessionRedirect: true });
-      if (data?.user && !currentUser && overlay.hidden) {
-        await migrateLegacyHistoryIfAny(data.user);
-        if (!currentUser && overlay.hidden) {
-          activateWorkspace(data.user);
+    if (document.documentElement.dataset.chatdogSsrAuth !== "0") {
+      try {
+        const data = await apiRequest("/api/auth/me", { suppressSessionRedirect: true });
+        if (data?.user && !currentUser && overlay.hidden) {
+          await migrateLegacyHistoryIfAny(data.user);
+          if (!currentUser && overlay.hidden) {
+            activateWorkspace(data.user);
+          }
+          return;
         }
-        return;
+      } catch {
+        // Signed out — landing page remains scrollable and interactive!
       }
-    } catch {
-      // Signed out — landing page remains scrollable and interactive!
     }
     if (location.hash === "#account" && !currentUser && overlay.hidden) {
       openAuthOverlay("login");

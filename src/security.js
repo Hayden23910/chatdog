@@ -173,11 +173,21 @@ export async function getSecurityPolicy(db, now = Date.now()) {
   if (cached && now - cached.fetchedAt < SECURITY_POLICY_CACHE_TTL_MS) {
     return cached.value;
   }
-  await ensureSecuritySchema(db);
-  const row = await db
-    .prepare("SELECT defense_level, updated_at, updated_by FROM security_policy WHERE id = 1 LIMIT 1")
-    .first()
-    .catch(() => null);
+  let row = null;
+  try {
+    row = await db
+      .prepare("SELECT defense_level, updated_at, updated_by FROM security_policy WHERE id = 1 LIMIT 1")
+      .first();
+    securitySchemaByDb.add(db);
+  } catch (err) {
+    if (!securitySchemaByDb.has(db) && /no such table/i.test(String(err?.message || ""))) {
+      await ensureSecuritySchema(db);
+      row = await db
+        .prepare("SELECT defense_level, updated_at, updated_by FROM security_policy WHERE id = 1 LIMIT 1")
+        .first()
+        .catch(() => null);
+    }
+  }
   const rawLevel = String(row?.defense_level || "normal").trim().toLowerCase();
   const value = {
     defenseLevel: SECURITY_DEFENSE_LEVELS.includes(rawLevel) ? rawLevel : "normal",
@@ -252,12 +262,23 @@ export async function recordSecurityEvent(
 
 export async function checkIpSecurityBlock(db, ip, now = Date.now()) {
   if (!db || !ip || ip === "local") return { blocked: false, retryAfterSeconds: 0, reason: "" };
-  await ensureSecuritySchema(db);
-  const row = await db
-    .prepare("SELECT locked_until, reason FROM security_lockouts WHERE lock_key = ? LIMIT 1")
-    .bind(`waf_ip:${ip}`)
-    .first()
-    .catch(() => null);
+  let row = null;
+  try {
+    row = await db
+      .prepare("SELECT locked_until, reason FROM security_lockouts WHERE lock_key = ? LIMIT 1")
+      .bind(`waf_ip:${ip}`)
+      .first();
+    securitySchemaByDb.add(db);
+  } catch (err) {
+    if (!securitySchemaByDb.has(db) && /no such table/i.test(String(err?.message || ""))) {
+      await ensureSecuritySchema(db);
+      row = await db
+        .prepare("SELECT locked_until, reason FROM security_lockouts WHERE lock_key = ? LIMIT 1")
+        .bind(`waf_ip:${ip}`)
+        .first()
+        .catch(() => null);
+    }
+  }
   const lockedUntil = Number(row?.locked_until || 0);
   if (lockedUntil > now) {
     return {

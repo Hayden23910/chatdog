@@ -123,6 +123,8 @@ function upgradeHtmlDocument(rawHtml, { baseHref = null, initialUser = null, tur
     }
   } else if (initialUser) {
     html = hydrateWorkspaceBootHtml(html, initialUser);
+  } else if (!/data-chatdog-ssr-auth=/i.test(html)) {
+    html = html.replace(/<html\b/i, '<html data-chatdog-ssr-auth="0"');
   }
 
   if (turnstileSitekey && !/name=["']chatdog-turnstile-sitekey["']/i.test(html) && /<\/head>/i.test(html)) {
@@ -239,22 +241,43 @@ async function servePwaAsset(request, env, kind) {
   return failResponse("not_found", "找不到請求的資源。", 404);
 }
 
-async function serveHtmlAsset(request, env, assetPath, { baseHref = null } = {}) {
+async function serveHtmlAsset(request, env, assetPath, { baseHref = null, ipBlockPromise = null } = {}) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return failResponse("method_not_allowed", "只接受 GET 或 HEAD 請求。", 405, { Allow: "GET, HEAD" });
   }
   if (!env?.ASSETS) {
+    if (ipBlockPromise) {
+      const ipBlock = await ipBlockPromise;
+      if (ipBlock?.blocked) {
+        return failResponse(
+          "security_blocked",
+          "偵測到可疑攻擊行為，此來源 IP 已被企業安全防火牆暫時封鎖。",
+          403,
+          { "Retry-After": String(ipBlock.retryAfterSeconds) }
+        );
+      }
+    }
     return failResponse("assets_unavailable", "靜態資源尚未連接。", 503);
   }
   const assetUrl = new URL(request.url);
   // Cloudflare Static Assets (auto-trailing-slash) 307-redirects /index.html -> /,
   // so always fetch "/" to avoid redirect loops.
   assetUrl.pathname = assetPath === "/index.html" ? "/" : assetPath;
-  // Fetch asset cleanly without forwarding conditional/Range headers that would cause 304/206 and bypass CSP/upgrade
-  const [asset, sessionUser] = await Promise.all([
+  // Run IP firewall lookup, static asset fetch, and session lookup concurrently to cut edge TTFB!
+  const [ipBlock, asset, sessionUser] = await Promise.all([
+    ipBlockPromise || Promise.resolve({ blocked: false }),
     env.ASSETS.fetch(new Request(assetUrl, { method: "GET" })),
     request.method === "GET" ? getSessionUser(request, env).catch(() => null) : Promise.resolve(null)
   ]);
+  if (ipBlock?.blocked) {
+    asset?.body?.cancel?.().catch(() => {});
+    return failResponse(
+      "security_blocked",
+      "偵測到可疑攻擊行為，此來源 IP 已被企業安全防火牆暫時封鎖。",
+      403,
+      { "Retry-After": String(ipBlock.retryAfterSeconds) }
+    );
+  }
   const contentType = asset.headers.get("content-type") || "";
   if (asset.ok && contentType.includes("text/html")) {
     if (request.method === "HEAD") {
@@ -303,8 +326,57 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
       return failResponse(wafResult.code, wafResult.message, wafResult.status, extraHeaders);
     }
 
+    // 0b. Fast-path static JS & PWA assets (WAF-inspected above, zero D1 latency)
+    if (
+      (pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      return serveAppClientJs(request, env, url);
+    }
+    if (pathname === "/manifest.webmanifest" && (request.method === "GET" || request.method === "HEAD")) {
+      return servePwaAsset(request, env, "manifest");
+    }
+    if (pathname === "/sw.js" && (request.method === "GET" || request.method === "HEAD")) {
+      return servePwaAsset(request, env, "sw");
+    }
+
+    // 0c. Root HTML / SPA / /api/app/* fast parallel path (concurrent IP check + ASSETS + session)
+    const ipBlockPromise = env?.DB ? checkIpSecurityBlock(env.DB, clientIp) : null;
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (pathname === "/api/app") {
+        if (ipBlockPromise) {
+          const ipBlock = await ipBlockPromise;
+          if (ipBlock.blocked) {
+            return failResponse(
+              "security_blocked",
+              "偵測到可疑攻擊行為，此來源 IP 已被企業安全防火牆暫時封鎖。",
+              403,
+              { "Retry-After": String(ipBlock.retryAfterSeconds) }
+            );
+          }
+        }
+        return redirectWithSecurityHeaders(new URL("/api/app/", request.url), 301);
+      }
+      if (pathname.startsWith("/api/app/")) {
+        const subPath = pathname.slice("/api/app".length) || "/";
+        const isHtmlRoute = subPath === "/" || subPath === "/index.html" || !/\.[a-z0-9]{1,12}$/i.test(subPath);
+        return serveHtmlAsset(request, env, subPath, {
+          baseHref: isHtmlRoute ? "/api/app/" : null,
+          ipBlockPromise
+        });
+      }
+      const isAppOrAdminPath =
+        pathname === "/api" ||
+        pathname.startsWith("/api/") ||
+        pathname === "/admin" ||
+        pathname.startsWith("/admin/");
+      if (pathname === "/" || pathname === "/index.html" || (!isAppOrAdminPath && !/\.[a-z0-9]{1,12}$/i.test(pathname))) {
+        return serveHtmlAsset(request, env, "/", { ipBlockPromise });
+      }
+    }
+
     if (env?.DB) {
-      const ipBlock = await checkIpSecurityBlock(env.DB, clientIp);
+      const ipBlock = ipBlockPromise ? await ipBlockPromise : await checkIpSecurityBlock(env.DB, clientIp);
       if (ipBlock.blocked) {
         return failResponse(
           "security_blocked",
@@ -313,24 +385,25 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
           { "Retry-After": String(ipBlock.retryAfterSeconds) }
         );
       }
-      const policy = await getSecurityPolicy(env.DB).catch(() => ({ defenseLevel: "normal" }));
-      if (
-        policy.defenseLevel === "lockdown" &&
-        (pathname === "/api/chat" ||
-          pathname === "/api/images" ||
-          pathname.startsWith("/api/images/") ||
-          pathname === "/api/transcribe" ||
-          pathname === "/api/conversations" ||
-          pathname.startsWith("/api/conversations/") ||
-          pathname === "/api/auth/register" ||
-          pathname === "/api/auth/reset-requests" ||
-          pathname === "/api/auth/reset-password")
-      ) {
-        return failResponse(
-          "service_lockdown",
-          "系統正處於管理員緊急安全鎖定模式，暫停一般操作，請稍後再試。",
-          503
-        );
+      const needsPolicyCheck =
+        pathname === "/api/chat" ||
+        pathname === "/api/images" ||
+        pathname.startsWith("/api/images/") ||
+        pathname === "/api/transcribe" ||
+        pathname === "/api/conversations" ||
+        pathname.startsWith("/api/conversations/") ||
+        pathname === "/api/auth/register" ||
+        pathname === "/api/auth/reset-requests" ||
+        pathname === "/api/auth/reset-password";
+      if (needsPolicyCheck) {
+        const policy = await getSecurityPolicy(env.DB).catch(() => ({ defenseLevel: "normal" }));
+        if (policy.defenseLevel === "lockdown") {
+          return failResponse(
+            "service_lockdown",
+            "系統正處於管理員緊急安全鎖定模式，暫停一般操作，請稍後再試。",
+            503
+          );
+        }
       }
     }
 
@@ -361,30 +434,9 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
         : page;
     }
 
-    // 2. Unified frontend JS & PWA endpoints (compatible with /app.js, legacy /api/chatdog-cloud.js, /manifest.webmanifest & /sw.js)
-    if (
-      (pathname === "/api/chatdog-cloud.js" || pathname === "/app.js") &&
-      (request.method === "GET" || request.method === "HEAD")
-    ) {
-      return serveAppClientJs(request, env, url);
-    }
-    if (pathname === "/manifest.webmanifest" && (request.method === "GET" || request.method === "HEAD")) {
-      return servePwaAsset(request, env, "manifest");
-    }
-    if (pathname === "/sw.js" && (request.method === "GET" || request.method === "HEAD")) {
-      return servePwaAsset(request, env, "sw");
-    }
-
-    // 3. Backwards-compatible /api/app/* route (also ensures Quick Edit works out of the box)
+    // 2. Backwards-compatible non-GET /api/app/* fallback
     if (pathname === "/api/app" || pathname === "/api/app/" || pathname.startsWith("/api/app/")) {
-      if (pathname === "/api/app") {
-        return redirectWithSecurityHeaders(new URL("/api/app/", request.url), 301);
-      }
-      const subPath = pathname.slice("/api/app".length) || "/";
-      const isHtmlRoute = subPath === "/" || subPath === "/index.html" || !/\.[a-z0-9]{1,12}$/i.test(subPath);
-      return serveHtmlAsset(request, env, subPath, {
-        baseHref: isHtmlRoute ? "/api/app/" : null
-      });
+      return failResponse("method_not_allowed", "只接受 GET 或 HEAD 請求。", 405, { Allow: "GET, HEAD" });
     }
 
     // 4. AI Chat, Image Generation & Voice Transcription endpoints
@@ -419,17 +471,11 @@ export async function handleFetch(request, env, fetchImpl = fetch, ctx = null) {
     }
 
     // 6. Unknown /api/* path
-    if (pathname === "/api" || pathname.startsWith("/api/")) {
+    if (pathname === "/api" || pathname === "/api/" || pathname.startsWith("/api/")) {
       return failResponse("not_found", "找不到呢個 API 路徑。", 404);
     }
 
-    // 7. Root HTML / SPA / Static Assets
-    if (request.method === "GET" || request.method === "HEAD") {
-      if (pathname === "/" || pathname === "/index.html" || !/\.[a-z0-9]{1,12}$/i.test(pathname)) {
-        return serveHtmlAsset(request, env, "/");
-      }
-    }
-
+    // 7. Static Assets fallback (non-GET/HEAD handled below too)
     if (env?.ASSETS) {
       const asset = await env.ASSETS.fetch(request);
       return withSecurityHeaders(asset, {
